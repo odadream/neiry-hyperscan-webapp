@@ -1,0 +1,88 @@
+﻿{
+    "schema_version":  1,
+    "description":  "Реестр вариантов BLE-радиоканала ПК↔Neiry для аудита. id — стабильный ключ; при замере указывайте тот же id в scout init и в NeiryBleProbe --bt-radio-id. Запись отпечатка: подключите только этот адаптер (или один кандидат в WMI) и выполните: .\\scout.ps1 bt-register -BtRadioId \u003cid\u003e -Label \"...\" [-PickIndex 0]",
+    "entries":  [
+                    {
+                        "id":  "BT-NB-INT",
+                        "label":  "Built-in Intel Wireless Bluetooth, all USB dongles unplugged",
+                        "hardware_kind":  "internal",
+                        "antenna_notes":  "Антенна в корпусе ноутбука (конкретная модель/положение — в scout log или --radio-antenna в probe).",
+                        "neiry_ble_probe_config_id_hint":  "internal_bt",
+                        "fingerprint":  {
+                                            "hostname":  "ASUSABR",
+                                            "captured_at_utc":  "2026-04-11T14:53:46.6322581Z",
+                                            "pnp_name":  "Intel(R) Wireless Bluetooth(R)",
+                                            "pnp_device_id":  "USB\\VID_8087\u0026PID_0026\\5\u002654725E2\u00260\u002610",
+                                            "driver_version":  "22.230.0.2",
+                                            "usb_path_note":  "USB PnP: USB\\VID_8087\u0026PID_0026\\5\u002654725E2\u00260\u002610"
+                                        },
+                        "last_registered_utc":  "2026-04-11T14:53:46.6322581Z"
+                    },
+                    {
+                        "id":  "BT-DGL-SWAP-STOCK",
+                        "label":  "Realtek BT5.4 USB dongle, stock small antenna (SMA)",
+                        "hardware_kind":  "usb_dongle",
+                        "antenna_notes":  "Родная маленькая антенна на разъёме свистка.",
+                        "neiry_ble_probe_config_id_hint":  "dongle_high_gain",
+                        "fingerprint":  {
+                                            "hostname":  "ASUSABR",
+                                            "captured_at_utc":  "2026-04-11T14:59:26.1035171Z",
+                                            "pnp_name":  "Realtek Bluetooth 5.4 Adapter",
+                                            "pnp_device_id":  "USB\\VID_0BDA\u0026PID_A728\\00E04C239987",
+                                            "driver_version":  "1.9.1051.3013",
+                                            "usb_path_note":  "USB PnP: USB\\VID_0BDA\u0026PID_A728\\00E04C239987"
+                                        },
+                        "last_registered_utc":  "2026-04-11T14:59:26.1035171Z"
+                    },
+                    {
+                        "id":  "BT-DGL-SWAP-DIR",
+                        "label":  "Realtek BT5.4 USB dongle, large directional antenna (same USB as BT-DGL-SWAP-STOCK)",
+                        "hardware_kind":  "usb_dongle",
+                        "antenna_notes":  "Тот же свисток, что BT-DGL-SWAP-STOCK; на разъёме большая направленная.",
+                        "neiry_ble_probe_config_id_hint":  "dongle_high_gain",
+                        "fingerprint":  {
+                                            "hostname":  "ASUSABR",
+                                            "captured_at_utc":  "2026-04-11T15:02:47.6557873Z",
+                                            "pnp_name":  "Realtek Bluetooth 5.4 Adapter",
+                                            "pnp_device_id":  "USB\\VID_0BDA\u0026PID_A728\\00E04C239987",
+                                            "driver_version":  "1.9.1051.3013",
+                                            "usb_path_note":  "USB PnP: USB\\VID_0BDA\u0026PID_A728\\00E04C239987"
+                                        },
+                        "last_registered_utc":  "2026-04-11T15:02:47.6557873Z"
+                    },
+                    {
+                        "id":  "BT-DGL-REWIRE-DIR",
+                        "label":  "Rewired USB dongle sticker sellerweb, large directional antenna, Realtek BT5.3 PnP",
+                        "hardware_kind":  "usb_dongle",
+                        "antenna_notes":  "Отдельное железо от BT-DGL-SWAP-*; развод на ту же направленную антенну.",
+                        "neiry_ble_probe_config_id_hint":  "dongle_3rd_party",
+                        "fingerprint":  {
+                                            "hostname":  "ASUSABR",
+                                            "captured_at_utc":  "2026-04-11T15:07:20.5177905Z",
+                                            "pnp_name":  "Realtek Bluetooth 5.3 Adapter",
+                                            "pnp_device_id":  "USB\\VID_0BDA\u0026PID_A729\\00E04C239987",
+                                            "driver_version":  "1.9.1051.3002",
+                                            "usb_path_note":  "USB PnP: USB\\VID_0BDA\u0026PID_A729\\00E04C239987"
+                                        },
+                        "last_registered_utc":  "2026-04-11T15:07:20.5177905Z"
+                    },
+                    {
+                        "id":  "BT-MICRO-NEIRY",
+                        "label":  "Микро-USB флешка BT из комплекта Neiry",
+                        "hardware_kind":  "micro_usb_dongle",
+                        "antenna_notes":  "OEM Neiry.",
+                        "neiry_ble_probe_config_id_hint":  "dongle_oem",
+                        "fingerprint":  null,
+                        "last_registered_utc":  null
+                    },
+                    {
+                        "id":  "BT-MICRO-BLED112",
+                        "label":  "Микро-USB BLED112 (LEGO Mindstorms / Silicon Labs CC2540)",
+                        "hardware_kind":  "micro_usb_dongle",
+                        "antenna_notes":  "Классический BLED112; не путать с Neiry OEM.",
+                        "neiry_ble_probe_config_id_hint":  "dongle_3rd_party",
+                        "fingerprint":  null,
+                        "last_registered_utc":  null
+                    }
+                ]
+}

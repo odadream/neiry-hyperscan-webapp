@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neiry.local/schemas/scout-bt-radio-registry.json",
+  "title": "Scout BT radio registry (audit hardware matrix)",
+  "type": "object",
+  "required": ["schema_version", "entries"],
+  "properties": {
+    "schema_version": { "type": "integer", "minimum": 1 },
+    "description": { "type": "string" },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "label", "hardware_kind", "neiry_ble_probe_config_id_hint"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{2,64}$",
+            "description": "Stable slug used in scout init / NeiryBleProbe --bt-radio-id"
+          },
+          "label": { "type": "string" },
+          "hardware_kind": {
+            "type": "string",
+            "enum": ["internal", "usb_dongle", "micro_usb_dongle"]
+          },
+          "antenna_notes": { "type": "string" },
+          "neiry_ble_probe_config_id_hint": {
+            "type": "string",
+            "enum": ["internal_bt", "dongle_oem", "dongle_3rd_party", "dongle_high_gain"],
+            "description": "Suggested NeiryBleProbe --config-id for this hardware row"
+          },
+          "fingerprint": {
+            "type": ["object", "null"],
+            "properties": {
+              "hostname": { "type": "string" },
+              "captured_at_utc": { "type": "string", "format": "date-time" },
+              "pnp_name": { "type": "string" },
+              "pnp_device_id": { "type": "string" },
+              "driver_version": { "type": ["string", "null"] },
+              "usb_path_note": { "type": ["string", "null"] }
+            }
+          },
+          "last_registered_utc": { "type": ["string", "null"], "format": "date-time" }
+        }
+      }
+    }
+  }
+}
