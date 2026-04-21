@@ -20,7 +20,10 @@ export function parseEEGData(
   // Read counter
   let rawCounter: number;
   if (counterSize === 4) {
-    rawCounter = data.getUint32(0, false); // big-endian for pro
+    // Pro devices: bytes 0-3 = 32-bit little-endian counter
+    // The counter increments by 8 per packet (since seq = counter & 0xFF)
+    // and bytes[1-3] contain the high 24 bits (packet group counter)
+    rawCounter = data.getUint32(0, true); // little-endian
     offset = 4;
   } else {
     rawCounter = data.getUint16(0, true); // little-endian for legacy

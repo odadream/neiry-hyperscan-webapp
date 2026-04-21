@@ -84,13 +84,16 @@ export function getDeviceSettings(deviceType: import('./types.js').DeviceType): 
   const channels = getChannels(deviceType);
   const { voltageRange, gain } = getScalingParams(deviceType);
   const isLegacy = deviceType === 'headband_legacy';
+  const isPro = deviceType === 'headband_pro';
 
   return {
     voltageRange, gain,
     counterSize: isLegacy ? 2 : 4,
-    littleEndian: isLegacy,
+    // Pro devices: byte 0 = sequence counter, bytes 1-4 = little-endian packet counter
+    // Legacy devices: 2-byte little-endian counter at bytes 0-1
+    littleEndian: isLegacy || isPro,
     channels,
-    needsSettingsPacket: deviceType === 'headband_pro' || deviceType === 'headphone' || deviceType === 'brainbit_flex',
+    needsSettingsPacket: isPro || deviceType === 'headphone' || deviceType === 'brainbit_flex',
   };
 }
 
