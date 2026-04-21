@@ -35,7 +35,7 @@ P4.3 Unified driver if compatible | [ ] | - | Depends on P4.2 | P5
 
 ## P5 WebApp Integration
 
-P5.1 Web Bluetooth API in browser | [ ] | - | Chrome/Edge only. Win10 BLE limit 7. | P5.2
+P5.1 Web Bluetooth API in browser| [~] | GitHub Pages deployed. Site live at https://odadream.github.io/neiry-hyperscan-webapp/ — needs Web Bluetooth API integration. |Chrome/Edge only. Win10 BLE limit 7.|P5.2
 P5.2 Real-time EEG chart | [ ] | - | Canvas/WebGL. 250Hz × 2ch. | P5.3
 P5.3 Multi-device dashboard | [ ] | - | Device cards. Health scores. Battery. | P5.4
 P5.4 Session recording + export | [ ] | - | CSV/EDF. Timestamp sync. | -

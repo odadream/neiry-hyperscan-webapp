@@ -1,6 +1,7 @@
 # History Log
 # Format: YYYY-MM-DD HH:MM | phase | action | result | notes
 # Keep compact. One line per event. Expand in code comments if needed.
+2026-04-21 13:10 | P5.1 | wip | GitHub Pages deployed. Site live at https://odadream.github.io/neiry-hyperscan-webapp/ — needs Web Bluetooth API integration. |
 2026-04-21 13:02 | P1.4 | done | Multi-device stress test PASSED. Both devices (822058 + 821654) connected and streaming simultaneously. |
 2026-04-21 13:02 | P3.2 | done | Multi-device streaming SUCCESS! 2 devices simultaneously. Discovered: 2, Connected: 2, Streaming: 2. CSV files generated. |
 2026-04-21 12:56 | P3.2 | wip | Multi-device scan blocks on second device. Need timeout in scanMultiple. Device 821654 works, 822058 needs re-pairing. |
