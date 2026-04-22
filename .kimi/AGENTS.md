@@ -16,6 +16,19 @@
 3. If device was just disconnected, wait 3-5 seconds before reconnecting
 4. If device still not found, power cycle it (long press to turn off, short press to turn on)
 
+### Rule 2a: BT Adapter Change Requires Re-Pairing
+**CRITICAL:** When the BT USB dongle is changed (e.g., moved from OrangePi to PC, or swapped for a different dongle), Windows treats the device as paired with the OLD adapter.
+
+**Symptom:** SDK scan finds 0 devices even though the Headband is ON and nearby.
+
+**Solution:**
+1. Remove the Headband from Windows Bluetooth paired devices (Settings → Bluetooth & devices → Remove "Headband")
+2. Long-press the Headband button until LED blinks rapidly (pairing mode)
+3. Pair the Headband with Windows again via Settings → Add device → Bluetooth
+4. Only then run SDK test
+
+**Why:** Windows stores pairing keys (LTK) per adapter. The old adapter's keys don't work with the new one.
+
 ### Rule 3: CLI ↔ SDK Switching Protocol
 ```
 CLI → SDK:
@@ -95,6 +108,68 @@ To find exact BLE bytes, need:
 - OR hardware BLE sniffer
 - OR Android HCI snoop log
 
+---
+
+## BLE Capture Progress (2026-04-22)
+
+### ✅ ETW BTHPORT Capture WORKS (no admin needed!)
+
+**Breakthrough:** `netsh trace start provider=Microsoft-Windows-BTH-BTHPORT capture=yes` works WITHOUT admin privileges and captures real HCI packets!
+
+**Capture files:**
+- `logs/ble-captures/bthport_20260422_0142.csv` — SDK with Cardio (LED ON)
+- `logs/ble-captures/bthport_with_cardio.csv` — SDK with Cardio (ETL export)
+- `netsh_bth_20260422_0139.etl` — First successful BTHUSB capture (6.3 MB)
+
+**What the capture contains:**
+- BLE advertisement packets (`0x3E...` HCI events)
+- Headband MAC visible: `1C:E5:E4:3E:33:C0` (little-endian of `c0:33:3e:e4:e5:1c`)
+- HCI commands/responses: `0x0E04020B2000`, `0x0C20020100`
+- Device name in advertisement: `Headband`
+
+### ⚠️ NEW FINDING: LED turns ON even WITHOUT Cardio!
+
+**Test result (2026-04-22 01:44):**
+- `sdk_ctypes_no_cardio.py` (NO Cardio object) → RED=42, LED ON
+- This contradicts earlier findings where LED required Cardio
+
+**Hypothesis:** Device "remembers" PPG state from previous connection, OR the `start()` command itself now triggers LED (firmware update?)
+
+### 🔧 Tools Created for Capture
+
+| Tool | Purpose | Status |
+|------|---------|--------|
+| `opi-sniffer/opi-setup.ts` | Verify OrangePi readiness | ✅ Works |
+| `opi-sniffer/opi-capture-start.ts` | Start btmon on OrangePi | ✅ Works |
+| `opi-sniffer/opi-capture-stop.ts` | Stop btmon, retrieve files | ✅ Works |
+| `opi-sniffer/opi-decode.ts` | Decode .snoop to text | ✅ Works |
+| `opi-sniffer/sdk-runner.ts` | Run SDK ctypes test on PC | ✅ Works |
+| `opi-sniffer/capture-orchestrator.ts` | Main orchestrator | ⚠️ Needs fix |
+| `opi-sniffer/run-etw-capture.ps1` | ETW capture (admin) | ⚠️ Needs admin |
+| `netsh trace` (manual) | ETW BTHPORT capture | ✅ Works without admin! |
+
+### 📋 NEXT STEPS (for tomorrow)
+
+1. **Compare two captures:**
+   - `bthport_with_cardio.csv` vs baseline (no Cardio or no start)
+   - Look for extra ATT Write Commands after connection
+   - Focus on packets around `start()` time
+
+2. **Run baseline capture:**
+   - SDK connect-only (no start) → LED should be OFF
+   - SDK with start but NO Cardio → check if LED is ON
+   - Compare HCI command sequences
+
+3. **Decode HCI packets:**
+   - Parse `0x3E...` advertisement events
+   - Parse `0x02...` HCI commands
+   - Look for ATT Write to characteristic 0x0003 (commands)
+
+4. **OrangePi sniffer still useful:**
+   - For passive RF capture (independent of host)
+   - btmon on hci0 captures all BLE traffic in range
+   - Can capture CLI + SDK traffic simultaneously
+
 ## Protocol Decoded So Far
 
 ### Service: 7e400001-b534-f393-68a9-e50e24dcca95
@@ -139,3 +214,32 @@ To find exact BLE bytes, need:
 - `cli-connect-only.ts` — CLI connect only
 - `cli-cardio-mimic.ts` — CLI command variations
 - `cli-full-subscribe.ts` — CLI subscribe all characteristics
+
+## BLE HCI Capture Analysis (2026-04-22)
+
+### Capture Method
+ETW BTHPORT provider via 
+etsh trace (NO admin required):
+`ash
+netsh trace start provider=Microsoft-Windows-BTH-BTHPORT capture=yes report=no maxsize=256 tracefile="capture.etl"
+# Run SDK test
+netsh trace stop
+tracerpt capture.etl -o capture.csv -of CSV -y
+`
+
+### Key Finding: ATT Write Command ONLY with Cardio
+
+| Command | Handle | Value | With Cardio | Without Cardio | Description |
+|---------|--------|-------|:-----------:|:--------------:|-------------|
+|  x0B20 | 0x004C | 3C000001 | ? 3x | ? | **PPG/Cardio activation?** |
+|  x0B20 | 0x01BD | 1D000000 | ? | ? | Common command |
+|  x0B20 | 0x01BD | 1D000001 | ? | ? | Common command |
+|  x0C20 | 0x0002 |  0 | ? | ? | Battery notify disable? |
+|  x0C20 | 0x0002 |  1 | ? | ? | Battery notify enable? |
+
+### Hypothesis
+Handle  x004C with value  x3C000001 is the **PPG LED activation command**.
+It is sent by SDK when clCCardio_Create() is called, BEFORE start().
+
+### Next Step
+Try sending this ATT Write Command via CLI/webbluetooth to activate PPG.
