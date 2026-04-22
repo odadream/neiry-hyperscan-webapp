@@ -96,15 +96,104 @@ python hotswap.py switch -d FC:E3:27:DF:34:61 -a orangepi_hci1 -o "cli_test"
 - Mutex (один owner на устройство)
 - Force acquire с автоматическим cleanup
 
-### Следующий шаг (критически важный)
+---
 
-**Свежий ETW Capture с точной синхронизацией SDK** — единственный надёжный способ:
-1. Включить Bluetooth на Windows
-2. Спарить headband с Windows
-3. Запустить SDK ctypes тест с Cardio
-4. Захватить ETW BTHPORT трафик с точными таймстампами
-5. Проанализировать ВСЕ пакеты в момент включения LED
-6. Проверить vendor HCI commands (0xF0FC...)
+## План Phase 5 — LED Activation Ground Truth
+
+### Цель
+Найти точный механизм включения LED PPG на Neiry Headband Pro.
+
+### Предпосылки
+- ETW capture работает без admin прав
+- SDK ctypes тест включает LED при `Cardio → Connect → Start`
+- Handle 0x004C не существует в GATT таблице
+- Все попытки replay команды через CLI не работают
+
+### Шаг 1: Baseline Captures (Windows)
+**Цель:** Получить 3 чистых ETW capture для сравнения.
+
+| Capture | Условия | Ожидаемый LED |
+|---------|---------|---------------|
+| `baseline_connect_only` | SDK connect, НЕТ Cardio, НЕТ start | OFF |
+| `baseline_no_cardio` | SDK connect + start, НЕТ Cardio | OFF |
+| `baseline_with_cardio` | SDK Cardio + connect + start | ON |
+
+**Команды:**
+```powershell
+# Старт захвата
+netsh trace start provider=Microsoft-Windows-BTH-BTHPORT capture=yes report=no maxsize=256 tracefile="capture.etl"
+# Запустить SDK тест
+python apps/cli/src/tools/opi-sniffer/sdk_led_test.py
+# Стоп захват
+netsh trace stop
+# Экспорт
+tracerpt capture.etl -o capture.csv -of CSV -y
+```
+
+**Анализ:**
+```powershell
+# Извлечь все HCI ACL пакеты
+Select-String -Path capture.csv -Pattern "0x0B20|0x0C20|0x0E04|0xF0FC" | Select-Object -First 50
+```
+
+**Критерий успеха:** Найти пакет(ы), которые есть ТОЛЬКО в `with_cardio` и НЕТ в `no_cardio`.
+
+### Шаг 2: Vendor HCI Command Hunt
+**Цель:** Проверить, активирует ли LED vendor-specific HCI команда.
+
+**Гипотеза:** Пакет `0xF0FC020501` (или похожий) из обоих capture — это vendor command для LED.
+
+**Метод:**
+1. В baseline captures найти ВСЕ vendor HCI commands (opcode 0xFCxx)
+2. Сравнить между тремя capture
+3. Если vendor command есть только в `with_cardio` — это кандидат
+
+**Тест на OrangePi:**
+```python
+# apps/cli/src/tools/opi-sniffer/opi_hci_raw.py
+# Отправить vendor command через raw HCI socket
+# Проверить: загорается ли LED?
+```
+
+### Шаг 3: ATT Write Sequence Analysis
+**Цель:** Проверить, требуется ли ОПРЕДЕЛЁННАЯ ПОСЛЕДОВАТЕЛЬНОСТЬ записей на handle 0x001D.
+
+**Гипотеза:** SDK отправляет несколько команд в определённом порядке, и LED включается не одной командой, а комбинацией.
+
+**Метод:**
+1. В `with_cardio` capture извлечь ВСЕ ATT Write на handle 0x001D в хронологическом порядке
+2. Сравнить с `no_cardio` capture
+3. Найти разницу в sequence
+
+**Тест на OrangePi:**
+```python
+# Воспроизвести точную sequence из capture
+# Проверить: загорается ли LED?
+```
+
+### Шаг 4: Connection Parameters / PHY / MTU
+**Цель:** Проверить, активирует ли LED изменение параметров соединения.
+
+**Гипотеза:** LED включается как side-effect от connection parameter update, PHY change или MTU negotiation.
+
+**Метод:**
+1. В capture найти HCI commands: `0x2013` (LE Connection Update), `0x2032` (LE Set PHY), `0x2002` (Read Buffer Size)
+2. Сравнить timing: происходят ли они ДО или ПОСЛЕ включения LED?
+
+### Шаг 5: Reproduce на OrangePi
+**Цель:** Воспроизвести найденный механизм на OrangePi и подтвердить LED activation.
+
+**После успеха:**
+- Обновить PROTOCOL_v2.md с точным форматом команды/sequence
+- Добавить пример кода в `apps/cli/src/tools/opi-sniffer/`
+- Интегрировать в CLI через `webbluetooth`
+
+### Критерий завершения Phase 5
+- [ ] LED включается через CLI/OrangePi без SDK
+- [ ] Точный механизм задокументирован в PROTOCOL_v2.md
+- [ ] Код воспроизведения закоммичен
+
+---
 
 ### Оптимизация методики
 
