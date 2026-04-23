@@ -79,10 +79,15 @@
 ### 2.2 Windows CLI
 | Feature | Status | Notes |
 |---------|--------|-------|
-| Bluetooth radio | ⚠️ Issues | Realtek adapter shows "Unknown", Intel shows "OK" |
-| Device pairing | ⚠️ Broken | Headband paired with old adapter, shows "Error" |
-| CLI execution | ❌ Blocked | YandexDisk ENOSPC error (quota exceeded) |
-| webbluetooth scan | ⚠️ Untested | Needs working Bluetooth + pairing |
+| Bluetooth radio | ✅ Intel OK | Intel adapter works, Realtek shows "Unknown" |
+| Device pairing | ✅ Works | Headband connects despite "Error" status |
+| CLI execution | ✅ Works | YandexDisk cleaned, CLI runs |
+| webbluetooth scan | ✅ Works | Finds and connects to Headband |
+| GATT discovery | ✅ Works | All 6 characteristics found |
+| Command write | ✅ Works | Startup sequence sent successfully |
+| PPG notify | ✅ Works | 108-byte packets @ high frequency |
+| EEG notify | ⚠️ Partial | Only 4-byte status packets, no EEG data |
+| Battery read | ✅ Works | Returns 3% (device needs charging) |
 
 **Blocker:** YandexDisk quota + Bluetooth adapter mismatch.
 
@@ -102,7 +107,7 @@
 | Feature | Reason |
 |---------|--------|
 | PPG LED activation via CLI | Unknown command format/sequence |
-| Windows CLI full test | YandexDisk ENOSPC + Bluetooth pairing issues |
+| EEG data via Windows CLI | Only status packets (4 bytes), no EEG frames (20 bytes) |
 | SDK ctypes automation | DLL is .NET assembly, not native |
 | BLED112 sniffer | No programmer to flash sniffer firmware |
 | USBPcap | Driver not loading |
@@ -126,18 +131,16 @@
 
 ## 5. Next Steps Priority
 
-### Immediate (can do now on OrangePi)
-1. ✅ **EEG streaming** — fully working, can collect data
-2. ✅ **MEMS streaming** — format decoded, can collect
-3. ✅ **Resistance/Impedance** — command works, can measure
-4. ✅ **Battery monitoring** — simple read
-
-### Requires Windows fix
-5. ⚠️ **Clean YandexDisk or move project** — unblock CLI
-6. ⚠️ **Fix Windows Bluetooth pairing** — remove old pairing, re-pair with Intel adapter
-7. ⚠️ **Test CLI end-to-end** — verify `--test-single` works on Windows
+### Immediate (can do now)
+1. ✅ **EEG streaming** — works on OrangePi, NOT on Windows (only status packets)
+2. ✅ **PPG data streaming** — works on Windows! 108-byte packets
+3. ✅ **MEMS streaming** — format decoded, can collect on OrangePi
+4. ✅ **Resistance/Impedance** — command works, can measure
+5. ✅ **Battery monitoring** — simple read
+6. ✅ **Windows CLI basics** — scan, connect, write, PPG notify all work
 
 ### Requires investigation
+7. ❓ **EEG on Windows** — why only 4-byte status, not 20-byte EEG frames?
 8. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
 9. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
 
