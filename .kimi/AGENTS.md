@@ -1,5 +1,170 @@
 # Agent Instructions for Neiry Hyperscan WebApp
 
+## Headband Pro Device Modes (CRITICAL)
+
+The Headband Pro has distinct physical states that MUST be understood for correct operation. Always check the LED indicator before making assumptions.
+
+### LED Indicator States
+
+| LED State | Visual | Meaning | Agent Action |
+|-----------|--------|---------|-------------|
+| **OFF** | Not lit | Device powered off, fully discharged, or charging without power | Power on device (short press 2 sec) or charge |
+| **Slow blink** | Green ~1/sec | Device ON, advertising BLE — ready to connect | Can connect if already bonded |
+| **Fast blink** | Green ~4/sec | **PAIRING MODE** — ready to bond with NEW adapter | REQUIRED for first pair or cross-platform switch |
+| **Solid** | Green continuous | **EEG STREAMING** — data is flowing | Normal operation during experiment |
+| **Charging red** | Red blink ~1/2 sec | Charging in progress | Wait for charge, don't disconnect USB |
+| **Charge complete** | Red solid | Battery full | Ready to use |
+| **Low battery** | Red rapid blink | Battery critical | Charge immediately |
+
+### Button Behavior
+
+| Action | Duration | Result |
+|--------|----------|--------|
+| Short press | ~2 seconds | **Power ON** → LED slow blink |
+| Long press | ~5 seconds | **Pairing mode** → LED fast blink |
+| Very long press | 5+ seconds | **Power cycle** (off then on) |
+
+### BLE States vs Physical States
+
+```
+[OFF] --short press--> [ON/advertising] --connect--> [connected]
+                                              |
+                                              v
+                                        [EEG streaming] <-- 0x03 START_SIGNAL
+                                              |
+                                        [disconnect] --> [ON/advertising]
+```
+
+**Key distinction:** `connected` (GATT link) ≠ `streaming` (EEG data). A device can be connected but not streaming.
+
+### Bonding Rules (CRITICAL)
+
+1. **One bonding at a time**: Headband Pro stores bonding keys for ONE adapter only
+2. **Cross-platform switch requires pairing mode**: Moving from Windows to Linux (or vice versa) ALWAYS requires:
+   - Remove bonding from OLD adapter
+   - Put device in pairing mode (fast blink)
+   - Pair with NEW adapter
+3. **Same platform, different adapter**: May work without pairing mode if keys are compatible
+4. **0 services symptom**: Device is bonded to DIFFERENT adapter than currently used
+
+### HotSwap State Fields
+
+When working with hotswap, these fields track device mode:
+
+```python
+{
+    "status": "available" | "connected",        # Logical state in hotswap
+    "ble_state": "disconnected" | "advertising" | "connected" | "streaming" | "resist",
+    "led_state": "off" | "slow_blink" | "fast_blink" | "solid" | "charging_red" | "charging_complete" | "low_battery",
+    "bonded_to": "windows_intel" | "orangepi_hci0" | ...,  # Which adapter holds keys
+    "services_verified": true | false,           # Were GATT services confirmed?
+    "pairing_mode_required": true | false,       # Will need pairing mode for next switch
+}
+```
+
+### HotSwap Commands for Mode Management
+
+```bash
+# Check all devices and their modes
+python hotswap.py status
+
+# Record LED state observed by operator
+python hotswap.py led --device <MAC> --state slow_blink
+
+# Probe device state (interactive — asks for LED, checks bonding)
+python hotswap.py probe --device <MAC>
+
+# Full pairing cycle (remove old + pairing mode + bond + verify)
+python hotswap.py pair --device <MAC> --adapter <ADAPTER>
+
+# Acquire with auto pairing-mode detection
+python hotswap.py acquire --device <MAC> --adapter <ADAPTER> --owner <OWNER>
+
+# Cross-platform switch (auto-detects, prompts for pairing mode)
+python hotswap.py switch --device <MAC> --adapter <ADAPTER> --owner <OWNER>
+```
+
+### Decision Tree: Device Not Found / Not Connecting
+
+```
+Device not in scan?
+  └─ LED off? → Power on (short press 2 sec)
+  └─ LED slow blink? → Already bonded elsewhere → Check bonded_to in state
+  └─ LED fast blink? → In pairing mode → Should be visible, check adapter
+
+Connect succeeds but 0 services?
+  └─ bonded_to != current adapter → Cross-platform conflict
+  └─ Solution: hotswap.py pair --device <MAC> --adapter <ADAPTER>
+
+Connection drops during streaming?
+  └─ LED went off? → Battery dead
+  └─ LED slow blink? → Device rebooted, reconnect
+  └─ LED solid on other device? → Check if wrong MAC
+```
+
+---
+
+## New Device Onboarding Protocol
+
+When a new Headband Pro arrives (unknown serial/MAC), follow this protocol:
+
+### Prerequisites
+- Capsule SDK v2.0.40 installed (`CapsuleClient.dll` available)
+- Device charged (LED shows red solid or green slow blink when ON)
+
+### Protocol Steps
+
+```bash
+# Step 0: Ensure no other process holds BLE
+Get-Process | Where-Object { $_.ProcessName -match "Capsule|node|tsx" }
+# Kill any hanging processes
+
+# Step 1: Put device in pairing mode
+# Long-press button ~5 seconds until LED blinks FAST (4/sec)
+
+# Step 2: Run onboarding script
+python apps/cli/tools/onboard_new_device.py --auto-register --yes
+```
+
+### What the script does:
+
+| Step | Action | Verification |
+|------|--------|-------------|
+| 1/5 | SDK discovery | Device found via Capsule SDK (confirms pairing mode worked) |
+| 2/5 | SDK verification | Connect, read serial/battery/channels, test EEG stream |
+| 3/5 | BLE MAC discovery | Find MAC via Windows PnP or manual input |
+| 4/5 | Code registration | Auto-add to `KNOWN_DEVICE_MACS`, `DEVICE_SERIALS`, `DEVICE_REGISTRY` |
+| 5/5 | HotSwap registration | Add to live state with `onboard_profile` |
+
+### Manual registration (if script fails):
+
+```bash
+# 1. Get serial from device sticker or SDK
+# 2. Get MAC from Windows Bluetooth settings
+# 3. Add to device-manager.ts:
+#    'xx:xx:xx:xx:xx:xx',  // <serial> <color>
+# 4. Add to index.ts:
+#    'xx:xx:xx:xx:xx:xx': '<serial>',
+# 5. Add to hotswap/lib/state.py DEVICE_REGISTRY:
+#    "XX:XX:XX:XX:XX:XX": {"serial": "<serial>", "name": "Headband Pro", "color": "<color>"},
+# 6. Run: python hotswap/hotswap.py init
+```
+
+### Post-onboarding validation:
+
+```bash
+# Check device appears in status
+python hotswap/hotswap.py status
+
+# Pair with target adapter
+python hotswap/hotswap.py pair --device <MAC> --adapter windows_intel
+
+# Test with CLI
+npx tsx apps/cli/src/index.ts --auto --max-devices 1 --duration 10
+```
+
+---
+
 ## Bluetooth Device Management Rules
 
 ### Rule 1: Windows Bluetooth Stack Behavior
@@ -275,27 +440,26 @@ To find exact BLE bytes, need:
 ## BLE HCI Capture Analysis (2026-04-22)
 
 ### Capture Method
-ETW BTHPORT provider via 
-etsh trace (NO admin required):
-`ash
+ETW BTHPORT provider via netsh trace (NO admin required):
+```bash
 netsh trace start provider=Microsoft-Windows-BTH-BTHPORT capture=yes report=no maxsize=256 tracefile="capture.etl"
 # Run SDK test
 netsh trace stop
 tracerpt capture.etl -o capture.csv -of CSV -y
-`
+```
 
 ### Key Finding: ATT Write Command ONLY with Cardio
 
 | Command | Handle | Value | With Cardio | Without Cardio | Description |
 |---------|--------|-------|:-----------:|:--------------:|-------------|
-|  x0B20 | 0x004C | 3C000001 | ? 3x | ? | **PPG/Cardio activation?** |
-|  x0B20 | 0x01BD | 1D000000 | ? | ? | Common command |
-|  x0B20 | 0x01BD | 1D000001 | ? | ? | Common command |
-|  x0C20 | 0x0002 |  0 | ? | ? | Battery notify disable? |
-|  x0C20 | 0x0002 |  1 | ? | ? | Battery notify enable? |
+| x0B20 | 0x004C | 3C000001 | ? 3x | ? | **PPG/Cardio activation?** |
+| x0B20 | 0x01BD | 1D000000 | ? | ? | Common command |
+| x0B20 | 0x01BD | 1D000001 | ? | ? | Common command |
+| x0C20 | 0x0002 | 0 | ? | ? | Battery notify disable? |
+| x0C20 | 0x0002 | 1 | ? | ? | Battery notify enable? |
 
 ### Hypothesis
-Handle  x004C with value  x3C000001 is the **PPG LED activation command**.
+Handle x004C with value x3C000001 is the **PPG LED activation command**.
 It is sent by SDK when clCCardio_Create() is called, BEFORE start().
 
 ### Next Step

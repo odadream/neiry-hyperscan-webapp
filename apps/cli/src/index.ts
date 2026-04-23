@@ -20,6 +20,7 @@ const DEVICE_SERIALS: Record<string, string> = {
   'fc:e3:27:df:34:61': '822058',
   'c0:33:3e:e4:e5:1c': '821654',
   'c1:ce:e2:e5:3b:a8': '822204',
+  'c3:d3:02:0e:6a:a8': '820976',  // onboarded
 };
 
 const HELP = `

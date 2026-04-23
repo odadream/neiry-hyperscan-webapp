@@ -1,8 +1,14 @@
 #!/usr/bin/env python3
-"""SSH remote execution on OrangePi + PowerShell on Windows."""
+"""SSH remote execution on OrangePi + PowerShell on Windows.
+
+Bonding management:
+  - remove_bonding: delete keys from OS so device can pair elsewhere
+  - verify_services: check GATT services are accessible after connect
+  - prompt_pairing_mode: interactive helper for operator
+"""
 
 import subprocess
-from typing import Tuple
+from typing import Tuple, Optional
 
 
 class RemoteExecutor:
@@ -64,6 +70,28 @@ class RemoteExecutor:
         except Exception as e:
             return "", str(e)
 
+    # ------------------------------------------------------------------
+    # Bonding removal (critical for cross-platform switch)
+    # ------------------------------------------------------------------
+
+    def opi_ble_remove_bonding(self, mac: str, hci: str = "hci1") -> bool:
+        """Remove bonding keys from OrangePi so device can pair elsewhere."""
+        cmds = f"""
+hciconfig {hci} up
+echo -e "remove {mac}\nquit" | bluetoothctl 2>/dev/null
+sleep 1
+bluetoothctl info {mac} 2>/dev/null | grep -i paired || echo "REMOVED"
+"""
+        stdout, _ = self.opi(cmds, timeout=15)
+        return "REMOVED" in stdout or "Paired: no" in stdout
+
+    def win_ble_remove_bonding(self, mac: str) -> bool:
+        """Remove device from Windows paired devices."""
+        from pathlib import Path
+        ps_file = Path(__file__).parent / "_win_remove_bonding.ps1"
+        stdout, _ = self.win_ps_file(str(ps_file), f"-mac '{mac}'", timeout=15)
+        return "REMOVED" in stdout or "NOTFOUND" in stdout
+
     def opi_ble_disconnect(self, mac: str) -> bool:
         cmds = f"""
 echo -e "disconnect {mac}\nquit" | bluetoothctl 2>/dev/null
@@ -103,3 +131,89 @@ bluetoothctl info {mac} | grep -E "Connected|Paired"
         print(f"        3. Select 'Headband' ({mac})")
         print(f"        4. Wait for connection")
         return True
+
+    # ------------------------------------------------------------------
+    # Service verification
+    # ------------------------------------------------------------------
+
+    def opi_ble_verify_services(self, mac: str, hci: str = "hci1") -> Tuple[bool, str]:
+        """Check if GATT services are accessible after pairing."""
+        cmds = f"""
+hciconfig {hci} up
+# Try to read primary services via gatttool
+gatttool -b {mac} --primary 2>/dev/null | head -5
+"""
+        stdout, stderr = self.opi(cmds, timeout=15)
+        has_services = len(stdout.strip().split("\n")) >= 2 and "handle" in stdout.lower()
+        return has_services, stdout
+
+    def win_ble_verify_services(self, mac: str) -> Tuple[bool, str]:
+        """Check if Windows sees GATT services for the device."""
+        ps = f"""
+$dev = Get-PnpDevice -Class Bluetooth | Where-Object {{
+    $_.FriendlyName -like '*Headband*' -or
+    $_.InstanceId -like '*{mac.replace(':', '')}*'
+}} | Select-Object -First 1
+if ($dev) {{
+    $children = Get-PnpDeviceProperty -InstanceId $dev.InstanceId | Where-Object {{ $_.KeyName -like '*Service*' }}
+    if ($children) {{ "HAS_SERVICES" }} else {{ "NO_SERVICES" }}
+}} else {{
+    "NOTFOUND"
+}}
+"""
+        stdout, _ = self.win_ps(ps, timeout=10)
+        has_services = "HAS_SERVICES" in stdout
+        return has_services, stdout
+
+    # ------------------------------------------------------------------
+    # Interactive helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def prompt_pairing_mode() -> bool:
+        """Interactive prompt for operator to put device in pairing mode."""
+        print("\n" + "=" * 60)
+        print("  PAIRING MODE REQUIRED")
+        print("=" * 60)
+        print("""
+  The device must be put in PAIRING MODE to bond with a new adapter.
+
+  Steps:
+    1. Make sure device is ON (short press button, LED blinks 1/sec)
+    2. HOLD the triangular power button for ~5 seconds
+    3. Watch the LED — it should start blinking FAST (4 times/sec)
+    4. Release the button — device is now in pairing mode
+
+  The pairing mode lasts ~30-60 seconds.
+""")
+        while True:
+            resp = input("  Is the LED blinking FAST (4x/sec)? [yes/no/retry]: ").strip().lower()
+            if resp in ("yes", "y"):
+                return True
+            if resp in ("no", "n"):
+                print("  Please try again. Make sure to hold the button for 5+ seconds.")
+                continue
+            if resp in ("retry", "r"):
+                print("  Please hold the button again until LED blinks fast.")
+                continue
+            print("  Please answer 'yes', 'no', or 'retry'.")
+
+    @staticmethod
+    def prompt_led_state() -> Optional[str]:
+        """Ask operator to report current LED state."""
+        print("\n  What does the LED show right now?")
+        print("    [0] Not lit at all (off)")
+        print("    [1] Blinking green slowly (~1/sec)")
+        print("    [2] Blinking green FAST (~4/sec)")
+        print("    [3] Solid green (continuously on)")
+        print("    [4] Blinking red (~1 per 2 sec)")
+        print("    [5] Solid red")
+        print("    [6] Blinking red rapidly")
+        print("    [?] Unknown / can't see")
+        choice = input("  Enter number [0-6,?]: ").strip()
+        mapping = {
+            "0": "off", "1": "slow_blink", "2": "fast_blink",
+            "3": "solid", "4": "charging_red", "5": "charging_complete",
+            "6": "low_battery", "?": "unknown",
+        }
+        return mapping.get(choice, "unknown")

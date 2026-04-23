@@ -24,6 +24,7 @@ const KNOWN_DEVICE_MACS = new Set([
   'fc:e3:27:df:34:61',  // 822058 white
   'c0:33:3e:e4:e5:1c',  // 821654 black
   'c1:ce:e2:e5:3b:a8',  // 822204 new
+  'c3:d3:02:0e:6a:a8',  // 820976 (onboarded)
 ]);
 
 function sleep(ms: number) { return new Promise<void>((r) => setTimeout(r, ms)); }
