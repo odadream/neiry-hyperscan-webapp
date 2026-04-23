@@ -179,7 +179,7 @@ echo -e "remove {device_mac}\nquit" | bluetoothctl 2>/dev/null
         self._run_opi_command(f"pkill -f 'gatttool.*{device_mac}' 2>/dev/null; pkill -f 'bluetoothctl' 2>/dev/null", timeout=5)
         
         if "Successful disconnected" in stdout or "not connected" in stdout:
-            print(f"  [OPI] ✓ Disconnected")
+            print(f"  [OPI] [OK] Disconnected")
             return True
         print(f"  [OPI] Disconnect sent (result: {stdout.strip()[:100]})")
         return True  # Считаем что disconnect отправлен
@@ -207,10 +207,10 @@ if ($device) {{
                 text=True,
                 timeout=15,
             )
-            print(f"  [WIN] ✓ Disconnect sent")
+            print(f"  [WIN] [OK] Disconnect sent")
             return True
         except Exception as e:
-            print(f"  [WIN] ⚠ Could not disconnect: {e}")
+            print(f"  [WIN] [WARN] Could not disconnect: {e}")
             return False
     
     def _ble_pair_opi(self, device_mac: str) -> bool:
@@ -237,7 +237,7 @@ bluetoothctl info {device_mac} | grep -E "Connected|Paired"
         stdout, stderr = self._run_opi_command(cmds, timeout=30)
         
         if "Paired: yes" in stdout or "Connected: yes" in stdout:
-            print(f"  [OPI] ✓ Paired/Connected")
+            print(f"  [OPI] [OK] Paired/Connected")
             return True
         print(f"  [OPI] Pair result: {stdout.strip()[:200]}")
         return "Connected: no" in stdout or "Paired: no" in stdout
@@ -246,7 +246,7 @@ bluetoothctl info {device_mac} | grep -E "Connected|Paired"
         """Сопрячь устройство с Windows (требует ручного вмешательства)."""
         print(f"  [WIN] To pair with Windows:")
         print(f"        1. Put headband in pairing mode (long press button)")
-        print(f"        2. Go to Windows Settings → Bluetooth → Add device")
+        print(f"        2. Go to Windows Settings -> Bluetooth -> Add device")
         print(f"        3. Select 'Headband' ({device_mac})")
         print(f"        4. Wait for connection")
         return True  # Windows pairing требует UI
@@ -282,13 +282,21 @@ bluetoothctl info {device_mac} | grep -E "Connected|Paired"
         # Проверяем не занят ли адаптер другим устройством
         adapter_info = self.state["adapters"][adapter]
         if adapter_info["status"] == "active" and adapter_info["device"] != device_mac:
-            other_device = adapter_info["device"]
-            print(f"! Adapter {adapter} has {other_device}. Releasing...")
-            self._remote_disconnect(other_device, adapter)
+            other_mac = adapter_info["device"]
+            print(f"! Adapter {adapter} has {other_mac}. Releasing...")
+            self._remote_disconnect(other_mac, adapter)
+            # Сбрасываем состояние старого устройства
+            for mac, dev in self.state["devices"].items():
+                if mac.upper() == other_mac.upper():
+                    dev["status"] = "available"
+                    dev["adapter"] = None
+                    dev["owner"] = None
+                    dev["since"] = None
+                    break
             time.sleep(1)
         
         # Выполняем переключение
-        print(f"\n→ Switching {device['name']} S/N {device['serial']} to {adapter}...")
+        print(f"\n-> Switching {device['name']} S/N {device['serial']} to {adapter}...")
         
         if adapter == "orangepi_hci1":
             # Отключаем от Windows, сопрягаем с OrangePi
@@ -404,29 +412,29 @@ bluetoothctl info {device_mac} | grep -E "Connected|Paired"
             if dev["status"] == "connected":
                 print(f"    [{color_dot} ON] {dev['name']} S/N {dev['serial']}")
                 print(f"          MAC: {mac}")
-                print(f"          → Adapter: {dev['adapter']} | Owner: {dev['owner']}")
-                print(f"          → Since: {dev['since'][:19] if dev['since'] else 'N/A'}")
+                print(f"          -> Adapter: {dev['adapter']} | Owner: {dev['owner']}")
+                print(f"          -> Since: {dev['since'][:19] if dev['since'] else 'N/A'}")
                 if dev.get("paired_adapters"):
-                    print(f"          → Paired with: {', '.join(dev['paired_adapters'])}")
+                    print(f"          -> Paired with: {', '.join(dev['paired_adapters'])}")
             else:
                 print(f"    [{color_dot}  ] {dev['name']} S/N {dev['serial']}")
                 print(f"          MAC: {mac} (available)")
                 if dev.get("paired_adapters"):
-                    print(f"          → Previously paired: {', '.join(dev['paired_adapters'])}")
+                    print(f"          -> Previously paired: {', '.join(dev['paired_adapters'])}")
                 if dev.get("last_seen"):
-                    print(f"          → Last seen: {dev['last_seen'][:19]}")
+                    print(f"          -> Last seen: {dev['last_seen'][:19]}")
         
         print("\n  Adapters:")
         for name, adapter in self.state["adapters"].items():
             platform_icon = "[L]" if adapter.get("platform") == "linux" else "[W]"
             if adapter["status"] == "active":
                 print(f"    [{platform_icon} ON] {name} ({adapter['type']}/{adapter['chip']})")
-                print(f"           → Device: {adapter.get('device', 'none')}")
-                print(f"           → Owner: {adapter.get('owner', 'none')}")
-                print(f"           → Host: {adapter['host']}")
+                print(f"           -> Device: {adapter.get('device', 'none')}")
+                print(f"           -> Owner: {adapter.get('owner', 'none')}")
+                print(f"           -> Host: {adapter['host']}")
             else:
                 print(f"    [{platform_icon}  ] {name} ({adapter['type']}/{adapter['chip']}) — idle")
-                print(f"           → Host: {adapter['host']}")
+                print(f"           -> Host: {adapter['host']}")
         
         if verbose:
             print("\n  Recent History (last 10 events):")
