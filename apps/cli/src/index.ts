@@ -215,7 +215,27 @@ async function main() {
   // Test-single mode: connect one device, validate, start streaming, stop
   if (command === 'test-single') {
     logger.info('init', '=== Single Device Test Mode ===');
-    const manager = new DeviceManager(logger, cfg);
+    
+    let packetCount = 0;
+    let sampleCount = 0;
+    
+    const manager = new DeviceManager(logger, cfg, {
+      onNotifyRaw: (d, hex, bytes) => {
+        logger.rx('streaming', `[${d.name}] ${hex.slice(0, 60)}... (${bytes}b)`, { deviceId: d.id });
+      },
+      onEEGData: (d, packet) => {
+        if (!packet) return;
+        packetCount++;
+        const samples = Object.keys(packet.samples).length;
+        sampleCount += samples;
+        if (packetCount <= 5) {
+          const chValues = Object.entries(packet.samples)
+            .map(([ch, val]) => `${ch}=${val.toFixed(1)}µV`)
+            .join(', ');
+          logger.debug('streaming', `[${d.name}] Packet #${packet.packetNum}: ${chValues}`, { deviceId: d.id });
+        }
+      },
+    });
 
     logger.info('discovery', 'Scanning for a device...');
     const devices = await manager.scan();
@@ -255,6 +275,7 @@ async function main() {
       logger.info('streaming', 'Collecting for 10 seconds...');
       await new Promise((r) => setTimeout(r, 10000));
 
+      logger.info('streaming', `Collection complete: ${packetCount} packets, ${sampleCount} samples`);
       logger.info('streaming', 'Stopping...');
       await manager.stopSignal(device.id);
     } else {

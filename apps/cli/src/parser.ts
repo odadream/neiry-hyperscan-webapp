@@ -20,7 +20,7 @@ export function parseEEGData(
   // Read counter
   let rawCounter: number;
   if (counterSize === 4) {
-    rawCounter = data.getUint32(0, false); // big-endian for pro
+    rawCounter = data.getUint32(0, true); // little-endian for pro (device 822058)
     offset = 4;
   } else {
     rawCounter = data.getUint16(0, true); // little-endian for legacy
@@ -95,11 +95,8 @@ export function parseEEGData(
 
 function readSigned24(data: DataView, offset: number, littleEndian: boolean): number {
   let raw: number;
-  if (littleEndian) {
-    raw = data.getUint8(offset) | (data.getUint8(offset + 1) << 8) | (data.getUint8(offset + 2) << 16);
-  } else {
-    raw = (data.getUint8(offset) << 16) | (data.getUint8(offset + 1) << 8) | data.getUint8(offset + 2);
-  }
+  // Device 822058 sends little-endian regardless of protocol version
+  raw = data.getUint8(offset) | (data.getUint8(offset + 1) << 8) | (data.getUint8(offset + 2) << 16);
   // Sign extend from 24 to 32 bits
   if (raw & 0x800000) {
     raw |= ~0xFFFFFF;

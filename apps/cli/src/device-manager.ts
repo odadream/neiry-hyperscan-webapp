@@ -359,15 +359,6 @@ export class DeviceManager {
         return false;
       }
 
-      // Start notifications
-      try {
-        await notifyChar.startNotifications();
-      } catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        this.logger.deviceLog('streaming', deviceId, device.name, 'startNotifications', 'failure', m, 'error', 'NOTIFY_ERROR');
-        return false;
-      }
-
       // Data handler
       const onNotify = (event: Event) => {
         const ch = event.target as BluetoothRemoteGATTCharacteristic;
@@ -394,6 +385,15 @@ export class DeviceManager {
       if (oldHandler) notifyChar.removeEventListener('characteristicvaluechanged', oldHandler);
       this.notifyHandlers.set(deviceId, onNotify);
       notifyChar.addEventListener('characteristicvaluechanged', onNotify);
+
+      // Start notifications AFTER setting up listener
+      try {
+        await notifyChar.startNotifications();
+      } catch (e) {
+        const m = e instanceof Error ? e.message : String(e);
+        this.logger.deviceLog('streaming', deviceId, device.name, 'startNotifications', 'failure', m, 'error', 'NOTIFY_ERROR');
+        return false;
+      }
 
       // Startup sequence
       const sequence = makeStartupSequence(device.settings);
