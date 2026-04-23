@@ -52,19 +52,59 @@ DEVICE_REGISTRY = {
 }
 
 ADAPTER_REGISTRY = {
+    "orangepi_hci0": {
+        "type": "USB",
+        "chip": "Realtek BT5.3",
+        "host": "192.168.88.20",
+        "hci": "hci0",
+        "platform": "linux",
+        "mac": "8C:88:4B:66:D7:A9",
+        "status": "active",
+    },
     "orangepi_hci1": {
         "type": "UART",
-        "chip": "Spreadtrum",
+        "chip": "Spreadtrum BT5.0",
         "host": "192.168.88.20",
         "hci": "hci1",
         "platform": "linux",
+        "mac": "A3:C6:66:18:41:69",
+        "status": "active",
     },
-    "windows_usb": {
-        "type": "USB",
-        "chip": "Realtek",
+    "windows_intel": {
+        "type": "Integrated",
+        "chip": "Intel AX201 BT5.2",
         "host": "localhost",
         "hci": None,
         "platform": "windows",
+        "mac": "BC:17:B8:7A:E6:DE",
+        "status": "active",
+    },
+    "windows_rtl54": {
+        "type": "USB",
+        "chip": "Realtek BT5.4",
+        "host": "localhost",
+        "hci": None,
+        "platform": "windows",
+        "mac": None,
+        "status": "error",
+    },
+    "windows_rtl53": {
+        "type": "USB",
+        "chip": "Realtek BT5.3",
+        "host": "localhost",
+        "hci": None,
+        "platform": "windows",
+        "mac": None,
+        "status": "unknown",
+    },
+    "windows_asus": {
+        "type": "USB",
+        "chip": "Realtek BT5.0 (ASUS)",
+        "host": "localhost",
+        "hci": None,
+        "platform": "windows",
+        "mac": None,
+        "status": "error",
     },
 }
 
@@ -213,13 +253,13 @@ if ($device) {{
             print(f"  [WIN] [WARN] Could not disconnect: {e}")
             return False
     
-    def _ble_pair_opi(self, device_mac: str) -> bool:
+    def _ble_pair_opi(self, device_mac: str, hci: str = "hci1") -> bool:
         """Сопрячь устройство с OrangePi."""
-        print(f"  [OPI] Pairing {device_mac}...")
+        print(f"  [OPI] Pairing {device_mac} on {hci}...")
         
         cmds = f"""
 # Убедимся что адаптер включен
-hciconfig hci1 up
+hciconfig {hci} up
 # Удалим старое сопряжение если есть
 bluetoothctl remove {device_mac} 2>/dev/null
 sleep 1
@@ -298,15 +338,16 @@ bluetoothctl info {device_mac} | grep -E "Connected|Paired"
         # Выполняем переключение
         print(f"\n-> Switching {device['name']} S/N {device['serial']} to {adapter}...")
         
-        if adapter == "orangepi_hci1":
+        if adapter.startswith("orangepi_"):
             # Отключаем от Windows, сопрягаем с OrangePi
-            if device.get("adapter") == "windows_usb":
+            if device.get("adapter") and device.get("adapter").startswith("windows_"):
                 self._ble_disconnect_windows(device_mac)
                 time.sleep(2)
-            success = self._ble_pair_opi(device_mac)
-        elif adapter == "windows_usb":
+            hci = ADAPTER_REGISTRY[adapter].get("hci", "hci1")
+            success = self._ble_pair_opi(device_mac, hci)
+        elif adapter.startswith("windows_"):
             # Отключаем от OrangePi, готовим для Windows
-            if device.get("adapter") == "orangepi_hci1":
+            if device.get("adapter") and device.get("adapter").startswith("orangepi_"):
                 self._ble_disconnect_opi(device_mac)
                 time.sleep(2)
             success = self._ble_pair_windows(device_mac)
@@ -510,7 +551,7 @@ def main():
         "history", "switch", "disconnect"
     ])
     parser.add_argument("--device", "-d", help="Device MAC address")
-    parser.add_argument("--adapter", "-a", help="Adapter name (orangepi_hci1, windows_usb)")
+    parser.add_argument("--adapter", "-a", help="Adapter name (orangepi_hci0, orangepi_hci1, windows_intel, windows_rtl54, windows_rtl53, windows_asus)")
     parser.add_argument("--owner", "-o", help="Process name owning the device")
     parser.add_argument("--force", "-f", action="store_true", help="Force acquire even if busy")
     parser.add_argument("--verbose", "-v", action="store_true", help="Show verbose output")
