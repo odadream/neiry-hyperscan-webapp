@@ -23,3 +23,10 @@
 2026-04-20 18:00 | P3.1 | Sequential auto-connect | DONE | 2.5s delay. Retry on 0x85. 3 attempts.
 2026-04-20 15:00 | P3.3 | CSV rotation | DONE | Per-device CSV. Session dir. Structured logger.
 2026-04-19 12:00 | P1.1 | webbluetooth chosen over noble | DECISION | Better Win support. deviceFound callback.
+2026-04-23 06:33 | NET | MikroTik hAP lite discovered and analyzed | DONE | Model RB941-2nD, ROS 6.49.17, 32MB RAM, single 2.4GHz radio. SSH key auth configured with legacy algo workaround.
+2026-04-23 06:45 | NET | WiFi station mode configured | DONE | Connected to Hotel_ZuL (BSSID 26:A4:3C:DF:04:53, -61dBm). WAN IP 192.168.11.214/23. Internet via NAT working.
+2026-04-23 06:50 | NET | CPU 100% issue encountered | PROBLEM | After removing wlan1 from bridge. Likely broadcast storm or firewall loop. Router became unresponsive. Requires physical reset.
+2026-04-23 06:58 | NET | NETWORK.md + D4 entry created | DONE | Full documentation in .kimi/NETWORK.md. Post-reset configuration plan documented. See DEVICES.db.md D4.
+2026-04-23 07:15 | NET | RouterBOOT firmware upgraded | DONE | 3.33 → 6.49.17. Reboot successful.
+2026-04-23 07:18 | NET | WiFi optimized | DONE | band=2ghz-onlyn, disabled ipv6/hotspot/mpls. CPU 19%, RAM 7.7MB free.
+2026-04-23 07:25 | NET | OrangePi connected | DONE | MAC 02:00:BB:C9:D7:1D, IP 192.168.88.20 static. PC fixed at 192.168.88.10.

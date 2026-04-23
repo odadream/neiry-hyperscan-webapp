@@ -1,0 +1,381 @@
+# Network Infrastructure — MikroTik hAP lite
+
+> Lab network backbone device. Provides internet uplink via WiFi station mode and LAN connectivity for development hosts.
+> Updated: 2026-04-23
+
+---
+
+## D4: RouterBOARD 941-2nD (hAP lite)
+
+### Hardware Specs
+
+| Field | Value |
+|-------|-------|
+| model | RouterBOARD 941-2nD |
+| board-name | hAP lite |
+| serial-number | 6616054A6D07 |
+| firmware-type | qca9531L |
+| factory-firmware | 3.33 |
+| current-firmware | 6.49.17 ✅ upgraded |
+| architecture | smips |
+| cpu | MIPS 24Kc V7.4 |
+| cpu-count | 1 |
+| cpu-frequency | 650 MHz |
+| total-memory | 32.0 MiB |
+| total-hdd-space | 16.0 MiB |
+| wifi-chip | Atheros AR9300 |
+| wifi-band | 2.4 GHz only (802.11b/g/n, single chain) |
+| ethernet | 4× LAN 100 Mbps + 1× WAN 100 Mbps |
+| usb | None |
+| poe | None |
+
+### Resource Limits (Critical for Configuration)
+
+| Resource | Limit | Real-World Impact |
+|----------|-------|-------------------|
+| RAM 32 MB | **Severely constrained** | Max 10-15 firewall rules, no WireGuard, minimal VPN |
+| Flash 16 MB | **No extra packages** | Cannot install User Manager, Dude, advanced tools |
+| CPU 650 MHz | **Bottleneck** | NAT throughput ~90-100 Mbps max, CPU-bound at higher rates |
+| WiFi single-chain | **No 5 GHz** | Real throughput ~50-70 Mbps, interference-sensitive |
+| No USB | **No expansion** | No 4G modem, no external storage |
+
+---
+
+## Current RouterOS State
+
+| Field | Value |
+|-------|-------|
+| version | 6.49.17 (stable) |
+| build-time | Aug/07/2024 11:47:14 |
+| uptime | ~1h after last reboot |
+| free-memory | ~5.7-7.5 MiB (fluctuates) |
+| free-hdd-space | 7.0 MiB |
+| bad-blocks | 0% |
+
+### Installed Packages
+
+| Package | Version | Status |
+|---------|---------|--------|
+| routeros-smips | 6.49.17 | active |
+| system | 6.49.17 | active |
+| wireless | 6.49.17 | active |
+| dhcp | 6.49.17 | active |
+| security | 6.49.17 | active |
+| ppp | 6.49.17 | active |
+| routing | 6.49.17 | active |
+| mpls | 6.49.17 | active |
+| hotspot | 6.49.17 | active |
+| advanced-tools | 6.49.17 | active |
+| ipv6 | 6.49.17 | disabled |
+
+---
+
+## Network Configuration (Pre-Reset Snapshot)
+
+### WiFi (wlan1)
+
+| Field | Value |
+|-------|-------|
+| mode | station (was ap-bridge) |
+| ssid | Hotel_ZuL |
+| bssid | 26:A4:3C:DF:04:53 |
+| frequency | 2452 MHz (channel 9) |
+| band | 2ghz-b/g/n |
+| channel-width | 20/40mhz-XX |
+| security-profile | default (WPA2-PSK) |
+| tx-power | 17 dBm |
+| signal-strength | -61 to -63 dBm |
+| rx-rate | 78-130 Mbps |
+| tx-rate | 11-115.5 Mbps |
+| status | connected-to-ess |
+
+### IP Addresses
+
+| Address | Interface | Role |
+|---------|-----------|------|
+| 192.168.88.1/24 | bridge | LAN gateway |
+| 192.168.11.214/23 (DHCP) | wlan1 | WAN via Hotel_ZuL |
+
+### DHCP
+
+| Server | Interface | Pool | Status |
+|--------|-----------|------|--------|
+| defconf | bridge | 192.168.88.10-254 | active |
+| — | wlan1 | — | client (bound) |
+
+### Routing
+
+| DST-ADDRESS | Gateway | Status |
+|-------------|---------|--------|
+| 0.0.0.0/0 | 192.168.10.1 | active (via wlan1) |
+| 192.168.88.0/24 | bridge | connected |
+| 192.168.10.0/23 | wlan1 | connected |
+
+### Firewall
+
+| Chain | Action | Condition | Comment |
+|-------|--------|-----------|---------|
+| input | accept | established,related,untracked | defconf |
+| input | drop | invalid | defconf |
+| input | accept | icmp | defconf |
+| input | accept | dst=127.0.0.1 | defconf loopback |
+| input | drop | in-interface-list=!LAN | defconf WAN block |
+| forward | accept | ipsec-policy=in,ipsec | defconf |
+| forward | accept | ipsec-policy=out,ipsec | defconf |
+| forward | fasttrack | established,related | defconf |
+| forward | accept | established,related,untracked | defconf |
+| forward | drop | invalid | defconf |
+| forward | drop | new, !dstnat, in-interface-list=WAN | defconf |
+| srcnat | masquerade | out-interface-list=WAN | defconf NAT |
+
+### Interface Lists
+
+| List | Members |
+|------|---------|
+| LAN | bridge |
+| WAN | ether1, wlan1 |
+
+### Bridge
+
+| Field | Value |
+|-------|-------|
+| name | bridge |
+| protocol-mode | rstp → none (changed) |
+| fast-forward | yes |
+| ports | ether2, ether3, ether4 |
+
+---
+
+## SSH Access Configuration
+
+### Problem: OpenSSH 8.8+ Deprecated ssh-rsa
+
+RouterOS 6.x SSH server uses `ssh-rsa` (SHA1) which modern OpenSSH clients reject by default.
+
+### Solution: SSH Client Config
+
+File: `~/.ssh/config`
+
+```
+Host 192.168.88.1
+    HostName 192.168.88.1
+    User admin
+    IdentityFile ~/.ssh/id_rsa_mikrotik
+    PubkeyAcceptedKeyTypes +ssh-rsa
+    HostKeyAlgorithms +ssh-rsa
+    MACs hmac-sha1
+    KexAlgorithms +diffie-hellman-group14-sha1
+```
+
+### SSH Keys on Router
+
+| # | Type | User | Bits | Status |
+|---|------|------|------|--------|
+| 0 | RSA | admin | 2048 | imported |
+
+### Key Files (Local)
+
+| File | Purpose |
+|------|---------|
+| `~/.ssh/id_rsa_mikrotik` | Private key for MikroTik |
+| `~/.ssh/id_rsa_mikrotik.pub` | Public key (uploaded to router) |
+| `~/.ssh/config` | SSH client config with legacy algorithms |
+
+---
+
+## Access Methods
+
+| Method | Port | Status | Notes |
+|--------|------|--------|-------|
+| SSH | 22 | working | Requires legacy algo config |
+| Telnet | 23 | open | Disabled in final config |
+| Winbox | 8291 | open | MAC or IP connection |
+| WebFig (HTTP) | 80 | open | Disabled in final config |
+| FTP | 21 | working | For file upload only |
+
+### Winbox Connection
+- **IP:** 192.168.88.1
+- **MAC:** E4:8D:8C:9A:9E:AE
+- **User:** admin
+
+---
+
+## Known Issues & Lessons Learned
+
+### Issue 1: CPU 100% After Configuration Changes
+
+**Symptom:** After removing wlan1 from bridge and adding firewall rules, CPU load spiked to 100%.
+
+**Root Cause:** Likely broadcast storm or loop via ether4. The defconf firewall rule `drop all not coming from LAN` was hitting packets because wlan1 was not in WAN interface list initially.
+
+**Resolution:** 
+1. Add wlan1 to WAN interface list BEFORE removing from bridge
+2. Disable RSTP (protocol-mode=none) for simple LAN
+3. Ensure no physical loop between ports
+
+### Issue 2: WiFi Station Mode Disconnects LAN Clients
+
+**Symptom:** When wlan1 switched from ap-bridge to station, WiFi clients lost connection.
+
+**Root Cause:** Single radio cannot be AP and station simultaneously.
+
+**Resolution:** Ensure management host is connected via Ethernet (ether2-4) before switching mode.
+
+### Issue 3: SSH Key Format
+
+**Symptom:** `unable to import key (wrong format)` when importing ed25519 key.
+
+**Root Cause:** RouterOS 6.x only supports RSA and DSA keys. Ed25519 requires RouterOS 7.x.
+
+**Resolution:** Generate RSA 2048 key specifically for MikroTik.
+
+### Issue 4: Empty SSID After Mode Switch
+
+**Symptom:** After `set wlan1 mode=station ssid="Hotel_ZuL"`, SSID was empty.
+
+**Root Cause:** Quote escaping issue in SSH command.
+
+**Resolution:** Use single quotes or no quotes for SSID without spaces.
+
+---
+
+## Factory Reset Procedure (Official MikroTik)
+
+### hAP lite Reset Button Functions
+
+The reset button is located on the front panel, labeled **RES**. It is a small recessed button next to the microUSB power port. Use a pen, paperclip, or straightened pin to press it.
+
+### LED Indicators on hAP lite
+
+| LED | Color | Meaning |
+|-----|-------|---------|
+| PWR | Green | Power on |
+| ACT / USR | Green | Activity / User LED. Used for reset indication |
+| ETH1-4 | Green | Ethernet port link/activity |
+
+### Reset Timing (Critical!)
+
+| Hold Duration | LED Behavior | Action |
+|---------------|--------------|--------|
+| 0-3 sec | PWR on, ACT off | Normal boot |
+| ~5 sec | ACT starts flashing | **RELEASE NOW = Reset config to defaults** |
+| ~10 sec | ACT turns solid | Release = Enable CAPs mode |
+| ~15 sec | ACT turns off | Release = Netinstall mode (reinstall RouterOS) |
+
+### Correct Reset Steps
+
+1. **Unplug power** (remove microUSB cable)
+2. **Press and hold RES button** with a pen/paperclip
+3. **Plug in power** while holding RES
+4. **Wait until ACT LED starts flashing** (~5 seconds)
+5. **Release RES button immediately**
+6. **Wait 15-20 seconds** — ACT will flash twice = reset complete
+7. Router reboots with factory defaults
+
+### ⚠️ Common Mistakes
+
+- **Holding too long** (>10 sec) enters CAPs or Netinstall mode
+- **Not waiting for flash confirmation** — reset may not complete
+- **Old firmware bug:** On ROS < 6.28, reset button may not work. Upgrade firmware first if possible.
+
+### Default Credentials After Reset
+
+| Field | Value |
+|-------|-------|
+| IP Address | 192.168.88.1 |
+| Username | admin |
+| Password | **(blank / empty)** — just press Enter |
+| WiFi SSID | MikroTik-XXXXXX (last 6 digits of WiFi MAC) |
+| WiFi Password | **(none / open)** |
+
+### First Connection Methods
+
+| Method | Address | Notes |
+|--------|---------|-------|
+| Winbox (recommended) | MAC: E4:8D:8C:9A:9E:AE | Works even if IP is wrong |
+| WebFig | http://192.168.88.1 | Browser-based |
+| SSH | ssh admin@192.168.88.1 | Password: empty |
+
+**Important:** Connect your PC to **ether2-4** (LAN ports), NOT ether1 (WAN). After reset, ether1 is configured as WAN.
+
+---
+
+## Post-Reset Configuration Plan
+
+### Step 1: Initial Access
+1. Reset to factory defaults using procedure above
+2. Connect PC to ether2-4 via cable
+3. Open Winbox → Neighbors tab → find by MAC
+4. Login: admin / (no password)
+5. Set admin password immediately!
+6. Upload RSA public key via FTP or Winbox Files
+7. Import key: `/user ssh-keys import public-key-file=id_rsa_mikrotik.pub user=admin`
+
+### Step 2: SSH Client Setup (Local PC)
+1. Ensure `~/.ssh/config` has MikroTik host entry with legacy algorithms
+2. Test: `ssh 192.168.88.1 "/system identity print"`
+
+### Step 3: Network Configuration
+1. **Remove default config:** `/system reset-configuration no-defaults=yes` (or keep defconf and modify)
+2. **Bridge setup:** Create bridge for ether2-4
+3. **WiFi station:** Set wlan1 mode=station, ssid=Hotel_ZuL, frequency=2452
+4. **Security profile:** Set WPA2 key for Hotel_ZuL (or open if no password)
+5. **IP:** Set 192.168.88.1/24 on bridge
+6. **DHCP client:** Add on wlan1 for WAN
+7. **DHCP server:** Add on bridge for LAN (pool 192.168.88.100-200)
+8. **DNS:** Set 8.8.8.8, 8.8.4.4, allow-remote-requests=yes
+9. **NAT:** Add masquerade for wlan1
+10. **Firewall:** Keep defconf rules, ensure wlan1 in WAN list
+
+### Step 4: Optimization
+1. Disable unused services: telnet, ftp, www, api, api-ssl
+2. Disable unused packages: ipv6, hotspot, mpls (if not needed)
+3. Set WiFi tx-power-mode=all-rates-fixed
+4. Enable fast-forward on bridge
+5. Set bridge protocol-mode=none (for simple LAN)
+
+### Step 5: Verification
+1. Ping 8.8.8.8 from router
+2. Check DHCP leases on LAN
+3. Verify internet from connected PC
+4. Check CPU load < 20% at idle
+5. Check free-memory > 6 MiB
+
+---
+
+## Connected Lab Devices
+
+| Device | IP | MAC | Interface | Role | Status |
+|--------|-----|-----|-----------|------|--------|
+| PC-Admin | 192.168.88.10 | F0:2F:74:49:29:BE | ether4 | Primary management host | ✅ Static DHCP |
+| OrangePi-BLE | 192.168.88.20 | 02:00:BB:C9:D7:1D | ether3 | BLE sniffer / Linux host | ✅ Static DHCP |
+
+---
+
+## Commands Reference
+
+```bash
+# Check WiFi status
+/interface wireless monitor wlan1 once
+
+# Check registration (AP connection)
+/interface wireless registration-table print
+
+# Check DHCP client
+/ip dhcp-client print
+
+# Check routes
+/ip route print
+
+# Check CPU/memory
+/system resource print
+
+# Check firewall stats
+/ip firewall filter print stats
+
+# Backup config
+/system backup save name=before-changes
+
+# Export config
+/export compact file=myconfig
+```

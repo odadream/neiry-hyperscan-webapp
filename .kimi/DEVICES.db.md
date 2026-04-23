@@ -70,3 +70,28 @@
 | ble_status | ? |
 | health_score | ? |
 | notes | Need device for validation. UUID diff from Neiry. |
+
+## D4: RouterBOARD 941-2nD (hAP lite)
+| Field | Value |
+|-------|-------|
+| serial | 6616054A6D07 |
+| name | hAP lite |
+| type | Router |
+| routeros_ver | 6.49.17 |
+| firmware | 6.49.17 ✅ |
+| validated | 2026-04-23 |
+| lan_ip | 192.168.88.1/24 |
+| wan_ip | 192.168.11.214/23 (DHCP from Hotel_ZuL) |
+| wifi_mac | E4:8D:8C:9A:9E:B1 |
+| ethernet_mac | E4:8D:8C:9A:9E:AE |
+| wifi_mode | station (connected to Hotel_ZuL) |
+| wan_ssid | Hotel_ZuL |
+| wan_bssid | 26:A4:3C:DF:04:53 |
+| wan_signal | -61 dBm |
+| cpu_load | 19% idle (optimized) |
+| free_memory | ~6 MiB / 32 MiB |
+| ssh_key | RSA 2048 (id_rsa_mikrotik) |
+| ssh_algo | +ssh-rsa legacy required |
+| services | SSH (22), Winbox (8291) enabled; Telnet/FTP/HTTP disabled |
+| health_score | 60 |
+| notes | Station mode configured. Connected to Hotel_ZuL. CPU 19% idle after optimization. RouterBOOT 6.49.17. Static DHCP: PC=192.168.88.10, OrangePi=192.168.88.20. See NETWORK.md for full details. |
