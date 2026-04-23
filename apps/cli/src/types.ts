@@ -84,6 +84,7 @@ export interface DeviceSettings {
   littleEndian: boolean;    // true for legacy
   channels: string[];
   needsSettingsPacket: boolean;
+  sampleRate?: number;      // EEG sample rate in Hz (default: 250)
 }
 
 export interface LogEntry {

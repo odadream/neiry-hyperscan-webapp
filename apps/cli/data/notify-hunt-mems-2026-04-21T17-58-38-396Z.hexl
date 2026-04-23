@@ -1,0 +1,5 @@
+# notify-hunt session
+# mode: mems
+# duration: 20s
+# format: <timestamp_us> <device_id> <char_suffix> <hex_bytes>
+---

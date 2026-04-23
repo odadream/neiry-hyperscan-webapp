@@ -397,6 +397,8 @@ async function main() {
       },
       onDeviceConnected: (d) => {
         logger.success('connection', `${d.name} connected`, { deviceId: d.id, battery: d.batteryLevel });
+        // Register device for LSL streaming
+        collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250);
       },
       onDeviceDisconnected: (d) => {
         logger.warn('connection', `${d.name} disconnected`, { deviceId: d.id });

@@ -1,0 +1,7 @@
+# LED Hunt — Sequence 3: PPG only (no signal)
+# Duration: 10s
+# ---
+16165030 fc:e3:27:df:34:61 e50e 38 00 29 01
+16222116 fc:e3:27:df:34:61 e50e 38 00 29 01
+17962100 fc:e3:27:df:34:61 e50e 38 01 2a 02
+17962337 fc:e3:27:df:34:61 e50e 38 00 2a 01

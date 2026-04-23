@@ -416,7 +416,7 @@ export class DeviceManager {
         const hex = Array.from(step.cmd).map((b) => `0x${b.toString(16).padStart(2, '0')}`).join(' ');
         try {
           this.logger.tx('streaming', `Step ${i + 1}/${sequence.length}: [${hex}] delay=${step.delay}ms`, { deviceId, deviceName: device.name });
-          await writeChar.writeValueWithResponse(step.cmd.buffer as ArrayBuffer);
+          await writeChar.writeValueWithResponse(step.cmd as unknown as ArrayBuffer);
           if (step.delay > 0) await sleep(step.delay);
         } catch (e) {
           const m = e instanceof Error ? e.message : String(e);

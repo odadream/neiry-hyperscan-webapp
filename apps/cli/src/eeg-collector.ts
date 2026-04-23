@@ -5,6 +5,7 @@ import { join } from 'path';
 import type { NeiryDevice, EEGPoint } from './types.js';
 import { Logger } from './logger.js';
 import { AppConfig } from './config.js';
+import { LSLExporter } from './lsl-exporter.js';
 
 interface DeviceWriter {
   deviceId: string;
@@ -23,11 +24,17 @@ export class EEGCollector {
   private flushTimer: NodeJS.Timeout | null = null;
   private sessionDir: string;
   private isRunning = false;
+  private lslExporter: LSLExporter | null = null;
+  private lslEnabled = false;
 
-  constructor(logger: Logger, config: AppConfig, sessionDir?: string) {
+  constructor(logger: Logger, config: AppConfig, sessionDir?: string, enableLsl = true) {
     this.logger = logger;
     this.config = config;
     this.sessionDir = sessionDir || join(config.outputDir, `session_${Date.now()}`);
+    this.lslEnabled = enableLsl;
+    if (enableLsl) {
+      this.lslExporter = new LSLExporter();
+    }
   }
 
   async start(): Promise<void> {
@@ -60,6 +67,9 @@ export class EEGCollector {
     }
     this.writers.clear();
 
+    // Destroy LSL outlets
+    this.lslExporter?.destroyAll();
+
     this.logger.info('streaming', 'EEG collector stopped');
   }
 
@@ -89,6 +99,25 @@ export class EEGCollector {
       this.buffer.set(deviceId, buf);
     }
     buf.push(...points);
+
+    // Push to LSL immediately
+    if (this.lslExporter) {
+      this.lslExporter.pushSample(deviceId, points);
+    }
+  }
+
+  /**
+   * Register device for LSL streaming
+   */
+  registerLSLDevice(deviceId: string, deviceName: string, channels: string[], sampleRate: number): void {
+    if (!this.lslExporter) return;
+    this.lslExporter.createOutlet({
+      deviceId,
+      deviceName,
+      channels,
+      sampleRate,
+      sourceId: deviceId,
+    });
   }
 
   private flushAll(): void {

@@ -91,6 +91,7 @@ export function getDeviceSettings(deviceType: import('./types.js').DeviceType): 
     littleEndian: true, // Device 822058 sends little-endian regardless of type
     channels,
     needsSettingsPacket: deviceType === 'headband_pro' || deviceType === 'headphone' || deviceType === 'brainbit_flex',
+    sampleRate: EEG_PARAMS.SAMPLE_RATE,
   };
 }
 
