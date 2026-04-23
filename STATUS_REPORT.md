@@ -1,6 +1,6 @@
 # Neiry Headband Pro — System Status Report
 
-**Date:** 2026-04-23
+**Date:** 2026-04-24
 **Branch:** restructure/monorepo
 
 ---
@@ -98,6 +98,8 @@
 | SDK ctypes automation | DLL is .NET assembly, not native |
 | BLED112 sniffer | No programmer to flash sniffer firmware |
 | USBPcap | Driver not loading |
+| Realtek BT5.4 (0BDA:A728) | Code 31 — DOA/defective, expired driver cert, generic driver also fails |
+| ASUS BT500 (×3) | Code 31 on Windows 11 24H2 — all 3 units |
 
 ---
 
@@ -163,15 +165,18 @@ Scaling: µV = signed24 × (2.4 / 8388607) × (1e6 / 6)
 ## 7. Next Steps Priority
 
 ### Immediate (working now)
-1. ✅ **EEG streaming on Windows** — fully working via Intel Bluetooth
-2. ✅ **PPG data streaming** — 108-byte packets active
-3. ✅ **MEMS streaming** — format decoded
-4. ✅ **Resistance/Impedance** — command works
-5. ✅ **Battery monitoring** — simple read
+1. ✅ **EEG streaming on Windows** — fully working via Intel Bluetooth (2 devices max)
+2. ✅ **3-device parallel streaming** — 30-second test successful (Intel + shared scheduling)
+3. ✅ **PPG data streaming** — 108-byte packets active
+4. ✅ **MEMS streaming** — format decoded
+5. ✅ **Resistance/Impedance** — command works
+6. ✅ **Battery monitoring** — simple read
+7. ✅ **HotSwap v4 mode-aware** — power_state, led_state, ble_state, bonded_to tracking
 
 ### Requires investigation
-6. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
-7. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
+8. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
+9. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
+10. ❓ **3+ device support** — need additional working adapter (Realtek BT5.4 DOA, ASUS BT500 incompatible)
 
 ---
 
