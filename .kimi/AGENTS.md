@@ -55,6 +55,44 @@ SDK → CLI:
 - Both have identical protocol behavior
 - Can test on either; default to fc:e3 if not specified
 
+### Rule 6: EEG Data Endianness (CRITICAL)
+**Device 822058 sends EEG data in LITTLE-ENDIAN format.**
+
+This contradicts the official documentation which states big-endian for Headband Pro.
+
+**Affected fields:**
+- 4-byte packet counter: `data.getUint32(0, true)` (little-endian)
+- 24-bit channel samples: bytes `[low, mid, high]` (little-endian)
+
+**Previous incorrect code:**
+```typescript
+rawCounter = data.getUint32(0, false); // WRONG: big-endian
+raw = (data.getUint8(offset) << 16) | ...; // WRONG: big-endian
+```
+
+**Correct code:**
+```typescript
+rawCounter = data.getUint32(0, true); // CORRECT: little-endian
+raw = data.getUint8(offset) | (data.getUint8(offset + 1) << 8) | ...; // CORRECT
+```
+
+### Rule 7: Notify Listener Setup Order (CRITICAL)
+**Always call `addEventListener('characteristicvaluechanged', handler)` BEFORE `startNotifications()`.**
+
+If `startNotifications()` is called before the listener is attached, the first notifications may be lost.
+
+**Correct order:**
+```typescript
+char.addEventListener('characteristicvaluechanged', handler);
+await char.startNotifications();
+```
+
+**Incorrect order:**
+```typescript
+await char.startNotifications(); // DON'T DO THIS
+char.addEventListener('characteristicvaluechanged', handler);
+```
+
 ## PPG/MEMS Hunt Results (2026-04-21)
 
 ### ✅ CONFIRMED FINDINGS
@@ -175,12 +213,31 @@ To find exact BLE bytes, need:
 ### Service: 7e400001-b534-f393-68a9-e50e24dcca95
 | Char | UUID | Properties | Data | Status |
 |------|------|-----------|------|--------|
-| Battery | ...0002 | read, notify | 4 bytes | Decoded |
+| Battery/Status | ...0002 | read, notify | 4 bytes (status) | Decoded |
 | Commands | ...0003 | write | 1 byte | Confirmed |
-| EEG | ...0004 | notify | 108 bytes | Fully decoded |
-| Resistance | ...0005 | notify | 20 bytes | Decoded |
-| MEMS | ...0007 | notify | 100 bytes | Decoded (8×12 byte samples) |
+| **EEG Data** | **...0004** | **notify** | **108 bytes** | **✅ Fully decoded** |
+| MEMS | ...0005 | notify | 100 bytes | Decoded (8×12 byte samples) |
+| Unknown | ...0007 | notify | — | Not tested |
 | Unknown | ...0008 | notify | — | Silent (always) |
+
+### EEG Packet Format (108 bytes, 8 frames)
+```
+[0-3]    Counter (uint32, LITTLE-ENDIAN) >> 3
+[4]      Marker 0x00
+[5-7]    O1 (int24, LITTLE-ENDIAN)
+[8-10]   T3 (int24, LITTLE-ENDIAN)
+[11-13]  T4 (int24, LITTLE-ENDIAN)
+[14-16]  O2 (int24, LITTLE-ENDIAN)
+[17-29]  Frame 2 (same structure)
+...      Frames 3-7
+[97-107] Frame 8 (same structure)
+```
+- **Frames per packet:** 8
+- **Samples per packet:** 32 (8 frames × 4 channels)
+- **Sample rate:** 250 Hz
+- **Packets per second:** ~30
+- **Scaling:** µV = signed24 × (2.4 / 8388607) × (1e6 / 6)
+- **Endianness:** LITTLE-ENDIAN (both counter and samples)
 
 ### Settings Packet (14 bytes)
 ```
