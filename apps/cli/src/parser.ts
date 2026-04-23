@@ -1,14 +1,19 @@
 // EEG Packet Parser
 // Implements the Neiry/BrainBit BLE protocol data format
 
-import type { EEGPacket, DeviceSettings, ConnectionStats, ImpedancePoint, ProtocolValidationResult } from './types.js';
+import type { EEGPacket, EEGPoint, DeviceSettings, ConnectionStats, ImpedancePoint, ProtocolValidationResult } from './types.js';
 import { EEG_PARAMS, VOLTAGE_REF } from './protocol.js';
 
+/**
+ * Parse EEG data from BLE notify packet.
+ * Each packet contains multiple frames (typically 8 frames of 4 channels each).
+ * Returns array of EEGPoint with interpolated timestamps.
+ */
 export function parseEEGData(
   data: DataView,
   settings: DeviceSettings,
   stats: ConnectionStats
-): EEGPacket | null {
+): EEGPoint[] | null {
   const now = performance.now() / 1000;
   const counterSize = settings.counterSize;
   const totalLen = data.byteLength;
@@ -36,7 +41,6 @@ export function parseEEGData(
 
   // Packet loss detection
   if (stats.lastPacketTime && stats.packetsReceived > 1) {
-    // simplified: compare timestamps instead of counter
     const expectedInterval = EEG_PARAMS.NUM_CHANNELS / EEG_PARAMS.SAMPLE_RATE;
     const actualInterval = now - stats.lastPacketTime;
     if (actualInterval > expectedInterval * 3) {
@@ -57,16 +61,9 @@ export function parseEEGData(
   }
 
   // Parse EEG frames: [0x00 marker] + [3 bytes * 4 channels]
-  const packet: EEGPacket = {
-    timestamp: now,
-    packetNum: counter,
-    marker: 0,
-    samples: {},
-    rawSamples: {},
-  };
-
   const channels = settings.channels;
   const frameSize = 1 + EEG_PARAMS.NUM_CHANNELS * EEG_PARAMS.BYTES_PER_SAMPLE;
+  const frames: EEGPoint[][] = [];
 
   while (offset + frameSize <= totalLen) {
     const marker = data.getUint8(offset);
@@ -76,8 +73,7 @@ export function parseEEGData(
       continue;
     }
 
-    packet.marker = marker;
-
+    const framePoints: EEGPoint[] = [];
     for (let i = 0; i < channels.length && i < EEG_PARAMS.NUM_CHANNELS; i++) {
       if (offset + EEG_PARAMS.BYTES_PER_SAMPLE > totalLen) break;
 
@@ -85,12 +81,63 @@ export function parseEEGData(
       offset += EEG_PARAMS.BYTES_PER_SAMPLE;
 
       const uv = scaleToUV(raw, settings);
-      packet.samples[channels[i]] = uv;
-      packet.rawSamples[channels[i]] = raw;
+      framePoints.push({
+        timestamp: now, // Will be interpolated below
+        channel: channels[i],
+        value: uv,
+      });
+    }
+    if (framePoints.length > 0) {
+      frames.push(framePoints);
     }
   }
 
-  return Object.keys(packet.samples).length > 0 ? packet : null;
+  if (frames.length === 0) return null;
+
+  // Interpolate timestamps within packet
+  // Each frame is 1/250s apart (4ms per sample at 250Hz)
+  const sampleInterval = 1.0 / EEG_PARAMS.SAMPLE_RATE;
+  const packetDuration = (frames.length - 1) * sampleInterval;
+  const packetStartTime = now - packetDuration;
+
+  const allPoints: EEGPoint[] = [];
+  for (let f = 0; f < frames.length; f++) {
+    const frameTime = packetStartTime + f * sampleInterval;
+    for (const pt of frames[f]) {
+      allPoints.push({ ...pt, timestamp: frameTime });
+    }
+  }
+
+  return allPoints;
+}
+
+/**
+ * Legacy: parse single EEG packet (returns first frame only)
+ */
+export function parseEEGPacket(
+  data: DataView,
+  settings: DeviceSettings,
+  stats: ConnectionStats
+): EEGPacket | null {
+  const points = parseEEGData(data, settings, stats);
+  if (!points || points.length === 0) return null;
+
+  // Take first 4 points (first frame)
+  const firstFrame = points.slice(0, EEG_PARAMS.NUM_CHANNELS);
+  const samples: Record<string, number> = {};
+  const rawSamples: Record<string, number> = {};
+
+  for (const pt of firstFrame) {
+    samples[pt.channel] = pt.value;
+  }
+
+  return {
+    timestamp: points[0].timestamp,
+    packetNum: stats.packetsReceived,
+    marker: 0,
+    samples,
+    rawSamples,
+  };
 }
 
 function readSigned24(data: DataView, offset: number, littleEndian: boolean): number {

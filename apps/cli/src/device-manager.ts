@@ -2,7 +2,7 @@
 
 import { Bluetooth, getAdapters } from 'webbluetooth';
 import type { BluetoothDevice, BluetoothRemoteGATTService, BluetoothRemoteGATTCharacteristic } from 'webbluetooth';
-import type { NeiryDevice, DeviceCharacteristics, DeviceSettings, ProtocolValidationResult } from './types.js';
+import type { NeiryDevice, DeviceCharacteristics, DeviceSettings, ProtocolValidationResult, EEGPacket } from './types.js';
 import {
   getServiceUUID,
   getCharacteristicUUIDs,
@@ -38,7 +38,7 @@ export interface DeviceManagerCallbacks {
   onDeviceConnected?: (device: NeiryDevice) => void;
   onDeviceDisconnected?: (device: NeiryDevice) => void;
   onDeviceError?: (device: NeiryDevice, error: string) => void;
-  onEEGData?: (device: NeiryDevice, packet: ReturnType<typeof parseEEGData>) => void;
+  onEEGData?: (device: NeiryDevice, packet: EEGPacket | null) => void;
   onNotifyRaw?: (device: NeiryDevice, hex: string, bytes: number) => void;
 }
 
@@ -369,13 +369,27 @@ export class DeviceManager {
         const bytes = value.byteLength;
         this.callbacks.onNotifyRaw?.(device, hex, bytes);
 
-        const packet = parseEEGData(value, device.settings, device.stats);
-        if (packet) {
+        const points = parseEEGData(value, device.settings, device.stats);
+        if (points && points.length > 0) {
           const maxBuffer = 2000;
-          for (const [chName, val] of Object.entries(packet.samples)) {
-            device.eegBuffer.push({ timestamp: packet.timestamp, channel: chName, value: val });
+          for (const pt of points) {
+            device.eegBuffer.push(pt);
           }
           while (device.eegBuffer.length > maxBuffer) device.eegBuffer.shift();
+          
+          // Create packet from first frame for backward compatibility
+          const firstFrame = points.slice(0, 4);
+          const samples: Record<string, number> = {};
+          for (const pt of firstFrame) {
+            samples[pt.channel] = pt.value;
+          }
+          const packet = {
+            timestamp: points[0].timestamp,
+            packetNum: device.stats.packetsReceived,
+            marker: 0,
+            samples,
+            rawSamples: {},
+          };
           this.callbacks.onEEGData?.(device, packet);
         }
       };

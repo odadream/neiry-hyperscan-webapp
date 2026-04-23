@@ -230,7 +230,7 @@ async function main() {
         sampleCount += samples;
         if (packetCount <= 5) {
           const chValues = Object.entries(packet.samples)
-            .map(([ch, val]) => `${ch}=${val.toFixed(1)}µV`)
+            .map(([ch, val]) => `${ch}=${(val as number).toFixed(1)}µV`)
             .join(', ');
           logger.debug('streaming', `[${d.name}] Packet #${packet.packetNum}: ${chValues}`, { deviceId: d.id });
         }
@@ -409,7 +409,7 @@ async function main() {
         const points = Object.entries(packet.samples).map(([channel, value]) => ({
           timestamp: packet.timestamp,
           channel,
-          value,
+          value: value as number,
         }));
         collector.addPoints(d.id, d.name, points);
       },
