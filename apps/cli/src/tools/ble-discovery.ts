@@ -23,7 +23,7 @@ async function main() {
   
   console.log(`\n📟 Device: ${device.name}`);
   console.log(`   ID: ${device.id}`);
-  console.log(`   Address: ${device.address || 'N/A'}`);
+  console.log(`   Address: ${device.id || 'N/A'}`);
   
   const gatt = await device.gatt.connect();
   console.log(`\n🔗 Connected\n`);

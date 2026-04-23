@@ -2,7 +2,7 @@
 
 import { createWriteStream, WriteStream, mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
-import type { NeiryDevice, EEGPoint } from './types.js';
+import type { NeiryDevice, EEGPoint } from 'neiry-ble-core';
 import { Logger } from './logger.js';
 import { AppConfig } from './config.js';
 import { LSLExporter } from './lsl-exporter.js';
@@ -109,7 +109,7 @@ export class EEGCollector {
   /**
    * Register device for LSL streaming
    */
-  registerLSLDevice(deviceId: string, deviceName: string, channels: string[], sampleRate: number): void {
+  registerLSLDevice(deviceId: string, deviceName: string, channels: string[], sampleRate: number, serial?: string): void {
     if (!this.lslExporter) return;
     this.lslExporter.createOutlet({
       deviceId,
@@ -117,6 +117,7 @@ export class EEGCollector {
       channels,
       sampleRate,
       sourceId: deviceId,
+      serial,
     });
   }
 

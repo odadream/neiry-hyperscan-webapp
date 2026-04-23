@@ -1,6 +1,9 @@
-import type { NeiryDevice, LogEntry, DeviceCharacteristics, ProtocolValidationResult } from '@/types/bluetooth';
-import { getServiceUUID, getCharacteristicUUIDs, detectDeviceType, getDeviceSettings, makeStartupSequence, makeStopSequence } from './protocol';
-import { parseEEGData, parseBatteryData, createEmptyStats, createEmptyValidation } from './parser';
+import type { NeiryDevice, LogEntry, DeviceCharacteristics, ProtocolValidationResult } from 'neiry-ble-core';
+import {
+  getServiceUUID, getCharacteristicUUIDs, detectDeviceType, getDeviceSettings,
+  makeStartupSequence, makeStopSequence, parseEEGData, parseBatteryData,
+  createEmptyStats, createEmptyValidation,
+} from 'neiry-ble-core';
 import { logger } from './logger';
 
 export type DeviceCallback = (device: NeiryDevice) => void;

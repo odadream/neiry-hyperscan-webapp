@@ -3,7 +3,7 @@
 import { DeviceManager } from './device-manager.js';
 import { Logger } from './logger.js';
 import { AppConfig } from './config.js';
-import type { NeiryDevice } from './types.js';
+import type { NeiryDevice } from 'neiry-ble-core';
 
 function sleep(ms: number) { return new Promise<void>((r) => setTimeout(r, ms)); }
 

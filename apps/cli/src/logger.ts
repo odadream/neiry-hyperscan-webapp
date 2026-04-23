@@ -5,7 +5,7 @@ import { writeFileSync, appendFileSync, existsSync, mkdirSync } from 'fs';
 import { dirname, join } from 'path';
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error' | 'success' | 'tx' | 'rx';
-export type LogPhase = 'init' | 'discovery' | 'connection' | 'validation' | 'streaming' | 'diagnostics' | 'shutdown' | 'report' | 'profile' | 'sdk';
+export type LogPhase = 'init' | 'discovery' | 'connection' | 'validation' | 'streaming' | 'diagnostics' | 'shutdown' | 'report' | 'profile' | 'sdk' | 'watchdog' | 'adapter';
 
 export interface LogEntry {
   ts: string;           // ISO 8601
@@ -42,6 +42,8 @@ const PHASE_EMOJI: Record<LogPhase, string> = {
   report: '📊',
   profile: '🔬',
   sdk: '📦',
+  watchdog: '👁',
+  adapter: '🔌',
 };
 
 export interface LoggerOptions {

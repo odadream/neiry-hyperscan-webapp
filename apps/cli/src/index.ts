@@ -6,12 +6,21 @@ import { Logger, resetLogger } from './logger.js';
 import { DeviceManager } from './device-manager.js';
 import { ConnectionOrchestrator } from './connection-orchestrator.js';
 import { EEGCollector } from './eeg-collector.js';
+import { ConnectionWatchdog } from './connection-watchdog.js';
+import { AdapterMonitor } from './adapter-monitor.js';
 import { runDiagnostics, profileDevice, calculateDeviceHealthScore, KNOWN_DEVICE_PROFILES } from './diagnostics.js';
 import { DeviceProfiler } from './device-profiler.js';
 import { ConnectionHistory } from './connection-history.js';
 import { mergeConfig, type AppConfig } from './config.js';
 import { mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
+
+// Device serial numbers from HotSwap registry
+const DEVICE_SERIALS: Record<string, string> = {
+  'fc:e3:27:df:34:61': '822058',
+  'c0:33:3e:e4:e5:1c': '821654',
+  'c1:ce:e2:e5:3b:a8': '822204',
+};
 
 const HELP = `
 Neiry CLI — Multi-device EEG collector
@@ -398,7 +407,8 @@ async function main() {
       onDeviceConnected: (d) => {
         logger.success('connection', `${d.name} connected`, { deviceId: d.id, battery: d.batteryLevel });
         // Register device for LSL streaming
-        collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250);
+        const serial = DEVICE_SERIALS[d.id.toLowerCase()];
+        collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250, serial);
       },
       onDeviceDisconnected: (d) => {
         logger.warn('connection', `${d.name} disconnected`, { deviceId: d.id });
@@ -414,6 +424,7 @@ async function main() {
           value: value as number,
         }));
         collector.addPoints(d.id, d.name, points);
+        watchdog.onPacketReceived(d.id);
       },
       onNotifyRaw: (d, hex, bytes) => {
         logger.rx('streaming', `[${d.name}] ${hex} (${bytes}b)`, { deviceId: d.id });
@@ -421,6 +432,11 @@ async function main() {
     });
 
     const orchestrator = new ConnectionOrchestrator(manager, logger, cfg);
+    const watchdog = new ConnectionWatchdog(manager, orchestrator, logger);
+    const adapterMonitor = new AdapterMonitor(logger);
+
+    // Start adapter monitoring
+    adapterMonitor.start();
 
     // Start collection
     await collector.start();
@@ -440,6 +456,14 @@ async function main() {
       process.exit(1);
     }
 
+    // Register connected devices with watchdog
+    for (const device of manager.getDevices()) {
+      if (device.state === 'connected') {
+        watchdog.registerDevice(device.id);
+      }
+    }
+    watchdog.start();
+
     // Collect data for specified duration
     logger.info('streaming', `Collecting EEG data for ${duration} seconds...`);
     logger.info('streaming', `Output: ${sessionDir}`);
@@ -447,6 +471,8 @@ async function main() {
     await new Promise((resolve) => setTimeout(resolve, duration * 1000));
 
     // Shutdown
+    watchdog.stop();
+    adapterMonitor.stop();
     await orchestrator.shutdown();
     collector.stop();
 

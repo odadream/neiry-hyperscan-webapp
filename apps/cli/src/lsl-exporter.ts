@@ -4,7 +4,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import type { EEGPoint } from './types.js';
+import type { EEGPoint } from 'neiry-ble-core';
 
 export interface LSLOutletConfig {
   deviceId: string;
@@ -12,6 +12,7 @@ export interface LSLOutletConfig {
   channels: string[];
   sampleRate: number;
   sourceId?: string;
+  serial?: string;
 }
 
 export class LSLExporter {
@@ -81,6 +82,7 @@ export class LSLExporter {
         device_name: config.deviceName,
         channels: config.channels,
         sample_rate: config.sampleRate,
+        serial: config.serial,
       });
       
       this.configs.set(config.deviceId, config);

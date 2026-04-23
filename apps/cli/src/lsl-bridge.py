@@ -15,8 +15,10 @@ class LSLBridge:
     def __init__(self):
         self.outlets = {}
         self.lock = threading.Lock()
+        self.last_activity = time.time()
+        self.running = True
         
-    def create_stream(self, device_id, device_name, channels, sample_rate):
+    def create_stream(self, device_id, device_name, channels, sample_rate, serial=None):
         """Create LSL outlet for a device"""
         with self.lock:
             if device_id in self.outlets:
@@ -32,7 +34,7 @@ class LSLBridge:
                 device_id
             )
             
-            # Add channel labels
+            # Add channel labels and metadata
             desc = info.desc()
             chns = desc.append_child("channels")
             for ch in channels:
@@ -41,19 +43,31 @@ class LSLBridge:
                 ch_el.append_child_value("unit", "microvolts")
                 ch_el.append_child_value("type", "EEG")
             
+            # Device metadata
             desc.append_child_value("manufacturer", "Neiry")
             desc.append_child_value("model", device_name)
+            if serial:
+                desc.append_child_value("serial_number", serial)
+            
+            # Scaling info
+            scaling = desc.append_child("scaling")
+            scaling.append_child_value("voltage_range", "2.4")
+            scaling.append_child_value("gain", "6")
+            scaling.append_child_value("reference_voltage", "8388607")
             
             outlet = pylsl.StreamOutlet(info)
             self.outlets[device_id] = {
                 'outlet': outlet,
                 'channels': channels,
-                'name': stream_name
+                'name': stream_name,
+                'created_at': time.time()
             }
             print(f"[LSL] Created stream: {stream_name} ({len(channels)}ch @ {sample_rate}Hz)", file=sys.stderr)
     
     def push_sample(self, device_id, samples, timestamp=None):
         """Push sample to LSL stream"""
+        self.last_activity = time.time()
+        
         with self.lock:
             if device_id not in self.outlets:
                 return
@@ -77,8 +91,18 @@ class LSLBridge:
                 del self.outlets[device_id]
                 print(f"[LSL] Destroyed stream for {device_id}", file=sys.stderr)
 
+    def get_stats(self):
+        """Get bridge statistics"""
+        with self.lock:
+            return {
+                'outlets': len(self.outlets),
+                'uptime': time.time() - getattr(self, '_start_time', time.time()),
+                'last_activity': time.time() - self.last_activity,
+            }
+
 def main():
     bridge = LSLBridge()
+    bridge._start_time = time.time()
     
     print("[LSL Bridge] Ready", file=sys.stderr)
     
@@ -96,7 +120,8 @@ def main():
                     msg['device_id'],
                     msg['device_name'],
                     msg['channels'],
-                    msg['sample_rate']
+                    msg['sample_rate'],
+                    msg.get('serial')
                 )
             elif cmd == 'push':
                 bridge.push_sample(
@@ -106,6 +131,10 @@ def main():
                 )
             elif cmd == 'destroy':
                 bridge.destroy_stream(msg['device_id'])
+            elif cmd == 'stats':
+                stats = bridge.get_stats()
+                print(json.dumps(stats), file=sys.stdout)
+                sys.stdout.flush()
             elif cmd == 'exit':
                 break
                 

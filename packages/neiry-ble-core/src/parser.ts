@@ -1,14 +1,19 @@
 // EEG Packet Parser
 // Implements the Neiry/BrainBit BLE protocol data format
 
-import type { EEGPacket, DeviceSettings, ConnectionStats, ImpedancePoint, ProtocolValidationResult } from './types.js';
+import type { EEGPacket, EEGPoint, DeviceSettings, ConnectionStats, ImpedancePoint, ProtocolValidationResult } from './types.js';
 import { EEG_PARAMS, VOLTAGE_REF } from './protocol.js';
 
+/**
+ * Parse EEG data from BLE notify packet.
+ * Each packet contains multiple frames (typically 8 frames of 4 channels each).
+ * Returns array of EEGPoint with interpolated timestamps.
+ */
 export function parseEEGData(
   data: DataView,
   settings: DeviceSettings,
   stats: ConnectionStats
-): EEGPacket | null {
+): EEGPoint[] | null {
   const now = performance.now() / 1000;
   const counterSize = settings.counterSize;
   const totalLen = data.byteLength;
@@ -20,10 +25,7 @@ export function parseEEGData(
   // Read counter
   let rawCounter: number;
   if (counterSize === 4) {
-    // Pro devices: bytes 0-3 = 32-bit little-endian counter
-    // The counter increments by 8 per packet (since seq = counter & 0xFF)
-    // and bytes[1-3] contain the high 24 bits (packet group counter)
-    rawCounter = data.getUint32(0, true); // little-endian
+    rawCounter = data.getUint32(0, true); // little-endian for pro (device 822058)
     offset = 4;
   } else {
     rawCounter = data.getUint16(0, true); // little-endian for legacy
@@ -39,7 +41,6 @@ export function parseEEGData(
 
   // Packet loss detection
   if (stats.lastPacketTime && stats.packetsReceived > 1) {
-    // simplified: compare timestamps instead of counter
     const expectedInterval = EEG_PARAMS.NUM_CHANNELS / EEG_PARAMS.SAMPLE_RATE;
     const actualInterval = now - stats.lastPacketTime;
     if (actualInterval > expectedInterval * 3) {
@@ -60,16 +61,9 @@ export function parseEEGData(
   }
 
   // Parse EEG frames: [0x00 marker] + [3 bytes * 4 channels]
-  const packet: EEGPacket = {
-    timestamp: now,
-    packetNum: counter,
-    marker: 0,
-    samples: {},
-    rawSamples: {},
-  };
-
   const channels = settings.channels;
   const frameSize = 1 + EEG_PARAMS.NUM_CHANNELS * EEG_PARAMS.BYTES_PER_SAMPLE;
+  const frames: EEGPoint[][] = [];
 
   while (offset + frameSize <= totalLen) {
     const marker = data.getUint8(offset);
@@ -79,8 +73,7 @@ export function parseEEGData(
       continue;
     }
 
-    packet.marker = marker;
-
+    const framePoints: EEGPoint[] = [];
     for (let i = 0; i < channels.length && i < EEG_PARAMS.NUM_CHANNELS; i++) {
       if (offset + EEG_PARAMS.BYTES_PER_SAMPLE > totalLen) break;
 
@@ -88,12 +81,103 @@ export function parseEEGData(
       offset += EEG_PARAMS.BYTES_PER_SAMPLE;
 
       const uv = scaleToUV(raw, settings);
-      packet.samples[channels[i]] = uv;
-      packet.rawSamples[channels[i]] = raw;
+      framePoints.push({
+        timestamp: now, // Will be interpolated below
+        channel: channels[i],
+        value: uv,
+      });
+    }
+    if (framePoints.length > 0) {
+      frames.push(framePoints);
     }
   }
 
-  return Object.keys(packet.samples).length > 0 ? packet : null;
+  if (frames.length === 0) return null;
+
+  // Interpolate timestamps within packet
+  // Each frame is 1/250s apart (4ms per sample at 250Hz)
+  const sampleInterval = 1.0 / EEG_PARAMS.SAMPLE_RATE;
+  const packetDuration = (frames.length - 1) * sampleInterval;
+  const packetStartTime = now - packetDuration;
+
+  const allPoints: EEGPoint[] = [];
+  for (let f = 0; f < frames.length; f++) {
+    const frameTime = packetStartTime + f * sampleInterval;
+    for (const pt of frames[f]) {
+      allPoints.push({ ...pt, timestamp: frameTime });
+    }
+  }
+
+  return allPoints;
+}
+
+/**
+ * Legacy: parse single EEG packet (returns first frame only as EEGPacket)
+ */
+export function parseEEGPacket(
+  data: DataView,
+  settings: DeviceSettings,
+  stats: ConnectionStats
+): EEGPacket | null {
+  const points = parseEEGData(data, settings, stats);
+  if (!points || points.length === 0) return null;
+
+  const now = performance.now() / 1000;
+  const counterSize = settings.counterSize;
+  let rawCounter = 0;
+  if (counterSize === 4) {
+    rawCounter = data.getUint32(0, true);
+  } else {
+    rawCounter = data.getUint16(0, true);
+  }
+  const counter = rawCounter >> EEG_PARAMS.COUNTER_SHIFT;
+
+  const samples: Record<string, number> = {};
+  const rawSamples: Record<string, number> = {};
+
+  // Take first frame only (first 4 points)
+  const firstFrame = points.slice(0, settings.channels.length);
+  for (const pt of firstFrame) {
+    samples[pt.channel] = pt.value;
+  }
+
+  return {
+    timestamp: now,
+    packetNum: counter,
+    marker: 0,
+    samples,
+    rawSamples,
+  };
+}
+
+export function parseImpedanceData(
+  data: DataView,
+  settings: DeviceSettings
+): ImpedancePoint[] | null {
+  const totalLen = data.byteLength;
+  const offset = 0;
+  const channels = settings.channels;
+
+  if (totalLen < channels.length * 4) return null;
+
+  const now = performance.now() / 1000;
+  const points: ImpedancePoint[] = [];
+
+  for (let i = 0; i < channels.length; i++) {
+    const raw = data.getFloat32(offset + i * 4, true);
+    points.push({
+      timestamp: now,
+      channel: channels[i],
+      valueKohm: raw,
+    });
+  }
+
+  return points;
+}
+
+export function parseBatteryData(data: DataView): number {
+  if (data.byteLength < 1) return -1;
+  return data.getUint8(0);
 }
 
 function readSigned24(data: DataView, offset: number, littleEndian: boolean): number {
@@ -107,44 +191,12 @@ function readSigned24(data: DataView, offset: number, littleEndian: boolean): nu
   if (raw & 0x800000) {
     raw |= ~0xFFFFFF;
   }
-  // Convert to signed
-  if (raw > 0x7FFFFF) {
-    raw -= 0x1000000;
-  }
   return raw;
 }
 
-function scaleToUV(rawValue: number, settings: DeviceSettings): number {
+function scaleToUV(raw: number, settings: DeviceSettings): number {
   const { voltageRange, gain } = settings;
-  return rawValue * (voltageRange / VOLTAGE_REF) * (1e6 / gain);
-}
-
-export function parseImpedanceData(data: DataView, settings: DeviceSettings): ImpedancePoint[] | null {
-  const now = performance.now() / 1000;
-  const counterSize = settings.counterSize;
-
-  if (data.byteLength < counterSize + 4) return null;
-
-  let offset = counterSize; // skip counter
-  const channels = settings.channels;
-  const results: ImpedancePoint[] = [];
-
-  for (let i = 0; i < channels.length; i++) {
-    if (offset + 4 > data.byteLength) break;
-    const raw = data.getInt32(offset, true); // little-endian
-    offset += 4;
-    results.push({
-      timestamp: now,
-      channel: channels[i],
-      valueKohm: raw / 1000.0,
-    });
-  }
-
-  return results;
-}
-
-export function parseBatteryData(data: DataView): number {
-  return data.getUint8(0);
+  return (raw / VOLTAGE_REF) * (voltageRange / gain) * 1e6;
 }
 
 export function createEmptyStats(): ConnectionStats {

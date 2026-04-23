@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo } from 'react';
-import type { NeiryDevice } from '@/types/bluetooth';
+import type { NeiryDevice } from 'neiry-ble-core';
 import { getBluetoothManager } from '@/lib/bluetooth';
 
 export function useBluetooth() {

@@ -2,7 +2,7 @@
 
 import { Bluetooth, getAdapters } from 'webbluetooth';
 import type { BluetoothDevice, BluetoothRemoteGATTService, BluetoothRemoteGATTCharacteristic } from 'webbluetooth';
-import type { NeiryDevice, DeviceCharacteristics, DeviceSettings, ProtocolValidationResult, EEGPacket } from './types.js';
+import type { NeiryDevice, DeviceCharacteristics, DeviceSettings, ProtocolValidationResult, EEGPacket } from 'neiry-ble-core';
 import {
   getServiceUUID,
   getCharacteristicUUIDs,
@@ -10,11 +10,21 @@ import {
   getDeviceSettings,
   makeStartupSequence,
   makeStopSequence,
-} from './protocol.js';
-import { parseEEGData, parseBatteryData, createEmptyStats, createEmptyValidation } from './parser.js';
+  parseEEGData,
+  parseBatteryData,
+  createEmptyStats,
+  createEmptyValidation,
+} from 'neiry-ble-core';
 import { Logger } from './logger.js';
 import { AppConfig } from './config.js';
 import { ConnectionHistory } from './connection-history.js';
+
+// Known device MACs from HotSwap registry
+const KNOWN_DEVICE_MACS = new Set([
+  'fc:e3:27:df:34:61',  // 822058 white
+  'c0:33:3e:e4:e5:1c',  // 821654 black
+  'c1:ce:e2:e5:3b:a8',  // 822204 new
+]);
 
 function sleep(ms: number) { return new Promise<void>((r) => setTimeout(r, ms)); }
 
@@ -125,7 +135,7 @@ export class DeviceManager {
 
   async scanMultiple(maxDevices: number): Promise<NeiryDevice[]> {
     this.logger.info('discovery', `=== Scanning for up to ${maxDevices} devices ===`);
-    const found: NeiryDevice[] = [];
+    const foundDevices: BluetoothDevice[] = [];
 
     const services = [
       getServiceUUID('Headband').toLowerCase(),
@@ -134,70 +144,71 @@ export class DeviceManager {
       '00001801-0000-1000-8000-00805f9b34fb',
       '0000180f-0000-1000-8000-00805f9b34fb',
     ];
-    const filters = this.config.namePrefixes.map((p) => ({ namePrefix: p }));
 
-    // Use deviceFound to collect multiple devices
+    // Use deviceFound to collect ALL matching devices during scanTime
     const seenIds = new Set<string>();
     const bt = new Bluetooth({
       deviceFound: (device) => {
         const name = device.name || '';
-        const match = this.config.namePrefixes.some((p) => name.startsWith(p));
-        if (!match) return false;
+        const mac = device.id.toLowerCase();
+
+        // Filter by name prefix
+        const nameMatch = this.config.namePrefixes.some((p) => name.startsWith(p));
+        if (!nameMatch) return false;
+
+        // Filter by known MAC (ignore unknown devices)
+        if (!KNOWN_DEVICE_MACS.has(mac)) {
+          this.logger.debug('discovery', `Ignoring unknown device: "${name}" ${mac}`);
+          return false;
+        }
+
         if (seenIds.has(device.id)) return false;
         seenIds.add(device.id);
 
         this.logger.info('discovery', `Found: "${name}" id=${device.id}`, { deviceId: device.id, deviceName: name });
-        return true; // Auto-select this device
+        foundDevices.push(device);
+
+        // Return true only when we have enough devices — this resolves requestDevice()
+        return foundDevices.length >= maxDevices;
       },
       scanTime: this.config.scanTime,
       allowAllDevices: false,
     });
 
-    // webbluetooth returns first matched device. For multiple we need multiple requestDevice calls
-    // or use getDevices() if paired before.
-    // Each requestDevice call respects scanTime from Bluetooth constructor, but we also add
-    // a per-iteration timeout to avoid blocking forever when fewer devices are available.
-    const perDeviceTimeoutMs = (this.config.scanTime + 2) * 1000; // scanTime seconds + 2s buffer
-
-    while (found.length < maxDevices) {
-      this.logger.info('discovery', `Scanning for device ${found.length + 1}/${maxDevices} (timeout: ${perDeviceTimeoutMs}ms)...`);
-
-      try {
-        // Race requestDevice against a timeout to avoid hanging when no more devices are discoverable
-        const btDevice = await Promise.race([
-          bt.requestDevice({ filters, optionalServices: services }),
-          new Promise<null>((_, reject) => {
-            setTimeout(() => reject(new Error('SCAN_ITERATION_TIMEOUT')), perDeviceTimeoutMs);
-          }),
-        ]);
-
-        if (!btDevice) break;
-        if (this.devices.has(btDevice.id)) {
-          this.logger.debug('discovery', `Device ${btDevice.id} already known, skipping`);
-          continue;
-        }
-        const device = this.addDevice(btDevice);
-        found.push(device);
-        this.history.logScan(device.id, device.name, device.id, `multi scan ${found.length}/${maxDevices}`);
-        this.callbacks.onDeviceDiscovered?.(device);
-        this.logger.success('discovery', `Added ${device.name} (${found.length}/${maxDevices})`, { deviceId: device.id, deviceName: device.name });
-      } catch (e) {
-        const m = e instanceof Error ? e.message : String(e);
-        if (m.includes('SCAN_ITERATION_TIMEOUT')) {
-          this.logger.info('discovery', `Scan iteration timed out — no more devices found within ${perDeviceTimeoutMs}ms`);
-          break;
-        }
-        if (m.includes('cancelled') || m.includes('User') || m.includes('timeout')) {
-          this.logger.info('discovery', `Scan ended: ${m}`);
-          break;
-        }
+    try {
+      // requestDevice() blocks until deviceFound returns true or scanTime expires
+      // If scanTime expires without deviceFound returning true, it throws timeout
+      await bt.requestDevice({
+        acceptAllDevices: true,
+        optionalServices: services,
+      });
+    } catch (e) {
+      const m = e instanceof Error ? e.message : String(e);
+      if (m.includes('cancelled') || m.includes('User')) {
+        this.logger.info('discovery', `Scan cancelled by user`);
+      } else if (m.includes('timeout')) {
+        this.logger.info('discovery', `Scan timeout after ${this.config.scanTime}s`);
+      } else {
         this.logger.error('discovery', `Scan error: ${m}`, undefined, 'SCAN_ERROR');
-        break;
       }
     }
 
-    this.logger.info('discovery', `Scan complete. Found ${found.length} device(s)`, { count: found.length });
-    return found;
+    // Convert collected BluetoothDevice[] to NeiryDevice[]
+    const result: NeiryDevice[] = [];
+    for (const btDevice of foundDevices) {
+      if (this.devices.has(btDevice.id)) {
+        this.logger.debug('discovery', `Device ${btDevice.id} already known, skipping`);
+        continue;
+      }
+      const device = this.addDevice(btDevice);
+      result.push(device);
+      this.history.logScan(device.id, device.name, device.id, `scan ${result.length}/${foundDevices.length}`);
+      this.callbacks.onDeviceDiscovered?.(device);
+      this.logger.success('discovery', `Added ${device.name} (${result.length}/${foundDevices.length})`, { deviceId: device.id, deviceName: device.name });
+    }
+
+    this.logger.info('discovery', `Scan complete. Found ${foundDevices.length} device(s), added ${result.length} new`, { count: result.length });
+    return result;
   }
 
   async connect(deviceId: string, attempt = 1): Promise<boolean> {

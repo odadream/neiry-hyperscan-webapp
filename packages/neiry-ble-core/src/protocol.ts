@@ -94,6 +94,7 @@ export function getDeviceSettings(deviceType: import('./types.js').DeviceType): 
     littleEndian: isLegacy || isPro,
     channels,
     needsSettingsPacket: isPro || deviceType === 'headphone' || deviceType === 'brainbit_flex',
+    sampleRate: EEG_PARAMS.SAMPLE_RATE,
   };
 }
 
