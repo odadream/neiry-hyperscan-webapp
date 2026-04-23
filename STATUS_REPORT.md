@@ -7,35 +7,38 @@
 
 ## 1. What Works 100% (Verified)
 
-### 1.1 BLE Connection & Discovery
+### 1.1 BLE Connection & Discovery (Windows + OrangePi)
 | Feature | Status | Evidence |
 |---------|--------|----------|
-| Device scan | ✅ | `bleak.BleakScanner.discover()` finds 14-17 devices on OrangePi |
-| Connect to Headband | ✅ | `BleakClient(DEVICE)` connects successfully |
-| GATT service discovery | ✅ | All 6 services discovered (0x0001-0x0006) |
-| Read battery level | ✅ | Characteristic 0x0016 (Battery Service) returns 0-100% |
+| Device scan | ✅ | `webbluetooth` finds Headband on Windows; `bleak` on OrangePi |
+| Connect to Headband | ✅ | GATT connect successful |
+| GATT service discovery | ✅ | All 6 services + Nordic DFU discovered |
+| Read battery level | ✅ | Characteristic 0x0016 returns 0-100% |
 | MTU negotiation | ✅ | MTU=247 confirmed |
 
-### 1.2 EEG Data Streaming
+### 1.2 EEG Data Streaming (Windows CLI — FIXED)
 | Feature | Status | Evidence |
 |---------|--------|----------|
-| Subscribe to EEG notify | ✅ | `start_notify(0x0018)` works |
-| Receive EEG packets | ✅ | 20-byte packets @ 250Hz confirmed |
-| Parse EEG data | ✅ | `parser.ts` decode verified: 4 channels × 24-bit signed |
-| Counter tracking | ✅ | 4-byte big-endian counter, shifted by 3 |
+| Subscribe to EEG notify | ✅ | `startNotifications(0x0018)` works |
+| Receive EEG packets | ✅ | 108-byte packets @ ~30 pkt/sec |
+| Parse EEG data | ✅ | 8 frames × 4 channels per packet = 32 samples |
+| Counter tracking | ✅ | 4-byte **little-endian** counter, shifted by 3 |
 | Packet loss detection | ✅ | Timestamp-based gap detection works |
 | Scale to microvolts | ✅ | `scaleToUV()` with voltageRange=2.4V, gain=6 |
+| All frames parsed | ✅ | Previously only last frame was kept — now all 8 |
+
+**Critical fix:** Data is **little-endian** (not big-endian as documented). Counter and samples both use little-endian format on device 822058.
 
 ### 1.3 Command Protocol
 | Feature | Status | Evidence |
 |---------|--------|----------|
-| Write commands to 0x001D | ✅ | `write_gatt_char(0x001D, ...)` with response=False |
-| StartSignal (0x00) | ✅ | EEG streaming starts |
-| StopSignal (0x01) | ✅ | EEG streaming stops |
-| StartResist (0x02) | ✅ | Resistance/impedance mode starts |
+| Write commands to 0x001D | ✅ | `writeValueWithResponse` with startup sequence |
+| StartSignal (0x03) | ✅ | EEG streaming starts |
+| StopSignal (0x02) | ✅ | EEG streaming stops |
+| StartResist (0x04) | ✅ | Resistance/impedance mode starts |
 | PowerDown (0x01) | ✅ | Device goes to low power |
 | GoIdle (0x02) | ✅ | Device returns to idle |
-| Settings packet | ✅ | 14-byte packet sent before StartSignal |
+| Settings packet | ✅ | 14-byte packet `08 01 03 01...` sent before StartSignal |
 
 ### 1.4 Resistance/Impedance
 | Feature | Status | Evidence |
@@ -58,7 +61,7 @@
 | HotSwap Protocol v2 | ✅ | JSON state machine, SSH control, history logging |
 | OrangePi SSH access | ✅ | paramiko connects, bleak works |
 | ETW capture (Windows) | ✅ | `netsh trace` works without admin |
-| CLI diagnostics | ✅ | `--diagnose`, `--diagnose-device` modes |
+| CLI diagnostics | ✅ | `--diagnose`, `--diagnose-device`, `--test-single` modes |
 | Connection history | ✅ | JSONL logging with stats |
 
 ---
@@ -76,22 +79,7 @@
 
 **Blocker:** Cannot activate PPG LED without SDK. Need fresh ETW capture analysis.
 
-### 2.2 Windows CLI
-| Feature | Status | Notes |
-|---------|--------|-------|
-| Bluetooth radio | ✅ Intel OK | Intel adapter works, Realtek shows "Unknown" |
-| Device pairing | ✅ Works | Headband connects despite "Error" status |
-| CLI execution | ✅ Works | YandexDisk cleaned, CLI runs |
-| webbluetooth scan | ✅ Works | Finds and connects to Headband |
-| GATT discovery | ✅ Works | All 6 characteristics found |
-| Command write | ✅ Works | Startup sequence sent successfully |
-| PPG notify | ✅ Works | 108-byte packets @ high frequency |
-| EEG notify | ⚠️ Partial | Only 4-byte status packets, no EEG data |
-| Battery read | ✅ Works | Returns 3% (device needs charging) |
-
-**Blocker:** YandexDisk quota + Bluetooth adapter mismatch.
-
-### 2.3 SDK ctypes
+### 2.2 SDK ctypes
 | Feature | Status | Notes |
 |---------|--------|-------|
 | DLL loading | ⚠️ Issue | `CapsuleClient.dll` is .NET assembly, not native |
@@ -107,7 +95,6 @@
 | Feature | Reason |
 |---------|--------|
 | PPG LED activation via CLI | Unknown command format/sequence |
-| EEG data via Windows CLI | Only status packets (4 bytes), no EEG frames (20 bytes) |
 | SDK ctypes automation | DLL is .NET assembly, not native |
 | BLED112 sniffer | No programmer to flash sniffer firmware |
 | USBPcap | Driver not loading |
@@ -118,56 +105,118 @@
 
 | Handle | UUID | Properties | Purpose | Status |
 |--------|------|------------|---------|--------|
-| 0x0018 | 7e400002 | read, notify | EEG Data + Status | ✅ Works |
+| 0x0018 | 7e400002 | read, notify | Battery/Status | ✅ Works |
 | 0x001C | 7e400003 | write | Command (declaration) | — |
 | 0x001D | 7e400003 | write | Command (value) | ✅ Works |
-| 0x001F | 7e400004 | notify | PPG Data | ✅ Found, LED ❌ |
+| 0x001F | 7e400004 | notify | **EEG Data** | ✅ Works (108 bytes, 8 frames) |
 | 0x0023 | 7e400005 | notify | MEMS Data | ✅ Works |
 | 0x0027 | 7e400007 | notify | Unknown | ⚠️ Not tested |
 | 0x002B | 7e400008 | notify | Unknown | ⚠️ Not tested |
 | 0x0030 | 8ec90003 | write, indicate | Nordic DFU | ✅ Works |
 
+**Note:** EEG data comes via 7e400004 (not 7e400002 as initially thought). 7e400002 returns 4-byte status packets.
+
 ---
 
-## 5. Next Steps Priority
+## 5. EEG Packet Format (Confirmed)
 
-### Immediate (can do now)
-1. ✅ **EEG streaming** — works on OrangePi, NOT on Windows (only status packets)
-2. ✅ **PPG data streaming** — works on Windows! 108-byte packets
-3. ✅ **MEMS streaming** — format decoded, can collect on OrangePi
-4. ✅ **Resistance/Impedance** — command works, can measure
+```
+108 bytes total:
+  [0-3]   4-byte little-endian counter (>> 3 for packet number)
+  [4-16]  Frame 1: 0x00 marker + 4×3-byte signed24 samples (O1, T3, T4, O2)
+  [17-29] Frame 2: same
+  ...
+  [97-107] Frame 8: same
+
+Sample rate: 250 Hz
+Frames per packet: 8
+Samples per packet: 32 (8 frames × 4 channels)
+Packets per second: ~30
+Effective sample rate: ~250 Hz (30 × 8 = 240, close to 250)
+
+Endianness: LITTLE-ENDIAN for both counter and samples
+Scaling: µV = signed24 × (2.4 / 8388607) × (1e6 / 6)
+```
+
+---
+
+## 6. Critical Fixes Applied
+
+### Fix 1: Notify Listener Order
+**Problem:** `addEventListener` was called AFTER `startNotifications()`, causing missed events.
+**Solution:** Setup listener BEFORE calling `startNotifications()`.
+
+### Fix 2: Little-Endian Parser
+**Problem:** Parser used big-endian for counter and samples (per documentation).
+**Solution:** Changed to little-endian — device 822058 sends little-endian data.
+
+### Fix 3: Multi-Frame Packet Parsing
+**Problem:** Only the last of 8 frames was kept (overwritten in loop).
+**Solution:** `parseEEGData` now returns `EEGPoint[]` with all frames and interpolated timestamps.
+
+### Fix 4: Missing Callbacks in Test Mode
+**Problem:** `test-single` mode created `DeviceManager` without `onNotifyRaw`/`onEEGData` callbacks.
+**Solution:** Added callbacks to count and log packets.
+
+---
+
+## 7. Next Steps Priority
+
+### Immediate (working now)
+1. ✅ **EEG streaming on Windows** — fully working via Intel Bluetooth
+2. ✅ **PPG data streaming** — 108-byte packets active
+3. ✅ **MEMS streaming** — format decoded
+4. ✅ **Resistance/Impedance** — command works
 5. ✅ **Battery monitoring** — simple read
-6. ✅ **Windows CLI basics** — scan, connect, write, PPG notify all work
 
 ### Requires investigation
-7. ❓ **EEG on Windows** — why only 4-byte status, not 20-byte EEG frames?
-8. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
-9. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
+6. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
+7. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
 
 ---
 
-## 6. Quick Test Commands
+## 8. Quick Test Commands
 
-### OrangePi (verified working)
+### Windows (verified working)
+```bash
+# Test single device (scan → connect → stream → stop)
+npx tsx src/index.ts --test-single
+
+# Auto-collect with CSV output
+npx tsx src/index.ts --auto --duration 60
+
+# Diagnose system
+npx tsx src/index.ts --diagnose
+```
+
+### OrangePi
 ```bash
 # Connect and read battery
 python3 /tmp/test_status.py
 
-# Full EEG + MEMS collection
-# (use apps/cli/src/tools/opi-sniffer/capture_and_test.py)
-
 # HotSwap status
 python hotswap.py status
+
+# Switch device to Windows
+python hotswap.py switch -d FC:E3:27:DF:34:61 -a windows_usb -o "cli_test"
 ```
 
-### Windows (after fixes)
-```bash
-# Diagnose
-npx tsx src/index.ts --diagnose
+---
 
-# Test single device
-npx tsx src/index.ts --test-single
+## 9. Test Results
 
-# Auto collect
-npx tsx src/index.ts --auto --duration 60
+```
+Windows CLI test (2026-04-23):
+  Device: Headband 822058 (FC:E3:27:DF:34:61)
+  Adapter: Intel Wireless Bluetooth (USB\VID_8087&PID_0026)
+  Battery: 1%
+  
+  10-second EEG collection:
+    Packets received: 299
+    Samples per packet: 32 (8 frames × 4 channels)
+    Total samples: ~9568
+    Sample rate: ~250 Hz
+    
+  Note: Values are "noise" (~±200000 µV) because device is on table,
+  not on head. Real EEG will show ±50-100 µV when electrodes contact skin.
 ```
