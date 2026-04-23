@@ -15,7 +15,7 @@
 | board-name | hAP lite |
 | serial-number | 6616054A6D07 |
 | firmware-type | qca9531L |
-| factory-firmware | 3.33 |
+| factory-software | 3.33 |
 | current-firmware | 6.49.17 ✅ upgraded |
 | architecture | smips |
 | cpu | MIPS 24Kc V7.4 |
@@ -49,7 +49,7 @@
 | build-time | Aug/07/2024 11:47:14 |
 | uptime | ~1h after config |
 | free-memory | ~7.3-7.5 MiB |
-| free-hdd-space | 7.2 MiB |
+| free-hdd-space | 7.0 MiB |
 | bad-blocks | 0% |
 | cpu-load | 19-42% idle |
 | password | omni56kpro |
@@ -72,23 +72,23 @@
 
 ---
 
-## Network Configuration (Pre-Reset Snapshot)
+## Network Configuration
 
 ### WiFi (wlan1)
 
 | Field | Value |
 |-------|-------|
-| mode | station (was ap-bridge) |
+| mode | station |
 | ssid | Hotel_ZuL |
 | bssid | 26:A4:3C:DF:04:53 |
 | frequency | 2452 MHz (channel 9) |
-| band | 2ghz-b/g/n |
-| channel-width | 20/40mhz-XX |
-| security-profile | default (WPA2-PSK) |
+| band | 2ghz-onlyn |
+| channel-width | 20mhz |
+| security-profile | default (open/none) |
 | tx-power | 17 dBm |
-| signal-strength | -61 to -63 dBm |
-| rx-rate | 78-130 Mbps |
-| tx-rate | 11-115.5 Mbps |
+| signal-strength | -60 to -61 dBm |
+| rx-rate | 130 Mbps |
+| tx-rate | 115.5 Mbps |
 | status | connected-to-ess |
 
 ### IP Addresses
@@ -129,6 +129,7 @@
 | forward | drop | invalid | defconf |
 | forward | drop | new, !dstnat, in-interface-list=WAN | defconf |
 | srcnat | masquerade | out-interface-list=WAN | defconf NAT |
+| srcnat | masquerade | out-interface=wlan1 | NAT |
 
 ### Interface Lists
 
@@ -142,7 +143,7 @@
 | Field | Value |
 |-------|-------|
 | name | bridge |
-| protocol-mode | rstp → none (changed) |
+| protocol-mode | none |
 | fast-forward | yes |
 | ports | ether2, ether3, ether4 |
 
@@ -190,15 +191,108 @@ Host 192.168.88.1
 | Method | Port | Status | Notes |
 |--------|------|--------|-------|
 | SSH | 22 | working | Requires legacy algo config |
-| Telnet | 23 | open | Disabled in final config |
+| Telnet | 23 | **disabled** | Disabled for security |
 | Winbox | 8291 | open | MAC or IP connection |
-| WebFig (HTTP) | 80 | open | Disabled in final config |
-| FTP | 21 | working | For file upload only |
+| WebFig (HTTP) | 80 | **disabled** | Disabled for security |
+| FTP | 21 | **disabled** | Disabled for security |
 
 ### Winbox Connection
 - **IP:** 192.168.88.1
 - **MAC:** E4:8D:8C:9A:9E:AE
 - **User:** admin
+- **Password:** omni56kpro
+
+### SSH Connection
+```bash
+# With key (recommended)
+ssh -i ~/.ssh/id_rsa_mikrotik admin@192.168.88.1
+
+# With password
+ssh admin@192.168.88.1
+# Password: omni56kpro
+```
+
+---
+
+## Quick WiFi Network Switch Guide
+
+Switch the router to a different WiFi network (e.g., when moving to a new location).
+
+### Method 1: Via SSH (Fastest)
+
+```bash
+# Connect via SSH
+ssh -i ~/.ssh/id_rsa_mikrotik admin@192.168.88.1
+
+# Check current WiFi status
+/interface wireless print
+
+# Disconnect from current network
+/interface wireless set wlan1 ssid="" mode=station
+
+# Set new SSID (open network)
+/interface wireless set wlan1 ssid="NewNetworkName" mode=station band=2ghz-onlyn channel-width=20mhz
+
+# Wait for connection, then check status
+/interface wireless monitor wlan1 once
+
+# Check if IP obtained
+/ip dhcp-client print
+
+# If no IP after 30 seconds, try specific frequency
+/interface wireless scan wlan1
+# Note the frequency of your network, then:
+/interface wireless set wlan1 frequency=2437
+```
+
+### Method 2: Via Winbox (GUI)
+
+1. Open Winbox → Connect to `192.168.88.1` or MAC `E4:8D:8C:9A:9E:AE`
+2. Login: `admin` / `omni56kpro`
+3. Go to **Wireless** → Double-click **wlan1**
+4. Change **SSID** to new network name
+5. If network has password: set **Security Profile** (or create new)
+6. Click **OK**
+7. Check **Status** tab for connection
+
+### Method 3: Via WebFig (if enabled)
+
+1. Open browser → `http://192.168.88.1`
+2. Login: `admin` / `omni56kpro`
+3. Go to **WebFig** → **Wireless**
+4. Edit wlan1 settings
+
+### Troubleshooting WiFi Switch
+
+| Problem | Solution |
+|---------|----------|
+| No connection | Check SSID spelling, case-sensitive |
+| Wrong password | Create security profile: `/interface wireless security-profiles add name=new-profile mode=dynamic-keys authentication-types=wpa2-psk wpa2-pre-shared-key=YourPassword` then `/interface wireless set wlan1 security-profile=new-profile` |
+| No IP obtained | Check if network uses DHCP; if static IP needed, configure manually |
+| Weak signal | Try different frequency: `/interface wireless set wlan1 frequency=auto` or specific channel |
+| Can't find network | Run scan: `/interface wireless scan wlan1 duration=10` |
+
+### Common WiFi Commands
+
+```bash
+# Scan available networks
+/interface wireless scan wlan1 duration=10
+
+# Check registration (connection to AP)
+/interface wireless registration-table print
+
+# Monitor signal
+/interface wireless monitor wlan1 once
+
+# Reset to auto frequency
+/interface wireless set wlan1 frequency=auto
+
+# Check DHCP client status
+/ip dhcp-client print detail
+
+# Release and renew DHCP
+/ip dhcp-client release [find interface=wlan1]
+```
 
 ---
 
@@ -238,6 +332,14 @@ Host 192.168.88.1
 **Root Cause:** Quote escaping issue in SSH command.
 
 **Resolution:** Use single quotes or no quotes for SSID without spaces.
+
+### Issue 5: Router Hangs on `/system backup save`
+
+**Symptom:** Router becomes unresponsive during backup.
+
+**Root Cause:** CPU overload during backup with active traffic on 32MB RAM device.
+
+**Resolution:** Use `/export compact file=name` instead of `/system backup save`.
 
 ---
 
@@ -297,7 +399,6 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 | Winbox (recommended) | MAC: E4:8D:8C:9A:9E:AE | Works even if IP is wrong |
 | WebFig | http://192.168.88.1 | Browser-based |
 | SSH | ssh admin@192.168.88.1 | Password: omni56kpro |
-| SSH Key | `~/.ssh/id_rsa_mikrotik` | RSA 2048, imported |
 
 **Important:** Connect your PC to **ether2-4** (LAN ports), NOT ether1 (WAN). After reset, ether1 is configured as WAN.
 
@@ -309,22 +410,21 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 1. Reset to factory defaults using procedure above
 2. Connect PC to ether2-4 via cable
 3. Open Winbox → Neighbors tab → find by MAC
-4. Login: admin / (no password)
-5. Set admin password immediately!
-6. Upload RSA public key via FTP or Winbox Files
-7. Import key: `/user ssh-keys import public-key-file=id_rsa_mikrotik.pub user=admin`
+4. Login: admin / omni56kpro
+5. Upload RSA public key via FTP or Winbox Files
+6. Import key: `/user ssh-keys import public-key-file=id_rsa_mikrotik.pub user=admin`
 
 ### Step 2: SSH Client Setup (Local PC)
 1. Ensure `~/.ssh/config` has MikroTik host entry with legacy algorithms
 2. Test: `ssh 192.168.88.1 "/system identity print"`
 
 ### Step 3: Network Configuration
-1. **Remove default config:** `/system reset-configuration no-defaults=yes` (or keep defconf and modify)
-2. **Bridge setup:** Create bridge for ether2-4
-3. **WiFi station:** Set wlan1 mode=station, ssid=Hotel_ZuL, frequency=2452
-4. **Security profile:** Set WPA2 key for Hotel_ZuL (or open if no password)
-5. **IP:** Set 192.168.88.1/24 on bridge
-6. **DHCP client:** Add on wlan1 for WAN
+1. **WiFi station:** Set wlan1 mode=station, ssid=Hotel_ZuL, frequency=2452
+2. **Add wlan1 to WAN list** BEFORE removing from bridge
+3. **Remove wlan1 from bridge**
+4. **DHCP client:** Add on wlan1 for WAN
+5. **Bridge:** Create/set bridge for ether2-4 with protocol-mode=none
+6. **IP:** Set 192.168.88.1/24 on bridge
 7. **DHCP server:** Add on bridge for LAN (pool 192.168.88.100-200)
 8. **DNS:** Set 8.8.8.8, 8.8.4.4, allow-remote-requests=yes
 9. **NAT:** Add masquerade for wlan1
@@ -341,7 +441,7 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 1. Ping 8.8.8.8 from router
 2. Check DHCP leases on LAN
 3. Verify internet from connected PC
-4. Check CPU load < 20% at idle
+4. Check CPU load < 30% at idle
 5. Check free-memory > 6 MiB
 
 ---
@@ -352,6 +452,36 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 |--------|-----|-----|-----------|------|--------|
 | PC-Admin | 192.168.88.10 | F0:2F:74:49:29:BE | ether4 | Primary management host | ✅ Static DHCP |
 | OrangePi-BLE | 192.168.88.20 | 02:00:BB:C9:D7:1D | ether3 | BLE sniffer / Linux host | ✅ Static DHCP |
+
+---
+
+## Configuration Backup
+
+| File | Location | Description |
+|------|----------|-------------|
+| `post-config.rsc` | Router: `/file` | Current running config export |
+| `post-config.rsc` | PC: `C:\Users\daler\post-config.rsc` | Local backup copy |
+
+### Router Files (after cleanup)
+
+| File | Type | Purpose |
+|------|------|---------|
+| `post-config.rsc` | script | Current config backup |
+| `id_rsa_mikrotik.pub` | ssh key | SSH public key for admin |
+| `skins` | directory | Winbox skins (system) |
+
+### Backup Commands
+
+```bash
+# Export config (RECOMMENDED - avoids CPU hang)
+/export compact file=myconfig
+
+# Download via SCP
+scp admin@192.168.88.1:myconfig.rsc .
+
+# AVOID on this device (causes CPU hang under load)
+# /system backup save name=before-changes
+```
 
 ---
 
@@ -376,9 +506,9 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 # Check firewall stats
 /ip firewall filter print stats
 
-# Backup config
-/system backup save name=before-changes
+# Scan WiFi networks
+/interface wireless scan wlan1 duration=10
 
-# Export config
-/export compact file=myconfig
+# Quick WiFi switch
+/interface wireless set wlan1 ssid="NewNetwork" mode=station
 ```
