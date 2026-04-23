@@ -30,3 +30,4 @@
 2026-04-23 07:15 | NET | RouterBOOT firmware upgraded | DONE | 3.33 → 6.49.17. Reboot successful.
 2026-04-23 07:18 | NET | WiFi optimized | DONE | band=2ghz-onlyn, disabled ipv6/hotspot/mpls. CPU 19%, RAM 7.7MB free.
 2026-04-23 07:25 | NET | OrangePi connected | DONE | MAC 02:00:BB:C9:D7:1D, IP 192.168.88.20 static. PC fixed at 192.168.88.10.
+2026-04-23 12:30 | NET | Router reset and reconfigured | DONE | Hard reset, default config loaded. WiFi station mode, SSH key auth, optimized services. Password: omni56kpro. Config exported to post-config.rsc.

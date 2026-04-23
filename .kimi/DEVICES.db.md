@@ -93,5 +93,5 @@
 | ssh_key | RSA 2048 (id_rsa_mikrotik) |
 | ssh_algo | +ssh-rsa legacy required |
 | services | SSH (22), Winbox (8291) enabled; Telnet/FTP/HTTP disabled |
-| health_score | 60 |
-| notes | Station mode configured. Connected to Hotel_ZuL. CPU 19% idle after optimization. RouterBOOT 6.49.17. Static DHCP: PC=192.168.88.10, OrangePi=192.168.88.20. See NETWORK.md for full details. |
+| health_score | 75 |
+| notes | Reconfigured after reset 2026-04-23. Station mode, SSH key auth, optimized services. CPU 19-42% idle. Password: omni56kpro. Config backup: post-config.rsc. See NETWORK.md for full details. |

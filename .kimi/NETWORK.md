@@ -47,10 +47,12 @@
 |-------|-------|
 | version | 6.49.17 (stable) |
 | build-time | Aug/07/2024 11:47:14 |
-| uptime | ~1h after last reboot |
-| free-memory | ~5.7-7.5 MiB (fluctuates) |
-| free-hdd-space | 7.0 MiB |
+| uptime | ~1h after config |
+| free-memory | ~7.3-7.5 MiB |
+| free-hdd-space | 7.2 MiB |
 | bad-blocks | 0% |
+| cpu-load | 19-42% idle |
+| password | omni56kpro |
 
 ### Installed Packages
 
@@ -63,10 +65,10 @@
 | security | 6.49.17 | active |
 | ppp | 6.49.17 | active |
 | routing | 6.49.17 | active |
-| mpls | 6.49.17 | active |
-| hotspot | 6.49.17 | active |
+| mpls | 6.49.17 | **disabled** |
+| hotspot | 6.49.17 | **disabled** |
 | advanced-tools | 6.49.17 | active |
-| ipv6 | 6.49.17 | disabled |
+| ipv6 | 6.49.17 | **disabled** |
 
 ---
 
@@ -284,7 +286,7 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 |-------|-------|
 | IP Address | 192.168.88.1 |
 | Username | admin |
-| Password | **(blank / empty)** — just press Enter |
+| Password | **omni56kpro** |
 | WiFi SSID | MikroTik-XXXXXX (last 6 digits of WiFi MAC) |
 | WiFi Password | **(none / open)** |
 
@@ -294,7 +296,8 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 |--------|---------|-------|
 | Winbox (recommended) | MAC: E4:8D:8C:9A:9E:AE | Works even if IP is wrong |
 | WebFig | http://192.168.88.1 | Browser-based |
-| SSH | ssh admin@192.168.88.1 | Password: empty |
+| SSH | ssh admin@192.168.88.1 | Password: omni56kpro |
+| SSH Key | `~/.ssh/id_rsa_mikrotik` | RSA 2048, imported |
 
 **Important:** Connect your PC to **ether2-4** (LAN ports), NOT ether1 (WAN). After reset, ether1 is configured as WAN.
 
