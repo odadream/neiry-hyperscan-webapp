@@ -40,6 +40,15 @@ DEVICE_REGISTRY = {
         "color": "black",
         "paired_adapters": [],
     },
+    "C1:CE:E2:E5:3B:A8": {
+        "serial": "822204",
+        "name": "Headband Pro",
+        "color": "new",
+        "paired_adapters": [],
+        "profile_version": "1.0",
+        "date_added": "2026-04-21",
+        "status": "registered",
+    },
 }
 
 ADAPTER_REGISTRY = {

@@ -35,13 +35,19 @@ npm run dev
 npm run build
 ```
 
+## Документация
+
+- [Device Profile — Neiry Headband Pro](docs/device-profile-headband-pro.md) — Полные технические характеристики устройства
+
 ## Структура проекта
 
 ```
-src/
-  components/     UI-компоненты
-  hooks/          React-хуки
-  lib/            Утилиты, Bluetooth-логика, парсер протокола
-  pages/          Страницы приложения
-  types/          TypeScript-типы
+apps/
+  cli/            Node.js CLI для BLE подключения и EEG streaming
+    src/
+      tools/hotswap/  HotSwap менеджер для мульти-устройств
+docs/
+  device-profile-headband-pro.md  Профиль устройства
+  headband_page*.png              Страницы инструкции (из PDF)
+logs/           Логи подключений и EEG данных
 ```
