@@ -71,6 +71,20 @@ class ConfigManager:
         return val
 
     def set(self, key: str, value):
+        # Auto-convert types
+        if isinstance(value, str):
+            if value.lower() in ("true", "yes", "on"):
+                value = True
+            elif value.lower() in ("false", "no", "off"):
+                value = False
+            else:
+                try:
+                    if "." in value:
+                        value = float(value)
+                    else:
+                        value = int(value)
+                except ValueError:
+                    pass
         parts = key.split(".")
         d = self.cfg
         for p in parts[:-1]:

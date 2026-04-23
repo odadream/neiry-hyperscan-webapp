@@ -195,10 +195,20 @@ class Auditor:
         print(f"  [FIX] Added {name} (MAC {mac})")
 
     def _reset_device(self, mac: str):
-        from .state import StateManager
-        sm = StateManager.__new__(StateManager)
-        sm.state = self.state
-        sm.reset_device(mac)
+        dev = self.state.get("devices", {}).get(mac)
+        if not dev:
+            return
+        adapter = dev.get("adapter")
+        dev["status"] = "available"
+        dev["adapter"] = None
+        dev["owner"] = None
+        dev["since"] = None
+        dev["stale"] = False
+        if adapter and adapter in self.state.get("adapters", {}):
+            a = self.state["adapters"][adapter]
+            a["status"] = "idle"
+            a["device"] = None
+            a["owner"] = None
         print(f"  [FIX] Reset device {mac} to available")
 
     # ------------------------------------------------------------------

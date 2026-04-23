@@ -98,13 +98,14 @@ def cmd_acquire(state, history, remote, args):
 
     print(f"\n-> Switching {dev['name']} S/N {dev['serial']} to {args.adapter}...")
 
+    prev_adapter = dev.get("adapter") or ""
     if args.adapter.startswith("orangepi_"):
-        if dev.get("adapter", "").startswith("windows_"):
+        if prev_adapter.startswith("windows_"):
             remote.win_ble_disconnect(args.device)
         hci = ADAPTER_REGISTRY.get(args.adapter, {}).get("hci", "hci1")
         remote.opi_ble_pair(args.device, hci)
     elif args.adapter.startswith("windows_"):
-        if dev.get("adapter", "").startswith("orangepi_"):
+        if prev_adapter.startswith("orangepi_"):
             remote.opi_ble_disconnect(args.device)
         remote.win_ble_pair(args.device)
 

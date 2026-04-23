@@ -7,6 +7,7 @@ from typing import Dict, List, Tuple
 from .remote import RemoteExecutor
 
 PS_SCAN_FILE = Path(__file__).parent / "_win_scan.ps1"
+PS_DEV_FILE = Path(__file__).parent / "_win_dev_scan.ps1"
 
 
 class HardwareScanner:
@@ -32,21 +33,7 @@ class HardwareScanner:
 
     def windows_devices(self) -> List[Tuple[str, str]]:
         """Return [(name, mac)] for detected Headband/Neiry devices."""
-        ps = """
-$devices = Get-PnpDevice -Class Bluetooth | Where-Object {
-    $_.FriendlyName -match '(?i)headband|neiry'
-} | Select-Object FriendlyName, InstanceId
-foreach ($d in $devices) {
-    $mac = ""
-    if ($d.InstanceId -match 'DEV_([0-9A-F]{12})') {
-        $m = $matches[1]
-        $mac = $m.Substring(0,2) + ':' + $m.Substring(2,2) + ':' + $m.Substring(4,2) + ':' +
-               $m.Substring(6,2) + ':' + $m.Substring(8,2) + ':' + $m.Substring(10,2)
-    }
-    $d.FriendlyName + "|" + $mac
-}
-"""
-        stdout, _ = self.remote.win_ps(ps, timeout=15)
+        stdout, _ = self.remote.win_file(str(PS_DEV_FILE), timeout=15)
         devices = []
         for line in stdout.strip().split("\n"):
             if "|" in line:

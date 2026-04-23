@@ -53,6 +53,17 @@ class RemoteExecutor:
         except Exception as e:
             return "", str(e)
 
+    def win_ps_file(self, path: str, args: str = "", timeout: int = 15) -> Tuple[str, str]:
+        """Run a PowerShell script file with arguments."""
+        try:
+            cmd = ["powershell", "-File", path]
+            if args:
+                cmd.extend(args.split())
+            result = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+            return result.stdout, result.stderr
+        except Exception as e:
+            return "", str(e)
+
     def opi_ble_disconnect(self, mac: str) -> bool:
         cmds = f"""
 echo -e "disconnect {mac}\nquit" | bluetoothctl 2>/dev/null
@@ -80,15 +91,9 @@ bluetoothctl info {mac} | grep -E "Connected|Paired"
         return "Paired: yes" in stdout or "Connected: yes" in stdout
 
     def win_ble_disconnect(self, mac: str) -> bool:
-        ps = f"""
-$device = Get-PnpDevice | Where-Object {{ $_.InstanceId -like '*{mac.replace(':', '')}*' -or $_.FriendlyName -like '*Headband*' }} | Select-Object -First 1
-if ($device) {{
-    Disable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false
-    Start-Sleep 1
-    Enable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false
-}}
-"""
-        self.win_ps(ps, timeout=15)
+        from pathlib import Path
+        ps_file = Path(__file__).parent / "_win_disconnect.ps1"
+        self.win_ps_file(str(ps_file), f"-mac '{mac}'", timeout=15)
         return True
 
     def win_ble_pair(self, mac: str) -> bool:
