@@ -83,6 +83,68 @@ const bloomPass = new UnrealBloomPass(
 composer.addPass(bloomPass);
 
 // ---------------------------------------------------------------------------
+// GPU Detection
+// ---------------------------------------------------------------------------
+const gl = renderer.getContext();
+const gpuInfo = {
+  renderer: gl.getParameter(gl.RENDERER),
+  vendor: gl.getParameter(gl.VENDOR),
+  maxTextureSize: gl.getParameter(gl.MAX_TEXTURE_SIZE),
+  maxViewportDims: gl.getParameter(gl.MAX_VIEWPORT_DIMS),
+};
+console.log('[GPU]', gpuInfo.renderer, '|', gpuInfo.vendor);
+
+// ---------------------------------------------------------------------------
+// UI Controls Setup
+// ---------------------------------------------------------------------------
+function setupControls() {
+  const sliders = {
+    'slider-bloom': { target: bloomPass, prop: 'strength', display: 'val-bloom' },
+    'slider-particle': { target: null, prop: 'uParticleSize', display: 'val-particle', uniform: true },
+    'slider-spindle': { target: null, prop: 'uSpindleThreshold', display: 'val-spindle', uniform: true },
+    'slider-glow': { target: threads.material.uniforms.uThreadGlow, prop: 'value', display: 'val-glow' },
+    'slider-rotate': { target: controls, prop: 'autoRotateSpeed', display: 'val-rotate' },
+    'slider-cam': { target: camera.position, prop: 'z', display: 'val-cam', callback: (v) => { camera.position.z = parseFloat(v); } },
+  };
+
+  for (const [id, cfg] of Object.entries(sliders)) {
+    const el = document.getElementById(id);
+    if (!el) continue;
+    el.addEventListener('input', (e) => {
+      const val = parseFloat(e.target.value);
+      document.getElementById(cfg.display).textContent = val.toFixed(2);
+      if (cfg.callback) {
+        cfg.callback(val);
+      } else if (cfg.uniform) {
+        // Will be applied in animate loop via global CONFIG
+        CONFIG[cfg.prop.replace('u', '').toLowerCase()] = val;
+      } else if (cfg.target) {
+        cfg.target[cfg.prop] = val;
+      }
+    });
+  }
+
+  // Update GPU info
+  const gpuEl = document.getElementById('gpu-renderer');
+  if (gpuEl) gpuEl.textContent = gpuInfo.renderer;
+}
+
+// FPS Counter
+let frameCount = 0;
+let lastFpsTime = performance.now();
+function updateFPS() {
+  frameCount++;
+  const now = performance.now();
+  if (now - lastFpsTime >= 1000) {
+    const fps = Math.round(frameCount * 1000 / (now - lastFpsTime));
+    const fpsEl = document.getElementById('fps-counter');
+    if (fpsEl) fpsEl.textContent = fps;
+    frameCount = 0;
+    lastFpsTime = now;
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Attractor Positions (triangle formation)
 // ---------------------------------------------------------------------------
 
@@ -501,6 +563,9 @@ async function init() {
   scene.add(threads);
   scene.add(cores);
 
+  // Setup UI controls
+  setupControls();
+
   // Try WebSocket, fallback to simulation
   connectWebSocket();
 
@@ -533,6 +598,12 @@ async function init() {
 
     controls.update();
     updateUI();
+    updateFPS();
+
+    // Apply dynamic config updates
+    particles.material.uniforms.uParticleSize.value = CONFIG.particlesize || CONFIG.particleSize;
+    particles.material.uniforms.uSpindleThreshold.value = CONFIG.spindlethreshold || CONFIG.spindleThreshold;
+
     composer.render();
   }
 

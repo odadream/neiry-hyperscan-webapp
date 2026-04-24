@@ -12,6 +12,8 @@
       font-family: 'Courier New', monospace;
     }
     canvas { display: block; }
+
+    /* Data overlay (top-left) */
     #ui {
       position: fixed;
       top: 12px; left: 12px;
@@ -25,6 +27,68 @@
     #ui .label { color: #ff0055; text-shadow: 0 0 8px #ff005588; }
     #ui .value { color: #00f0ff; }
     #ui .sync { color: #ffaa00; text-shadow: 0 0 8px #ffaa0088; }
+
+    /* Controls panel (top-right) */
+    #controls {
+      position: fixed;
+      top: 12px; right: 12px;
+      width: 220px;
+      background: rgba(5, 5, 8, 0.85);
+      border: 1px solid #00f0ff44;
+      border-radius: 4px;
+      padding: 12px;
+      color: #00f0ff;
+      font-size: 10px;
+      z-index: 20;
+      backdrop-filter: blur(4px);
+    }
+    #controls .ctrl-label {
+      display: flex;
+      justify-content: space-between;
+      margin-bottom: 2px;
+      color: #ff0055;
+    }
+    #controls .ctrl-row {
+      margin-bottom: 8px;
+    }
+    #controls input[type="range"] {
+      width: 100%;
+      height: 4px;
+      background: #00f0ff22;
+      outline: none;
+      -webkit-appearance: none;
+      border-radius: 2px;
+    }
+    #controls input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 10px;
+      height: 10px;
+      background: #00f0ff;
+      border-radius: 50%;
+      cursor: pointer;
+      box-shadow: 0 0 6px #00f0ff88;
+    }
+    #controls .ctrl-value {
+      color: #ffaa00;
+      font-size: 9px;
+    }
+    #controls h3 {
+      color: #ff0055;
+      font-size: 11px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #00f0ff33;
+      padding-bottom: 4px;
+    }
+    #controls .gpu-info {
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #00f0ff33;
+      font-size: 9px;
+      color: #888;
+    }
+    #controls .gpu-info span {
+      color: #0f0;
+    }
   </style>
   <script type="importmap">
   {
@@ -36,6 +100,7 @@
   </script>
 </head>
 <body>
+  <!-- Data overlay -->
   <div id="ui">
     <div><span class="label">NEIRY HYPERSCAN v1.0</span></div>
     <div>---</div>
@@ -47,6 +112,47 @@
     <div id="sync02">SYNC 1-3: <span class="sync">--</span></div>
     <div id="sync12">SYNC 2-3: <span class="sync">--</span></div>
   </div>
+
+  <!-- Controls panel -->
+  <div id="controls">
+    <h3>PARAMETERS</h3>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Bloom Strength <span class="ctrl-value" id="val-bloom">0.8</span></div>
+      <input type="range" id="slider-bloom" min="0" max="3" step="0.1" value="0.8">
+    </div>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Particle Size <span class="ctrl-value" id="val-particle">2.0</span></div>
+      <input type="range" id="slider-particle" min="0.5" max="6" step="0.5" value="2.0">
+    </div>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Spindle Threshold <span class="ctrl-value" id="val-spindle">0.75</span></div>
+      <input type="range" id="slider-spindle" min="0.1" max="1.0" step="0.05" value="0.75">
+    </div>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Thread Glow <span class="ctrl-value" id="val-glow">1.0</span></div>
+      <input type="range" id="slider-glow" min="0" max="3" step="0.1" value="1.0">
+    </div>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Auto Rotate <span class="ctrl-value" id="val-rotate">0.3</span></div>
+      <input type="range" id="slider-rotate" min="0" max="2" step="0.1" value="0.3">
+    </div>
+
+    <div class="ctrl-row">
+      <div class="ctrl-label">Camera Distance <span class="ctrl-value" id="val-cam">8</span></div>
+      <input type="range" id="slider-cam" min="4" max="20" step="0.5" value="8">
+    </div>
+
+    <div class="gpu-info">
+      GPU: <span id="gpu-renderer">detecting...</span><br>
+      FPS: <span id="fps-counter">--</span>
+    </div>
+  </div>
+
   <script type="module" src="./src/main.js"></script>
 </body>
 </html>
