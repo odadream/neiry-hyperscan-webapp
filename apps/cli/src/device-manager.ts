@@ -321,7 +321,10 @@ export class DeviceManager {
         device.gattServer.disconnect();
       }
     } catch (e) {
-      this.logger.warn('connection', `disconnect threw: ${e instanceof Error ? e.message : String(e)}`, { deviceId });
+      // Windows BLE stack may throw on disconnect — this is non-fatal
+      const msg = e instanceof Error ? e.message : String(e);
+      this.logger.warn('connection', `disconnect non-fatal: ${msg}`, { deviceId });
+      // Continue cleanup regardless
     }
 
     device.gattServer = undefined;
