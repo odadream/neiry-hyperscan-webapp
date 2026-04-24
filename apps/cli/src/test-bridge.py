@@ -267,12 +267,13 @@ class TestBridge:
                         continue
 
                     # Convert to dict format expected by bridge
+                    # Handle variable channel counts (4 for normal, 2 for sync tests)
+                    n_ch = chunk.shape[1] if chunk.ndim > 1 else 1
+                    channel_names = ["O1", "T3", "T4", "O2"][:n_ch]
                     for sample in chunk:
                         samples_dict = {
-                            "O1": float(sample[0]),
-                            "T3": float(sample[1]),
-                            "T4": float(sample[2]),
-                            "O2": float(sample[3]),
+                            ch: float(sample[i])
+                            for i, ch in enumerate(channel_names)
                         }
                         self.bridge_dsp.push_sample(device_id, samples_dict)
 
