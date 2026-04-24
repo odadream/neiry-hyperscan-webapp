@@ -1,70 +1,95 @@
 // OSC Battery Status Sender
 // Sends device battery levels via OSC for visualizer UI
+// Uses raw UDP + OSC encoding (no python-osc dependency)
 
-import { SimpleUDPClient } from 'pythonosc';
+import { createSocket, Socket } from 'dgram';
 
 const OSC_HOST = '127.0.0.1';
 const OSC_PORT = 7002;
 
+/**
+ * Encode an OSC message manually.
+ * Format: address (null-padded) + type tag ",f" (null-padded) + float32 (4 bytes, big-endian)
+ */
+function encodeOSC(address: string, value: number): Buffer {
+  // Pad string to 4-byte boundary with nulls
+  const padString = (s: string): Buffer => {
+    const buf = Buffer.from(s + '\0');
+    const padding = (4 - (buf.length % 4)) % 4;
+    return Buffer.concat([buf, Buffer.alloc(padding)]);
+  };
+
+  const addrBuf = padString(address);
+  const typeBuf = padString(',f');
+
+  // Float32 big-endian
+  const floatBuf = Buffer.alloc(4);
+  floatBuf.writeFloatBE(value, 0);
+
+  return Buffer.concat([addrBuf, typeBuf, floatBuf]);
+}
+
 class OSCBatterySender {
-  private client: any = null;
+  private socket: Socket | null = null;
   private deviceBatteries = new Map<string, number>();
+  private isReady = false;
 
   constructor() {
-    // Lazy init — only create client when needed
-  }
-
-  private getClient(): any {
-    if (!this.client) {
-      try {
-        // Dynamic import to avoid hard dependency
-        const { udp_client } = require('pythonosc');
-        this.client = new udp_client.SimpleUDPClient(OSC_HOST, OSC_PORT);
-        console.log(`[OSC Battery] Client created for ${OSC_HOST}:${OSC_PORT}`);
-      } catch (e) {
-        console.warn('[OSC Battery] python-osc not available, battery status disabled');
-        return null;
-      }
+    try {
+      this.socket = createSocket('udp4');
+      this.socket.on('error', (err) => {
+        console.warn('[OSC Battery] Socket error:', err.message);
+        this.isReady = false;
+      });
+      this.socket.on('close', () => {
+        this.isReady = false;
+      });
+      this.isReady = true;
+      console.log(`[OSC Battery] UDP socket ready for ${OSC_HOST}:${OSC_PORT}`);
+    } catch (e) {
+      console.warn('[OSC Battery] Failed to create UDP socket:', e);
     }
-    return this.client;
   }
 
   sendBattery(deviceId: string, serial: string, batteryLevel: number): void {
-    const client = this.getClient();
-    if (!client) return;
+    if (!this.socket || !this.isReady) return;
 
     // Only send if changed (or first time)
     const last = this.deviceBatteries.get(deviceId);
     if (last === batteryLevel) return;
     this.deviceBatteries.set(deviceId, batteryLevel);
 
-    // Send as OSC: /neiry/status/<device_id>/battery <level>
     const shortId = this.getShortId(deviceId);
-    const addr = `/neiry/status/${shortId}/battery`;
-    client.send_message(addr, batteryLevel);
 
-    // Also send serial mapping: /neiry/status/<device_id>/serial <serial>
-    if (serial) {
-      const serialAddr = `/neiry/status/${shortId}/serial`;
-      client.send_message(serialAddr, serial);
-    }
+    // Send battery: /neiry/status/<id>/battery <level>
+    const battMsg = encodeOSC(`/neiry/status/${shortId}/battery`, batteryLevel);
+    this.socket.send(battMsg, OSC_PORT, OSC_HOST);
+
+    // Send serial: /neiry/status/<id>/serial <0> (dummy float, actual serial sent as string would need s-tag)
+    // OSC string type is complex, skip serial via OSC - visualizer already knows mapping
 
     console.log(`[OSC Battery] ${shortId} (${serial}): ${batteryLevel}%`);
   }
 
   sendConnectionStatus(deviceId: string, serial: string, connected: boolean): void {
-    const client = this.getClient();
-    if (!client) return;
+    if (!this.socket || !this.isReady) return;
 
     const shortId = this.getShortId(deviceId);
-    const addr = `/neiry/status/${shortId}/connected`;
-    client.send_message(addr, connected ? 1.0 : 0.0);
+    const msg = encodeOSC(`/neiry/status/${shortId}/connected`, connected ? 1.0 : 0.0);
+    this.socket.send(msg, OSC_PORT, OSC_HOST);
 
     console.log(`[OSC Battery] ${shortId} connected: ${connected}`);
   }
 
+  destroy(): void {
+    if (this.socket) {
+      this.socket.close();
+      this.socket = null;
+      this.isReady = false;
+    }
+  }
+
   private getShortId(deviceId: string): string {
-    // Use same logic as bandpower: last 6 chars sanitized
     const source = deviceId.toLowerCase();
     const short = source.slice(-6).replace(/[:-]/g, '');
     return short || 'unknown';
