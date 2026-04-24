@@ -53,17 +53,24 @@ void main() {
   float wobble = sin(uTime * 2.0 + aStrandIdx * 1.5 + t * 10.0) * 0.1 * syncVal;
   mid += perp * (strandOffset + wobble);
 
-  // Pulse along the thread
-  float pulse = sin(uTime * 3.0 + t * 20.0) * 0.5 + 0.5;
+  // Smooth fade-in/out: use sine easing instead of sharp smoothstep
+  // Each strand fades in over a range of sync values
+  float strandFadeStart = aStrandIdx / 8.0;
+  float strandFadeEnd = (aStrandIdx + 1.5) / 8.0;
+  float rawVisibility = smoothstep(strandFadeStart, strandFadeEnd, syncVal);
+  // Sine ease for smoother appearance/disappearance
+  float strandVisibility = sin(rawVisibility * 1.5708); // sin(x * PI/2) = ease-out
+
+  // Pulse along the thread (slower, more organic)
+  float pulse = sin(uTime * 2.0 + t * 15.0 + aStrandIdx * 0.5) * 0.5 + 0.5;
 
   // Color: base pair color, brighter with sync
   vec3 baseColor = PAIR_COLORS[pair];
-  vColor = baseColor * (0.3 + syncVal * 0.7 + pulse * 0.3 * syncVal);
+  vColor = baseColor * (0.2 + syncVal * 0.6 + pulse * 0.2 * syncVal);
 
-  // Alpha: more strands visible when sync is high
-  float strandVisibility = smoothstep(aStrandIdx / 8.0, (aStrandIdx + 1.0) / 8.0, syncVal);
-  vAlpha = strandVisibility * (0.2 + syncVal * 0.8);
-  vGlow = syncVal;
+  // Alpha: smooth fade based on strand visibility
+  vAlpha = strandVisibility * (0.15 + syncVal * 0.7);
+  vGlow = syncVal * strandVisibility;
 
   gl_Position = projectionMatrix * modelViewMatrix * vec4(mid, 1.0);
 }
