@@ -47,6 +47,12 @@ export class EEGCollector {
 
     this.logger.info('streaming', `EEG collector started. Output: ${this.sessionDir}`);
 
+    // Guard against double-start
+    if (this.flushTimer) {
+      this.logger.warn('streaming', 'EEG collector already started, ignoring duplicate start');
+      return;
+    }
+
     // Periodic flush
     this.flushTimer = setInterval(() => {
       this.flushAll();
@@ -109,9 +115,9 @@ export class EEGCollector {
   /**
    * Register device for LSL streaming
    */
-  registerLSLDevice(deviceId: string, deviceName: string, channels: string[], sampleRate: number, serial?: string): void {
+  async registerLSLDevice(deviceId: string, deviceName: string, channels: string[], sampleRate: number, serial?: string): Promise<void> {
     if (!this.lslExporter) return;
-    this.lslExporter.createOutlet({
+    await this.lslExporter.createOutlet({
       deviceId,
       deviceName,
       channels,

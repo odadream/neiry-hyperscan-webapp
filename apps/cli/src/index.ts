@@ -677,7 +677,7 @@ async function main() {
         logger.success('connection', `${d.name} connected`, { deviceId: d.id, battery: d.batteryLevel });
         // Register device for LSL streaming
         const serial = DEVICE_SERIALS[d.id.toLowerCase()];
-        collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250, serial);
+        void collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250, serial);
         // Send battery status via OSC
         const battery = d.batteryLevel ?? 100;
         batterySender.sendBattery(d.id, serial || d.id, battery);
