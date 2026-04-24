@@ -36,7 +36,7 @@ from dataclasses import dataclass
 from typing import Optional
 
 import numpy as np
-from pylsl import StreamInlet, resolve_streams
+from pylsl import StreamInlet, resolve_streams, resolve_byprop
 from pythonosc.udp_client import SimpleUDPClient
 
 # ---------------------------------------------------------------------------
@@ -62,15 +62,14 @@ DEFAULT_BANDS: list[str] = ["theta", "alpha", "beta", "gamma"]
 @dataclass
 class BandPowerEngine:
     """
-    FFT-based band-power calculator with sliding-window normalization.
+    FFT-based band-power calculator with relative power normalization.
 
-    Computes absolute power (µV²) via FFT, then normalizes to [0, 1]
-    using a sliding maximum over the last `norm_window` updates.
+    Computes absolute power (µV²) via FFT, then normalizes each band
+    as a fraction of total power across all bands. Sum = 1.0.
     """
 
     fs: int = FS
     window_sec: float = 4.0          # FFT window length [s]
-    norm_window: int = 300           # sliding max history length
     fft_window_name: str = "hann"    # hann | hamming | blackman
 
     def __post_init__(self):
@@ -85,14 +84,9 @@ class BandPowerEngine:
         self._band_masks: dict[str, np.ndarray] = {}
         self._update_band_masks()
 
-        # Normalization history: band -> list of raw powers
-        self._power_history: dict[str, list[float]] = {
-            b: [] for b in BANDS
-        }
-
-        # Current absolute and normalized values
+        # Current absolute and relative values
         self.abs_powers: dict[str, float] = {b: 0.0 for b in BANDS}
-        self.norm_powers: dict[str, float] = {b: 0.0 for b in BANDS}
+        self.rel_powers: dict[str, float] = {b: 0.0 for b in BANDS}
 
         # EMA smoothing state
         self._ema: dict[str, float] = {b: 0.0 for b in BANDS}
@@ -157,7 +151,7 @@ class BandPowerEngine:
         return True
 
     def _compute(self) -> None:
-        """Compute band powers for the current buffer contents."""
+        """Compute band powers and normalize as fractions of total power."""
         self.update_count += 1
         n_win = self.n_win
 
@@ -169,25 +163,25 @@ class BandPowerEngine:
         # Scale: 2/N² gives physically correct power in µV²
         scale = 2.0 / (n_win * n_win)
 
+        # Compute absolute powers for all bands
+        total_power = 0.0
         for band_name, mask in self._band_masks.items():
             abs_power = float(scale * np.sum(power_bins[mask]))
             self.abs_powers[band_name] = abs_power
+            total_power += abs_power
 
-            # Sliding-window normalization
-            hist = self._power_history[band_name]
-            hist.append(abs_power)
-            if len(hist) > self.norm_window:
-                hist.pop(0)
+        # Normalize as fractions of total (relative power)
+        # total_power > 0 guaranteed if signal is non-zero
+        total_power = max(total_power, 1e-12)
 
-            norm_max = max(hist) if hist else 1e-12
-            norm_max = max(norm_max, 1e-12)
-            norm_val = float(np.clip(abs_power / norm_max, 0.0, 1.0))
+        for band_name in BANDS:
+            rel_val = self.abs_powers[band_name] / total_power
 
             # EMA smoothing
             self._ema[band_name] += self.ema_lambda * (
-                norm_val - self._ema[band_name]
+                rel_val - self._ema[band_name]
             )
-            self.norm_powers[band_name] = self._ema[band_name]
+            self.rel_powers[band_name] = self._ema[band_name]
 
     def reset(self) -> None:
         """Reset engine to cold-start state."""
@@ -197,8 +191,7 @@ class BandPowerEngine:
         self.update_count = 0
         for band in BANDS:
             self.abs_powers[band] = 0.0
-            self.norm_powers[band] = 0.0
-            self._power_history[band].clear()
+            self.rel_powers[band] = 0.0
             self._ema[band] = 0.0
 
 
@@ -259,9 +252,9 @@ class DeviceProcessor:
         return updated
 
     def get_band_powers(self, bands: list[str]) -> dict[str, float]:
-        """Return current normalized band powers for requested bands."""
+        """Return current relative band powers for requested bands."""
         return {
-            band: self.engine.norm_powers.get(band, 0.0)
+            band: self.engine.rel_powers.get(band, 0.0)
             for band in bands
         }
 
@@ -302,41 +295,76 @@ class OSCSender:
 # Main runtime
 # ---------------------------------------------------------------------------
 
-def resolve_neiry_streams(timeout: float = 5.0, max_retries: int = 30, retry_interval: float = 2.0) -> list[StreamInlet]:
+def resolve_neiry_streams(timeout: float = 1.0, max_retries: int = 60, retry_interval: float = 1.0) -> list[StreamInlet]:
     """Resolve all LSL streams with retry logic.
 
-    Retries until streams are found or max_retries exhausted.
-    This allows starting bandpower before the LSL source is ready.
-    """
-    for attempt in range(max_retries):
-        print(f"[LSL] Resolving streams (attempt {attempt + 1}/{max_retries}, timeout={timeout}s)...")
-        streams = resolve_streams(timeout)
+    Uses resolve_byprop('type', 'EEG') instead of resolve_streams()
+    to work around Windows liblsl multicast discovery conflicts
+    when multiple processes use LSL simultaneously.
 
-        inlets = []
+    Collects streams across multiple attempts to find all devices,
+    since resolve_byprop may only return a subset on each call
+    due to multicast race conditions.
+    """
+    seen_sources: set[str] = set()
+    all_inlets: list[StreamInlet] = []
+    
+    for attempt in range(max_retries):
+        print(f"[LSL] Resolving streams (attempt {attempt + 1}/{max_retries}, timeout={timeout}s, found_so_far={len(all_inlets)})...", flush=True)
+        try:
+            # Use resolve_byprop instead of resolve_streams to avoid
+            # multicast discovery conflicts on Windows
+            streams = resolve_byprop('type', 'EEG', timeout=timeout)
+        except Exception as e:
+            print(f"[LSL] resolve_byprop error: {e}", flush=True)
+            streams = []
+
+        new_found = 0
         for s in streams:
             name = s.name()
             type_ = s.type()
             source_id = s.source_id()
+            
+            # Skip duplicates
+            if source_id in seen_sources:
+                continue
+                
             # Accept EEG streams from Neiry or any EEG stream
             if "neiry" in name.lower() or type_.lower() == "eeg":
-                inlet = StreamInlet(s)
-                inlets.append(inlet)
-                print(
-                    f"  -> {name} | type={type_} | "
-                    f"channels={s.channel_count()} | srate={s.nominal_srate():.0f} | "
-                    f"source={source_id}"
-                )
+                try:
+                    inlet = StreamInlet(s)
+                    all_inlets.append(inlet)
+                    seen_sources.add(source_id)
+                    new_found += 1
+                    print(
+                        f"  -> {name} | type={type_} | "
+                        f"channels={s.channel_count()} | srate={s.nominal_srate():.0f} | "
+                        f"source={source_id}",
+                        flush=True,
+                    )
+                except Exception as e:
+                    print(f"[LSL] Failed to create inlet: {e}", flush=True)
 
-        if inlets:
-            print(f"[LSL] Connected to {len(inlets)} stream(s).")
-            return inlets
+        if new_found > 0:
+            print(f"[LSL] Found {new_found} new stream(s), total={len(all_inlets)}.", flush=True)
+            
+        # If we have at least 1 stream and have tried a few times, proceed
+        # (on Windows we may not find all streams due to multicast issues)
+        if len(all_inlets) >= 1 and attempt >= 5:
+            print(f"[LSL] Connected to {len(all_inlets)} stream(s) after {attempt + 1} attempts.", flush=True)
+            return all_inlets
+            
+        # Also proceed if we found 3+ streams
+        if len(all_inlets) >= 3:
+            print(f"[LSL] Connected to {len(all_inlets)} stream(s).", flush=True)
+            return all_inlets
 
         if attempt < max_retries - 1:
-            print(f"[LSL] No streams found. Retrying in {retry_interval}s...")
+            print(f"[LSL] Retrying in {retry_interval}s...", flush=True)
             time.sleep(retry_interval)
 
-    print("[LSL] No EEG/Neiry streams found after all retries.")
-    return []
+    print(f"[LSL] Found {len(all_inlets)} stream(s) after all retries.", flush=True)
+    return all_inlets
 
 
 def make_device_id(inlet: StreamInlet) -> str:
@@ -383,7 +411,7 @@ def main() -> int:
         help="OSC send rate in Hz (default: 30)",
     )
     parser.add_argument(
-        "--lsl-timeout", type=float, default=5.0,
+        "--lsl-timeout", type=float, default=0.5,
         help="LSL stream discovery timeout (default: 5.0)",
     )
     args = parser.parse_args()
@@ -401,12 +429,11 @@ def main() -> int:
         engine = BandPowerEngine(
             fs=FS,
             window_sec=args.window,
-            norm_window=args.norm_window,
         )
         engine.ema_lambda = args.ema
         proc = DeviceProcessor(inlet, device_id, engine)
         processors.append(proc)
-        print(f"[DSP] Device '{device_id}' -> channels={proc.channel_count}")
+        print(f"[DSP] Device '{device_id}' -> channels={proc.channel_count}", flush=True)
 
     # OSC sender
     osc = OSCSender(args.osc_host, args.osc_port)
@@ -450,7 +477,7 @@ def main() -> int:
                 time.sleep(sleep_time)
 
     except KeyboardInterrupt:
-        print("\n[STOP] Interrupted by user.")
+        print("\n[STOP] Interrupted by user.", flush=True)
 
     # Cleanup
     for proc in processors:

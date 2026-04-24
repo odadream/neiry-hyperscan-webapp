@@ -53,10 +53,11 @@ const DEVICE_REGISTRY = {
 const state = {
   // Band powers: [person] as Vector4 for Three.js shader compatibility
   // band = 0:theta, 1:alpha, 2:beta, 3:gamma
+  // Relative band powers (theta+alpha+beta+gamma = 1.0)
   bandPowers: [
-    new THREE.Vector4(0.2, 0.5, 0.3, 0.1),
-    new THREE.Vector4(0.3, 0.4, 0.2, 0.15),
-    new THREE.Vector4(0.15, 0.6, 0.25, 0.1),
+    new THREE.Vector4(0.20, 0.50, 0.20, 0.10),  // P1
+    new THREE.Vector4(0.25, 0.40, 0.25, 0.10),  // P2
+    new THREE.Vector4(0.20, 0.45, 0.25, 0.10),  // P3
   ],
   // Sync matrix (upper triangular): [0]=P1-P2, [1]=P1-P3, [2]=P2-P3
   syncMatrix: new Float32Array([0.3, 0.5, 0.2]),
@@ -366,6 +367,7 @@ async function createAttractorCores() {
 
 let wsConnected = false;
 let wsLastMessageTime = 0;
+let wsFirstConnectAttempt = true;
 const WS_TIMEOUT_MS = 2000; // fallback to demo if no data for 2s
 
 function connectWebSocket() {
@@ -374,6 +376,7 @@ function connectWebSocket() {
   ws.onopen = () => {
     console.log('[WS] Connected to OSC bridge');
     wsConnected = true;
+    wsFirstConnectAttempt = false;
   };
 
   ws.onmessage = (event) => {
@@ -387,6 +390,7 @@ function connectWebSocket() {
   ws.onclose = () => {
     console.log('[WS] Disconnected, retrying in 2s...');
     wsConnected = false;
+    wsFirstConnectAttempt = false;
     setTimeout(connectWebSocket, 2000);
   };
 
@@ -587,14 +591,28 @@ function getPairIndex(pairStr) {
 function updateSimulatedData(dt) {
   const t = state.time;
 
-  // Simulate rhythmic band power fluctuations
+  // Simulate rhythmic band power fluctuations (relative powers, sum ≈ 1.0)
   for (let p = 0; p < 3; p++) {
     const offset = p * 1.5;
+    // Base spectral composition + rhythmic modulation
+    let theta = 0.25 + 0.15 * Math.sin(t * 0.7 + offset);
+    let alpha = 0.35 + 0.2 * Math.sin(t * 1.2 + offset + 1);
+    let beta  = 0.25 + 0.15 * Math.sin(t * 1.8 + offset + 2);
+    let gamma = 0.15 + 0.1 * Math.sin(t * 2.5 + offset + 3);
+
+    // Ensure non-negative
+    theta = Math.max(0.01, theta);
+    alpha = Math.max(0.01, alpha);
+    beta  = Math.max(0.01, beta);
+    gamma = Math.max(0.01, gamma);
+
+    // Normalize to sum = 1.0 (relative power distribution)
+    const sum = theta + alpha + beta + gamma;
     state.bandPowers[p].set(
-      0.3 + 0.4 * Math.sin(t * 0.7 + offset),      // theta
-      0.4 + 0.35 * Math.sin(t * 1.2 + offset + 1), // alpha
-      0.2 + 0.3 * Math.sin(t * 1.8 + offset + 2),  // beta
-      0.1 + 0.2 * Math.sin(t * 2.5 + offset + 3)   // gamma
+      theta / sum,
+      alpha / sum,
+      beta  / sum,
+      gamma / sum
     );
   }
 
@@ -603,12 +621,7 @@ function updateSimulatedData(dt) {
   state.syncMatrix[1] = 0.2 + 0.4 * Math.sin(t * 0.7 + 1);   // P1-P3
   state.syncMatrix[2] = 0.25 + 0.45 * Math.sin(t * 0.6 + 2); // P2-P3
 
-  // Clamp to [0, 1]
-  for (let p = 0; p < 3; p++) {
-    for (let b = 0; b < 4; b++) {
-      state.bandPowers[p][b] = Math.max(0, Math.min(1, state.bandPowers[p][b]));
-    }
-  }
+  // Clamp sync to [0, 1]
   for (let i = 0; i < 3; i++) {
     state.syncMatrix[i] = Math.max(0, Math.min(1, state.syncMatrix[i]));
   }
@@ -725,7 +738,9 @@ async function init() {
 
     // Use simulated data only when no WebSocket connection or no recent data
     const timeSinceLastMsg = performance.now() - wsLastMessageTime;
-    const useDemo = !wsConnected || timeSinceLastMsg > WS_TIMEOUT_MS;
+    // Only use demo if: not connected AND we've tried connecting at least once
+    // OR connected but no messages for timeout period
+    const useDemo = (!wsConnected && !wsFirstConnectAttempt) || (wsConnected && timeSinceLastMsg > WS_TIMEOUT_MS);
     if (useDemo) {
       updateSimulatedData(dt);
     }
@@ -762,6 +777,143 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   composer.setSize(window.innerWidth, window.innerHeight);
 });
+
+// ---------------------------------------------------------------------------
+// Pipeline Control Panel
+// ---------------------------------------------------------------------------
+
+const CONTROL_API_URL = 'http://localhost:9000';
+let pipelineStatus = {};
+let pipelineMode = 'sim';
+let oscSplitterEnabled = true;
+
+async function fetchPipelineStatus() {
+  try {
+    const res = await fetch(`${CONTROL_API_URL}/api/status`, { method: 'GET' });
+    if (!res.ok) return;
+    const data = await res.json();
+    pipelineStatus = data.modules || {};
+    pipelineMode = data.mode || 'stopped';
+    updatePipelineUI();
+  } catch (err) {
+    // Control server not running — show offline
+    const logEl = document.getElementById('pipeline-log');
+    if (logEl && logEl.children.length === 1) {
+      logEl.innerHTML = '<div class="log-line" style="color:#f00">Control server offline (port 9000)</div>';
+    }
+  }
+}
+
+async function sendPipelineCommand(action, moduleId = null) {
+  try {
+    const payload = { action };
+    if (moduleId) payload.module = moduleId;
+    const res = await fetch(`${CONTROL_API_URL}/api/cmd`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!data.success) {
+      console.error('[Pipeline] Command failed:', data.error);
+    }
+    // Refresh status after command
+    setTimeout(fetchPipelineStatus, 500);
+  } catch (err) {
+    console.error('[Pipeline] API error:', err);
+  }
+}
+
+function updatePipelineUI() {
+  // Update mode buttons
+  const btnSim = document.getElementById('btn-mode-sim');
+  const btnReal = document.getElementById('btn-mode-real');
+  if (btnSim && btnReal) {
+    btnSim.classList.toggle('active', pipelineMode === 'sim');
+    btnReal.classList.toggle('active', pipelineMode === 'real');
+  }
+
+  // Update OSC splitter buttons
+  const btnOscOn = document.getElementById('btn-osc-on');
+  const btnOscOff = document.getElementById('btn-osc-off');
+  if (btnOscOn && btnOscOff) {
+    const bridgeStatus = pipelineStatus['osc_bridge']?.status;
+    const isOn = bridgeStatus === 'running';
+    btnOscOn.classList.toggle('active', isOn);
+    btnOscOff.classList.toggle('active', !isOn);
+  }
+
+  // Update module statuses
+  const moduleOrder = ['lsl_source', 'bandpower', 'intersync', 'osc_bridge', 'http_server'];
+  for (const modId of moduleOrder) {
+    const dot = document.getElementById(`dot-${modId}`);
+    if (!dot) continue;
+    const info = pipelineStatus[modId];
+    if (!info) {
+      dot.className = 'status-dot status-stopped';
+      continue;
+    }
+    dot.className = 'status-dot';
+    if (info.status === 'running') dot.classList.add('status-running');
+    else if (info.status === 'error') dot.classList.add('status-error');
+    else dot.classList.add('status-stopped');
+  }
+
+  // Update log area with latest log lines
+  const logEl = document.getElementById('pipeline-log');
+  if (logEl) {
+    let allLogs = [];
+    for (const modId of moduleOrder) {
+      const info = pipelineStatus[modId];
+      if (info?.log?.length) {
+        const name = modId.replace('_', ' ').toUpperCase();
+        info.log.slice(-2).forEach(line => {
+          allLogs.push(`[${name}] ${line}`);
+        });
+      }
+    }
+    if (allLogs.length > 0) {
+      logEl.innerHTML = allLogs.slice(-5).map(l =>
+        `<div class="log-line">${l.substring(0, 55)}${l.length > 55 ? '...' : ''}</div>`
+      ).join('');
+    }
+  }
+}
+
+// Global functions for HTML onclick handlers
+window.setMode = (mode) => {
+  pipelineMode = mode;
+  sendPipelineCommand('set_mode').then(() => {
+    // After setting mode, update button visuals immediately
+    const btnSim = document.getElementById('btn-mode-sim');
+    const btnReal = document.getElementById('btn-mode-real');
+    if (btnSim && btnReal) {
+      btnSim.classList.toggle('active', mode === 'sim');
+      btnReal.classList.toggle('active', mode === 'real');
+    }
+  });
+};
+
+window.setOscSplitter = (enabled) => {
+  if (enabled) {
+    sendPipelineCommand('start_module', 'osc_bridge');
+  } else {
+    sendPipelineCommand('stop_module', 'osc_bridge');
+  }
+};
+
+window.cmdModule = (moduleId, action) => {
+  const fullAction = action === 'start' ? 'start_module' : 'stop_module';
+  sendPipelineCommand(fullAction, moduleId);
+};
+
+window.cmdMaster = (action) => {
+  sendPipelineCommand(action);
+};
+
+// Start polling
+setInterval(fetchPipelineStatus, 2000);
+fetchPipelineStatus();
 
 // ---------------------------------------------------------------------------
 // Start

@@ -89,9 +89,9 @@ export function getDeviceSettings(deviceType: import('./types.js').DeviceType): 
   return {
     voltageRange, gain,
     counterSize: isLegacy ? 2 : 4,
-    // Pro devices: byte 0 = sequence counter, bytes 1-4 = little-endian packet counter
+    // Pro devices: 24-bit EEG values are BIG-ENDIAN (MSB first)
     // Legacy devices: 2-byte little-endian counter at bytes 0-1
-    littleEndian: isLegacy || isPro,
+    littleEndian: isLegacy,
     channels,
     needsSettingsPacket: isPro || deviceType === 'headphone' || deviceType === 'brainbit_flex',
     sampleRate: EEG_PARAMS.SAMPLE_RATE,

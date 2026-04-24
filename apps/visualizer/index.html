@@ -96,6 +96,163 @@
     #controls .gpu-info span {
       color: #0f0;
     }
+    /* Pipeline Control Panel (bottom-right) */
+    #pipeline-panel {
+      position: fixed;
+      bottom: 12px; right: 12px;
+      width: 260px;
+      background: rgba(5, 5, 8, 0.9);
+      border: 1px solid #ff005544;
+      border-radius: 4px;
+      padding: 12px;
+      color: #00f0ff;
+      font-size: 10px;
+      z-index: 20;
+      backdrop-filter: blur(4px);
+      max-height: 420px;
+      overflow-y: auto;
+    }
+    #pipeline-panel h3 {
+      color: #ff0055;
+      font-size: 11px;
+      margin-bottom: 8px;
+      border-bottom: 1px solid #ff005533;
+      padding-bottom: 4px;
+    }
+    #pipeline-panel .mode-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 8px;
+      padding: 4px 0;
+      border-bottom: 1px solid #00f0ff22;
+    }
+    #pipeline-panel .mode-label {
+      color: #ffaa00;
+      font-size: 9px;
+    }
+    #pipeline-panel .toggle-group {
+      display: flex;
+      gap: 4px;
+    }
+    #pipeline-panel .toggle-btn {
+      background: #00f0ff22;
+      border: 1px solid #00f0ff44;
+      color: #00f0ff;
+      padding: 2px 8px;
+      font-size: 9px;
+      font-family: 'Courier New', monospace;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.2s;
+    }
+    #pipeline-panel .toggle-btn:hover {
+      background: #00f0ff44;
+    }
+    #pipeline-panel .toggle-btn.active {
+      background: #00f0ff;
+      color: #050508;
+      font-weight: bold;
+    }
+    #pipeline-panel .module-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0;
+      border-bottom: 1px solid #00f0ff11;
+    }
+    #pipeline-panel .module-name {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    #pipeline-panel .status-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    #pipeline-panel .status-running { background: #0f0; box-shadow: 0 0 4px #0f0; }
+    #pipeline-panel .status-stopped { background: #f00; box-shadow: 0 0 4px #f00; }
+    #pipeline-panel .status-error { background: #ff0; box-shadow: 0 0 4px #ff0; }
+    #pipeline-panel .status-pending { background: #888; }
+    #pipeline-panel .module-label {
+      font-size: 10px;
+    }
+    #pipeline-panel .module-desc {
+      font-size: 8px;
+      color: #888;
+    }
+    #pipeline-panel .module-btns {
+      display: flex;
+      gap: 4px;
+    }
+    #pipeline-panel .mini-btn {
+      background: transparent;
+      border: 1px solid #00f0ff44;
+      color: #00f0ff;
+      padding: 1px 6px;
+      font-size: 8px;
+      font-family: 'Courier New', monospace;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.2s;
+    }
+    #pipeline-panel .mini-btn:hover {
+      background: #00f0ff22;
+      border-color: #00f0ff;
+    }
+    #pipeline-panel .mini-btn:disabled {
+      opacity: 0.3;
+      cursor: not-allowed;
+    }
+    #pipeline-panel .master-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 4px;
+      margin-top: 8px;
+      padding-top: 8px;
+      border-top: 1px solid #ff005533;
+    }
+    #pipeline-panel .master-btn {
+      flex: 1;
+      background: #ff005522;
+      border: 1px solid #ff005544;
+      color: #ff0055;
+      padding: 4px 0;
+      font-size: 9px;
+      font-family: 'Courier New', monospace;
+      cursor: pointer;
+      border-radius: 2px;
+      transition: all 0.2s;
+    }
+    #pipeline-panel .master-btn:hover {
+      background: #ff005544;
+    }
+    #pipeline-panel .log-area {
+      margin-top: 8px;
+      padding: 4px;
+      background: rgba(0,0,0,0.5);
+      border: 1px solid #00f0ff22;
+      border-radius: 2px;
+      font-size: 8px;
+      color: #888;
+      max-height: 60px;
+      overflow-y: auto;
+      line-height: 1.4;
+    }
+    #pipeline-panel .log-area .log-line {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #pipeline-panel .osc-splitter-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 4px 0;
+      margin-bottom: 4px;
+    }
   </style>
   <script type="importmap">
   {
@@ -180,6 +337,110 @@
     <div class="gpu-info">
       GPU: <span id="gpu-renderer">detecting...</span><br>
       FPS: <span id="fps-counter">--</span>
+    </div>
+  </div>
+
+  <!-- Pipeline Control Panel -->
+  <div id="pipeline-panel">
+    <h3>PIPELINE CONTROL</h3>
+
+    <div class="mode-row">
+      <span class="mode-label">DATA SOURCE</span>
+      <div class="toggle-group">
+        <button class="toggle-btn" id="btn-mode-sim" onclick="setMode('sim')">SIM</button>
+        <button class="toggle-btn" id="btn-mode-real" onclick="setMode('real')">REAL</button>
+      </div>
+    </div>
+
+    <div class="osc-splitter-row">
+      <span class="mode-label">OSC SPLITTER</span>
+      <div class="toggle-group">
+        <button class="toggle-btn" id="btn-osc-on" onclick="setOscSplitter(true)">ON</button>
+        <button class="toggle-btn" id="btn-osc-off" onclick="setOscSplitter(false)">OFF</button>
+      </div>
+    </div>
+
+    <div id="module-list">
+      <!-- Modules injected by JS -->
+      <div class="module-row" data-module="lsl_source">
+        <div class="module-name">
+          <span class="status-dot status-stopped" id="dot-lsl_source"></span>
+          <div>
+            <div class="module-label">1. LSL Source</div>
+            <div class="module-desc">EEG stream source</div>
+          </div>
+        </div>
+        <div class="module-btns">
+          <button class="mini-btn" onclick="cmdModule('lsl_source', 'start')">▶</button>
+          <button class="mini-btn" onclick="cmdModule('lsl_source', 'stop')">■</button>
+        </div>
+      </div>
+
+      <div class="module-row" data-module="bandpower">
+        <div class="module-name">
+          <span class="status-dot status-stopped" id="dot-bandpower"></span>
+          <div>
+            <div class="module-label">2. Bandpower</div>
+            <div class="module-desc">FFT processor</div>
+          </div>
+        </div>
+        <div class="module-btns">
+          <button class="mini-btn" onclick="cmdModule('bandpower', 'start')">▶</button>
+          <button class="mini-btn" onclick="cmdModule('bandpower', 'stop')">■</button>
+        </div>
+      </div>
+
+      <div class="module-row" data-module="intersync">
+        <div class="module-name">
+          <span class="status-dot status-stopped" id="dot-intersync"></span>
+          <div>
+            <div class="module-label">3. Inter-Sync</div>
+            <div class="module-desc">Brain synchrony</div>
+          </div>
+        </div>
+        <div class="module-btns">
+          <button class="mini-btn" onclick="cmdModule('intersync', 'start')">▶</button>
+          <button class="mini-btn" onclick="cmdModule('intersync', 'stop')">■</button>
+        </div>
+      </div>
+
+      <div class="module-row" data-module="osc_bridge">
+        <div class="module-name">
+          <span class="status-dot status-stopped" id="dot-osc_bridge"></span>
+          <div>
+            <div class="module-label">4. OSC Bridge</div>
+            <div class="module-desc">OSC → WebSocket</div>
+          </div>
+        </div>
+        <div class="module-btns">
+          <button class="mini-btn" onclick="cmdModule('osc_bridge', 'start')">▶</button>
+          <button class="mini-btn" onclick="cmdModule('osc_bridge', 'stop')">■</button>
+        </div>
+      </div>
+
+      <div class="module-row" data-module="http_server">
+        <div class="module-name">
+          <span class="status-dot status-stopped" id="dot-http_server"></span>
+          <div>
+            <div class="module-label">5. HTTP Server</div>
+            <div class="module-desc">Visualizer static</div>
+          </div>
+        </div>
+        <div class="module-btns">
+          <button class="mini-btn" onclick="cmdModule('http_server', 'start')">▶</button>
+          <button class="mini-btn" onclick="cmdModule('http_server', 'stop')">■</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="master-row">
+      <button class="master-btn" onclick="cmdMaster('start_sim')">START SIM</button>
+      <button class="master-btn" onclick="cmdMaster('start_real')">START REAL</button>
+      <button class="master-btn" onclick="cmdMaster('stop_all')">STOP ALL</button>
+    </div>
+
+    <div class="log-area" id="pipeline-log">
+      <div class="log-line">Waiting for control server...</div>
     </div>
   </div>
 

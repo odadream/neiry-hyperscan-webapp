@@ -437,6 +437,74 @@ To find exact BLE bytes, need:
 - `cli-cardio-mimic.ts` — CLI command variations
 - `cli-full-subscribe.ts` — CLI subscribe all characteristics
 
+---
+
+## OSC & LSL Streaming Reference
+
+> See full documentation at `docs/osc-lsl/README.md`
+
+### Quick Pipeline Reference
+
+```
+[Headband] → BLE → CLI → LSL → DSP → OSC → Consumers
+```
+
+| Stage | Files | Data | Rate |
+|-------|-------|------|------|
+| BLE → LSL | `lsl-bridge.py`, `lsl-exporter.ts` | Raw EEG (4 ch, µV) | 250 Hz |
+| LSL → Band Power | `lsl-bandpower-osc.py` | θ, α, β, γ [0-1] | 30 Hz OSC |
+| LSL → Sync | `lsl-intersync-osc.py` | PLV, wPLI, Coh [0-1] | 10 Hz OSC |
+| Status → OSC | `osc-battery.ts` | Battery, connection | On change |
+| OSC → WebSocket | `osc-bridge.py` | JSON to browser | Real-time |
+| OSC → TD | `osc-splitter.py` | UDP fan-out | Real-time |
+
+### OSC Addresses
+
+| Address | Source | Value |
+|---------|--------|-------|
+| `/neiry/<id>/theta` … `/gamma` | Bandpower | 0.0 – 1.0 |
+| `/neiry/all/theta` … `/gamma` | Bandpower | Average across devices |
+| `/neiry/sync/<pair>/<metric>/<band>` | Intersync | 0.0 – 1.0 |
+| `/neiry/status/<id>/battery` | Battery sender | 0.0 – 100.0 |
+| `/neiry/status/<id>/connected` | Battery sender | 0.0 or 1.0 |
+
+### Port Map (Unified)
+
+| Port | Purpose |
+|------|---------|
+| 7002 | Default OSC output (all senders) |
+| 7000 | osc-bridge input (when using splitter) |
+| 7003 | TouchDesigner / extra consumers |
+| 8080 | WebSocket server (osc-bridge) |
+| 3000 | HTTP server (visualizer) |
+
+### TouchDesigner Integration
+
+**OSC In CHOP:** Network Port = `7003` (or `7002` without splitter)
+
+**With splitter (bridge + TD simultaneously):**
+```bash
+python apps/cli/src/tools/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
+python apps/visualizer/src/osc-bridge.py --osc-port 7000 --ws-port 8080
+# TD: OSC In CHOP port = 7003
+```
+
+**TD Channel naming:** `/neiry/df3461/alpha` → `neiry_df3461_alpha`
+
+### Key Files
+
+| File | Path | Purpose |
+|------|------|---------|
+| `lsl-bridge.py` | `apps/cli/src/` | JSON stdin → LSL outlet |
+| `lsl-exporter.ts` | `apps/cli/src/` | Spawns bridge |
+| `lsl-bandpower-osc.py` | `apps/cli/src/tools/` | LSL → FFT → OSC |
+| `lsl-intersync-osc.py` | `apps/cli/src/tools/` | LSL → sync → OSC |
+| `osc-battery.ts` | `apps/cli/src/` | Battery/status OSC |
+| `osc-splitter.py` | `apps/cli/src/tools/` | UDP OSC 1→N forwarder |
+| `osc-bridge.py` | `apps/visualizer/src/` | OSC → WebSocket |
+| `lsl-simulator.py` | `apps/visualizer/src/` | Fake EEG for testing |
+| `pipeline-launcher.py` | Root | Unified launcher |
+
 ## BLE HCI Capture Analysis (2026-04-22)
 
 ### Capture Method

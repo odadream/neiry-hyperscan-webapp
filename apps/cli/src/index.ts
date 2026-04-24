@@ -472,17 +472,23 @@ async function main() {
     }
     watchdog.start();
 
-    // Collect data for specified duration
-    logger.info('streaming', `Collecting EEG data for ${duration} seconds...`);
-    logger.info('streaming', `Output: ${sessionDir}`);
+    // Collect data for specified duration (0 = infinite)
+    if (duration > 0) {
+      logger.info('streaming', `Collecting EEG data for ${duration} seconds...`);
+      logger.info('streaming', `Output: ${sessionDir}`);
+      await new Promise((resolve) => setTimeout(resolve, duration * 1000));
 
-    await new Promise((resolve) => setTimeout(resolve, duration * 1000));
-
-    // Shutdown
-    watchdog.stop();
-    adapterMonitor.stop();
-    await orchestrator.shutdown();
-    collector.stop();
+      // Shutdown
+      watchdog.stop();
+      adapterMonitor.stop();
+      await orchestrator.shutdown();
+      collector.stop();
+    } else {
+      logger.info('streaming', 'Collecting EEG data indefinitely. Press Ctrl+C to stop...');
+      logger.info('streaming', `Output: ${sessionDir}`);
+      // Keep running until process is killed
+      await new Promise(() => {});
+    }
 
     // Final report
     logger.section('Collection Summary');

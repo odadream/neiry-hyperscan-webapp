@@ -27,8 +27,11 @@ export class LSLExporter {
   }
 
   private startPythonBridge(): void {
-    // Try multiple possible paths for lsl-bridge.py
+    // Try multiple possible paths for lsl-bridge-with-dsp.py (or fallback to lsl-bridge.py)
     const possiblePaths = [
+      join(process.cwd(), 'src', 'lsl-bridge-with-dsp.py'),
+      join(process.cwd(), 'apps', 'cli', 'src', 'lsl-bridge-with-dsp.py'),
+      join(dirname(fileURLToPath(import.meta.url)), 'lsl-bridge-with-dsp.py'),
       join(process.cwd(), 'src', 'lsl-bridge.py'),
       join(process.cwd(), 'apps', 'cli', 'src', 'lsl-bridge.py'),
       join(dirname(fileURLToPath(import.meta.url)), 'lsl-bridge.py'),
@@ -41,6 +44,8 @@ export class LSLExporter {
         break;
       }
     }
+    
+    const isDSP = scriptPath.includes('with-dsp');
     
     this.pythonProcess = spawn('python', [scriptPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
