@@ -36,11 +36,12 @@ const CONFIG = {
 // ---------------------------------------------------------------------------
 
 const state = {
-  // Band powers: [person][band] where band = 0:theta, 1:alpha, 2:beta, 3:gamma
+  // Band powers: [person] as Vector4 for Three.js shader compatibility
+  // band = 0:theta, 1:alpha, 2:beta, 3:gamma
   bandPowers: [
-    new Float32Array([0.2, 0.5, 0.3, 0.1]),
-    new Float32Array([0.3, 0.4, 0.2, 0.15]),
-    new Float32Array([0.15, 0.6, 0.25, 0.1]),
+    new THREE.Vector4(0.2, 0.5, 0.3, 0.1),
+    new THREE.Vector4(0.3, 0.4, 0.2, 0.15),
+    new THREE.Vector4(0.15, 0.6, 0.25, 0.1),
   ],
   // Sync matrix (upper triangular): [0]=P1-P2, [1]=P1-P3, [2]=P2-P3
   syncMatrix: new Float32Array([0.3, 0.5, 0.2]),
@@ -307,7 +308,12 @@ function handleOSC(address, args) {
     const personIdx = getPersonIndex(deviceId);
     const bandIdx = ['theta', 'alpha', 'beta', 'gamma'].indexOf(band);
     if (personIdx >= 0 && bandIdx >= 0) {
-      state.bandPowers[personIdx][bandIdx] = value;
+      // Update Vector4 component
+      const v = state.bandPowers[personIdx];
+      if (bandIdx === 0) v.x = value;
+      else if (bandIdx === 1) v.y = value;
+      else if (bandIdx === 2) v.z = value;
+      else if (bandIdx === 3) v.w = value;
     }
   }
 
@@ -396,10 +402,12 @@ function updateSimulatedData(dt) {
   // Simulate rhythmic band power fluctuations
   for (let p = 0; p < 3; p++) {
     const offset = p * 1.5;
-    state.bandPowers[p][0] = 0.3 + 0.4 * Math.sin(t * 0.7 + offset);      // theta
-    state.bandPowers[p][1] = 0.4 + 0.35 * Math.sin(t * 1.2 + offset + 1); // alpha
-    state.bandPowers[p][2] = 0.2 + 0.3 * Math.sin(t * 1.8 + offset + 2);  // beta
-    state.bandPowers[p][3] = 0.1 + 0.2 * Math.sin(t * 2.5 + offset + 3);  // gamma
+    state.bandPowers[p].set(
+      0.3 + 0.4 * Math.sin(t * 0.7 + offset),      // theta
+      0.4 + 0.35 * Math.sin(t * 1.2 + offset + 1), // alpha
+      0.2 + 0.3 * Math.sin(t * 1.8 + offset + 2),  // beta
+      0.1 + 0.2 * Math.sin(t * 2.5 + offset + 3)   // gamma
+    );
   }
 
   // Simulate sync oscillations
@@ -427,7 +435,8 @@ function updateUI() {
   for (let p = 0; p < 3; p++) {
     const el = document.getElementById(`dev${p}`);
     if (el) {
-      const vals = bands.map((b, i) => `${b}:${state.bandPowers[p][i].toFixed(2)}`).join(' ');
+      const v = state.bandPowers[p];
+      const vals = `theta:${v.x.toFixed(2)} alpha:${v.y.toFixed(2)} beta:${v.z.toFixed(2)} gamma:${v.w.toFixed(2)}`;
       el.innerHTML = `P${p + 1}: <span class="value">${vals}</span>`;
     }
   }
