@@ -318,7 +318,7 @@ export class DeviceManager {
 
     try {
       if (device.gattServer) {
-        device.gattServer.disconnect();
+        await device.gattServer.disconnect();
       }
     } catch (e) {
       // Windows BLE stack may throw on disconnect — this is non-fatal
