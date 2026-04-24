@@ -488,15 +488,29 @@ function trackDevice(deviceId, personIdx) {
       status: reg.status,
     });
   } else {
-    // Unknown device
+    // Unknown device — try to find by person index from DEVICE_MAP
     state.dataSource = 'real';
+    // Look up serial from reverse mapping
+    let foundSerial = deviceId;
+    let foundName = 'Device';
+    for (const [id, idx] of Object.entries(DEVICE_MAP)) {
+      if (idx === personIdx && id.length === 6) { // MAC suffix length
+        // This is the MAC suffix, find serial from registry
+        const regEntry = DEVICE_REGISTRY[id];
+        if (regEntry) {
+          foundSerial = regEntry.serial;
+          foundName = regEntry.name;
+          break;
+        }
+      }
+    }
     state.activeDevices.set(personIdx, {
       deviceId,
-      serial: 'UNKNOWN',
-      name: 'Unknown',
+      serial: foundSerial,
+      name: foundName,
       battery: null,
       lastSeen: now,
-      status: 'unknown',
+      status: 'online',
     });
   }
 }
