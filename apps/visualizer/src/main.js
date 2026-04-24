@@ -263,11 +263,16 @@ async function createAttractorCores() {
 // WebSocket OSC Bridge
 // ---------------------------------------------------------------------------
 
+let wsConnected = false;
+let wsLastMessageTime = 0;
+const WS_TIMEOUT_MS = 2000; // fallback to demo if no data for 2s
+
 function connectWebSocket() {
   const ws = new WebSocket(`ws://localhost:${CONFIG.wsPort}`);
 
   ws.onopen = () => {
     console.log('[WS] Connected to OSC bridge');
+    wsConnected = true;
   };
 
   ws.onmessage = (event) => {
@@ -275,15 +280,18 @@ function connectWebSocket() {
     if (msg.address && msg.args) {
       handleOSC(msg.address, msg.args);
     }
+    wsLastMessageTime = performance.now();
   };
 
   ws.onclose = () => {
     console.log('[WS] Disconnected, retrying in 2s...');
+    wsConnected = false;
     setTimeout(connectWebSocket, 2000);
   };
 
   ws.onerror = (err) => {
     console.warn('[WS] Error:', err);
+    wsConnected = false;
   };
 }
 
@@ -413,8 +421,12 @@ async function init() {
     const dt = clock.getDelta();
     state.time += dt;
 
-    // Update simulated data (overwritten by OSC if connected)
-    updateSimulatedData(dt);
+    // Use simulated data only when no WebSocket connection or no recent data
+    const timeSinceLastMsg = performance.now() - wsLastMessageTime;
+    const useDemo = !wsConnected || timeSinceLastMsg > WS_TIMEOUT_MS;
+    if (useDemo) {
+      updateSimulatedData(dt);
+    }
 
     // Update uniforms
     particles.material.uniforms.uTime.value = state.time;
