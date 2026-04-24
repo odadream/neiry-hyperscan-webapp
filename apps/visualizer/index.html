@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Neiry Hyperscan — Tech Noir Visualizer</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      background: #050508;
+      overflow: hidden;
+      font-family: 'Courier New', monospace;
+    }
+    canvas { display: block; }
+    #ui {
+      position: fixed;
+      top: 12px; left: 12px;
+      color: #00f0ff;
+      font-size: 11px;
+      line-height: 1.6;
+      text-shadow: 0 0 8px #00f0ff88;
+      pointer-events: none;
+      z-index: 10;
+    }
+    #ui .label { color: #ff0055; text-shadow: 0 0 8px #ff005588; }
+    #ui .value { color: #00f0ff; }
+    #ui .sync { color: #ffaa00; text-shadow: 0 0 8px #ffaa0088; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://unpkg.com/three@0.170.0/build/three.module.js",
+      "three/addons/": "https://unpkg.com/three@0.170.0/examples/jsm/"
+    }
+  }
+  </script>
+</head>
+<body>
+  <div id="ui">
+    <div><span class="label">NEIRY HYPERSCAN v1.0</span></div>
+    <div>---</div>
+    <div id="dev0">P1: <span class="value">--</span></div>
+    <div id="dev1">P2: <span class="value">--</span></div>
+    <div id="dev2">P3: <span class="value">--</span></div>
+    <div>---</div>
+    <div id="sync01">SYNC 1-2: <span class="sync">--</span></div>
+    <div id="sync02">SYNC 1-3: <span class="sync">--</span></div>
+    <div id="sync12">SYNC 2-3: <span class="sync">--</span></div>
+  </div>
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,454 @@
+/**
+ * Neiry Hyperscan — Tech Noir Visualizer
+ *
+ * Three attractors (people), each with 4 particle clouds (rhythms).
+ * Particles form spindles when band power approaches 1.0.
+ * Sync threads connect attractors based on inter-brain synchrony.
+ *
+ * Receives OSC-like data via WebSocket from Python bridge,
+ * or falls back to simulated data for preview.
+ */
+
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+
+// ---------------------------------------------------------------------------
+// Configuration
+// ---------------------------------------------------------------------------
+
+const CONFIG = {
+  particleCount: 12000,      // per attractor per band = 12000 / 3 / 4 = 1000
+  attractorSpacing: 4.0,
+  spindleThreshold: 0.75,
+  threadSegments: 64,
+  threadStrands: 8,
+  bloomStrength: 1.5,
+  bloomRadius: 0.4,
+  bloomThreshold: 0.1,
+  wsPort: 8080,              // WebSocket bridge port
+};
+
+// ---------------------------------------------------------------------------
+// State — updated by OSC/WebSocket
+// ---------------------------------------------------------------------------
+
+const state = {
+  // Band powers: [person][band] where band = 0:theta, 1:alpha, 2:beta, 3:gamma
+  bandPowers: [
+    new Float32Array([0.2, 0.5, 0.3, 0.1]),
+    new Float32Array([0.3, 0.4, 0.2, 0.15]),
+    new Float32Array([0.15, 0.6, 0.25, 0.1]),
+  ],
+  // Sync matrix (upper triangular): [0]=P1-P2, [1]=P1-P3, [2]=P2-P3
+  syncMatrix: new Float32Array([0.3, 0.5, 0.2]),
+  time: 0,
+};
+
+// ---------------------------------------------------------------------------
+// Scene Setup
+// ---------------------------------------------------------------------------
+
+const scene = new THREE.Scene();
+scene.fog = new THREE.FogExp2(0x050508, 0.08);
+
+const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 100);
+camera.position.set(0, 3, 8);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.toneMapping = THREE.ReinhardToneMapping;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.autoRotate = true;
+controls.autoRotateSpeed = 0.3;
+
+// Post-processing: Bloom
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene, camera));
+const bloomPass = new UnrealBloomPass(
+  new THREE.Vector2(window.innerWidth, window.innerHeight),
+  CONFIG.bloomStrength,
+  CONFIG.bloomRadius,
+  CONFIG.bloomThreshold
+);
+composer.addPass(bloomPass);
+
+// ---------------------------------------------------------------------------
+// Attractor Positions (triangle formation)
+// ---------------------------------------------------------------------------
+
+const attractorPositions = [
+  new THREE.Vector3(-CONFIG.attractorSpacing, 0, 0),
+  new THREE.Vector3(CONFIG.attractorSpacing * 0.5, 0, CONFIG.attractorSpacing * 0.866),
+  new THREE.Vector3(CONFIG.attractorSpacing * 0.5, 0, -CONFIG.attractorSpacing * 0.866),
+];
+
+// ---------------------------------------------------------------------------
+// Particle System
+// ---------------------------------------------------------------------------
+
+async function loadShader(url) {
+  const res = await fetch(url);
+  return res.text();
+}
+
+async function createParticleSystem() {
+  const [vertSrc, fragSrc] = await Promise.all([
+    loadShader('./src/shaders/particle.vert'),
+    loadShader('./src/shaders/particle.frag'),
+  ]);
+
+  const particlesPerBand = Math.floor(CONFIG.particleCount / 12); // 3 people * 4 bands
+  const totalParticles = particlesPerBand * 12;
+
+  const geometry = new THREE.BufferGeometry();
+
+  const positions = new Float32Array(totalParticles * 3);
+  const attractorIdx = new Float32Array(totalParticles);
+  const bandIdx = new Float32Array(totalParticles);
+  const orbitRadius = new Float32Array(totalParticles);
+  const orbitSpeed = new Float32Array(totalParticles);
+  const orbitPhase = new Float32Array(totalParticles);
+  const spindlePhase = new Float32Array(totalParticles);
+
+  let p = 0;
+  for (let a = 0; a < 3; a++) {
+    for (let b = 0; b < 4; b++) {
+      for (let i = 0; i < particlesPerBand; i++) {
+        const idx = p++;
+        attractorIdx[idx] = a;
+        bandIdx[idx] = b;
+        orbitRadius[idx] = 0.5 + Math.random() * 2.0;
+        orbitSpeed[idx] = 0.2 + Math.random() * 1.5;
+        orbitPhase[idx] = Math.random() * Math.PI * 2;
+        spindlePhase[idx] = Math.random() * Math.PI * 2;
+      }
+    }
+  }
+
+  geometry.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute('aAttractorIdx', new THREE.BufferAttribute(attractorIdx, 1));
+  geometry.setAttribute('aBandIdx', new THREE.BufferAttribute(bandIdx, 1));
+  geometry.setAttribute('aOrbitRadius', new THREE.BufferAttribute(orbitRadius, 1));
+  geometry.setAttribute('aOrbitSpeed', new THREE.BufferAttribute(orbitSpeed, 1));
+  geometry.setAttribute('aOrbitPhase', new THREE.BufferAttribute(orbitPhase, 1));
+  geometry.setAttribute('aSpindlePhase', new THREE.BufferAttribute(spindlePhase, 1));
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: vertSrc,
+    fragmentShader: fragSrc,
+    uniforms: {
+      uTime: { value: 0 },
+      uAttractors: { value: attractorPositions },
+      uBandPowers: { value: state.bandPowers },
+      uSyncMatrix: { value: state.syncMatrix },
+      uSpindleThreshold: { value: CONFIG.spindleThreshold },
+      uParticleSize: { value: 4.0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
+// ---------------------------------------------------------------------------
+// Thread System (sync connections)
+// ---------------------------------------------------------------------------
+
+async function createThreadSystem() {
+  const [vertSrc, fragSrc] = await Promise.all([
+    loadShader('./src/shaders/thread.vert'),
+    loadShader('./src/shaders/thread.frag'),
+  ]);
+
+  const segments = CONFIG.threadSegments;
+  const strands = CONFIG.threadStrands;
+  const pairs = 3;
+  const totalVerts = segments * strands * pairs;
+
+  const geometry = new THREE.BufferGeometry();
+
+  const pairIdx = new Float32Array(totalVerts);
+  const segmentT = new Float32Array(totalVerts);
+  const strandIdx = new Float32Array(totalVerts);
+
+  let v = 0;
+  for (let pair = 0; pair < pairs; pair++) {
+    for (let strand = 0; strand < strands; strand++) {
+      for (let seg = 0; seg < segments; seg++) {
+        const idx = v++;
+        pairIdx[idx] = pair;
+        segmentT[idx] = seg / (segments - 1);
+        strandIdx[idx] = strand;
+      }
+    }
+  }
+
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(totalVerts * 3), 3));
+  geometry.setAttribute('aPairIdx', new THREE.BufferAttribute(pairIdx, 1));
+  geometry.setAttribute('aSegmentT', new THREE.BufferAttribute(segmentT, 1));
+  geometry.setAttribute('aStrandIdx', new THREE.BufferAttribute(strandIdx, 1));
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: vertSrc,
+    fragmentShader: fragSrc,
+    uniforms: {
+      uTime: { value: 0 },
+      uAttractors: { value: attractorPositions },
+      uSyncMatrix: { value: state.syncMatrix },
+      uThreadGlow: { value: 1.0 },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+
+  return new THREE.Points(geometry, material);
+}
+
+// ---------------------------------------------------------------------------
+// Attractor Cores
+// ---------------------------------------------------------------------------
+
+async function createAttractorCores() {
+  const [vertSrc, fragSrc] = await Promise.all([
+    loadShader('./src/shaders/attractor.vert'),
+    loadShader('./src/shaders/attractor.frag'),
+  ]);
+
+  const geometry = new THREE.IcosahedronGeometry(1, 4);
+  const count = 3;
+
+  const instanced = new THREE.InstancedBufferGeometry();
+  instanced.index = geometry.index;
+  instanced.attributes.position = geometry.attributes.position;
+  instanced.attributes.normal = geometry.attributes.normal;
+
+  const attractorIdx = new Float32Array(geometry.attributes.position.count * count);
+  for (let i = 0; i < count; i++) {
+    for (let v = 0; v < geometry.attributes.position.count; v++) {
+      attractorIdx[i * geometry.attributes.position.count + v] = i;
+    }
+  }
+  instanced.setAttribute('aAttractorIdx', new THREE.InstancedBufferAttribute(attractorIdx, 1));
+
+  const material = new THREE.ShaderMaterial({
+    vertexShader: vertSrc,
+    fragmentShader: fragSrc,
+    uniforms: {
+      uTime: { value: 0 },
+      uAttractors: { value: attractorPositions },
+      uBandPowers: { value: state.bandPowers },
+      uCameraPos: { value: camera.position },
+    },
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+
+  return new THREE.Mesh(instanced, material);
+}
+
+// ---------------------------------------------------------------------------
+// WebSocket OSC Bridge
+// ---------------------------------------------------------------------------
+
+function connectWebSocket() {
+  const ws = new WebSocket(`ws://localhost:${CONFIG.wsPort}`);
+
+  ws.onopen = () => {
+    console.log('[WS] Connected to OSC bridge');
+  };
+
+  ws.onmessage = (event) => {
+    const msg = JSON.parse(event.data);
+    if (msg.address && msg.args) {
+      handleOSC(msg.address, msg.args);
+    }
+  };
+
+  ws.onclose = () => {
+    console.log('[WS] Disconnected, retrying in 2s...');
+    setTimeout(connectWebSocket, 2000);
+  };
+
+  ws.onerror = (err) => {
+    console.warn('[WS] Error:', err);
+  };
+}
+
+function handleOSC(address, args) {
+  const parts = address.split('/').filter(Boolean);
+
+  // /neiry/<device_id>/<band> <value>
+  if (parts[0] === 'neiry' && parts.length === 3) {
+    const deviceId = parts[1];
+    const band = parts[2];
+    const value = parseFloat(args[0]);
+
+    const personIdx = getPersonIndex(deviceId);
+    const bandIdx = ['theta', 'alpha', 'beta', 'gamma'].indexOf(band);
+    if (personIdx >= 0 && bandIdx >= 0) {
+      state.bandPowers[personIdx][bandIdx] = value;
+    }
+  }
+
+  // /neiry/sync/<pair>/<metric>/<band> <value>
+  if (parts[0] === 'neiry' && parts[1] === 'sync' && parts.length === 5) {
+    const pairStr = parts[2];
+    const value = parseFloat(args[0]);
+
+    const pairIdx = getPairIndex(pairStr);
+    if (pairIdx >= 0) {
+      state.syncMatrix[pairIdx] = value;
+    }
+  }
+}
+
+function getPersonIndex(deviceId) {
+  // Map device IDs to person indices (0, 1, 2)
+  // In production, use a proper mapping from config
+  if (deviceId.includes('0') || deviceId.includes('a')) return 0;
+  if (deviceId.includes('1') || deviceId.includes('b')) return 1;
+  if (deviceId.includes('2') || deviceId.includes('c')) return 2;
+  return -1;
+}
+
+function getPairIndex(pairStr) {
+  // pairStr like "dev0_dev1" or "822058_822204"
+  if (pairStr.includes('0') && pairStr.includes('1')) return 0;
+  if (pairStr.includes('0') && pairStr.includes('2')) return 1;
+  if (pairStr.includes('1') && pairStr.includes('2')) return 2;
+  return -1;
+}
+
+// ---------------------------------------------------------------------------
+// Simulated Data (for preview without OSC)
+// ---------------------------------------------------------------------------
+
+function updateSimulatedData(dt) {
+  const t = state.time;
+
+  // Simulate rhythmic band power fluctuations
+  for (let p = 0; p < 3; p++) {
+    const offset = p * 1.5;
+    state.bandPowers[p][0] = 0.3 + 0.4 * Math.sin(t * 0.7 + offset);      // theta
+    state.bandPowers[p][1] = 0.4 + 0.35 * Math.sin(t * 1.2 + offset + 1); // alpha
+    state.bandPowers[p][2] = 0.2 + 0.3 * Math.sin(t * 1.8 + offset + 2);  // beta
+    state.bandPowers[p][3] = 0.1 + 0.2 * Math.sin(t * 2.5 + offset + 3);  // gamma
+  }
+
+  // Simulate sync oscillations
+  state.syncMatrix[0] = 0.3 + 0.5 * Math.sin(t * 0.5);       // P1-P2
+  state.syncMatrix[1] = 0.2 + 0.4 * Math.sin(t * 0.7 + 1);   // P1-P3
+  state.syncMatrix[2] = 0.25 + 0.45 * Math.sin(t * 0.6 + 2); // P2-P3
+
+  // Clamp to [0, 1]
+  for (let p = 0; p < 3; p++) {
+    for (let b = 0; b < 4; b++) {
+      state.bandPowers[p][b] = Math.max(0, Math.min(1, state.bandPowers[p][b]));
+    }
+  }
+  for (let i = 0; i < 3; i++) {
+    state.syncMatrix[i] = Math.max(0, Math.min(1, state.syncMatrix[i]));
+  }
+}
+
+// ---------------------------------------------------------------------------
+// UI Update
+// ---------------------------------------------------------------------------
+
+function updateUI() {
+  const bands = ['theta', 'alpha', 'beta', 'gamma'];
+  for (let p = 0; p < 3; p++) {
+    const el = document.getElementById(`dev${p}`);
+    if (el) {
+      const vals = bands.map((b, i) => `${b}:${state.bandPowers[p][i].toFixed(2)}`).join(' ');
+      el.innerHTML = `P${p + 1}: <span class="value">${vals}</span>`;
+    }
+  }
+
+  const pairs = ['sync01', 'sync02', 'sync12'];
+  for (let i = 0; i < 3; i++) {
+    const el = document.getElementById(pairs[i]);
+    if (el) {
+      el.innerHTML = `SYNC ${['1-2', '1-3', '2-3'][i]}: <span class="sync">${state.syncMatrix[i].toFixed(2)}</span>`;
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Main Loop
+// ---------------------------------------------------------------------------
+
+async function init() {
+  const [particles, threads, cores] = await Promise.all([
+    createParticleSystem(),
+    createThreadSystem(),
+    createAttractorCores(),
+  ]);
+
+  scene.add(particles);
+  scene.add(threads);
+  scene.add(cores);
+
+  // Try WebSocket, fallback to simulation
+  connectWebSocket();
+
+  const clock = new THREE.Clock();
+
+  function animate() {
+    requestAnimationFrame(animate);
+
+    const dt = clock.getDelta();
+    state.time += dt;
+
+    // Update simulated data (overwritten by OSC if connected)
+    updateSimulatedData(dt);
+
+    // Update uniforms
+    particles.material.uniforms.uTime.value = state.time;
+    particles.material.uniforms.uBandPowers.value = state.bandPowers;
+    particles.material.uniforms.uSyncMatrix.value = state.syncMatrix;
+
+    threads.material.uniforms.uTime.value = state.time;
+    threads.material.uniforms.uSyncMatrix.value = state.syncMatrix;
+
+    cores.material.uniforms.uTime.value = state.time;
+    cores.material.uniforms.uBandPowers.value = state.bandPowers;
+    cores.material.uniforms.uCameraPos.value = camera.position;
+
+    controls.update();
+    updateUI();
+    composer.render();
+  }
+
+  animate();
+}
+
+// ---------------------------------------------------------------------------
+// Resize Handler
+// ---------------------------------------------------------------------------
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  composer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// ---------------------------------------------------------------------------
+// Start
+// ---------------------------------------------------------------------------
+
+init().catch(console.error);
