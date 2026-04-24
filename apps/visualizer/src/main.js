@@ -323,17 +323,63 @@ function handleOSC(address, args) {
   }
 }
 
+// Device ID to person index mapping
+// Maps serial numbers / MAC suffixes to visualizer person slots
+const DEVICE_MAP = {
+  // Real devices (serial numbers from HotSwap registry)
+  '822058': 0,   // fc:e3:27:df:34:61
+  '822204': 1,   // c1:ce:e2:e5:3b:a8
+  '820976': 2,   // c3:d3:02:0e:6a:a8
+  // Simulator IDs (from lsl-simulator.py source_id)
+  'sim0': 0,     // neiry-sim-0
+  'sim1': 1,     // neiry-sim-1
+  'sim2': 2,     // neiry-sim-2
+  // MAC-based IDs from lsl-bridge.py / lsl-exporter.ts
+  '3461': 0,     // suffix of fc:e3:27:df:34:61
+  'e53ba8': 1,   // suffix of c1:ce:e2:e5:3b:a8
+  '6aa8': 2,     // suffix of c3:d3:02:0e:6a:a8
+  // demo-generator IDs
+  'p0': 0,
+  'p1': 1,
+  'p2': 2,
+};
+
 function getPersonIndex(deviceId) {
-  // Map device IDs to person indices (0, 1, 2)
-  // In production, use a proper mapping from config
-  if (deviceId.includes('0') || deviceId.includes('a')) return 0;
-  if (deviceId.includes('1') || deviceId.includes('b')) return 1;
-  if (deviceId.includes('2') || deviceId.includes('c')) return 2;
-  return -1;
+  // Exact match from known device map
+  if (DEVICE_MAP[deviceId] !== undefined) {
+    return DEVICE_MAP[deviceId];
+  }
+  // Fallback: try to extract numeric suffix
+  const match = deviceId.match(/(\d+)$/);
+  if (match) {
+    const num = parseInt(match[1], 10);
+    if (num >= 0 && num <= 2) return num;
+  }
+  // Last resort: first char digit
+  const firstDigit = parseInt(deviceId[0], 10);
+  if (!isNaN(firstDigit) && firstDigit >= 0 && firstDigit <= 2) {
+    return firstDigit;
+  }
+  console.warn(`[WS] Unknown device ID: ${deviceId}, assigning to person 0`);
+  return 0; // don't drop data, assign to first person
 }
 
 function getPairIndex(pairStr) {
-  // pairStr like "dev0_dev1" or "822058_822204"
+  // Extract device IDs from pair string like "822058_822204" or "sim0_sim1"
+  const parts = pairStr.split('_');
+  if (parts.length === 2) {
+    const idxA = getPersonIndex(parts[0]);
+    const idxB = getPersonIndex(parts[1]);
+    // Map pair to upper-triangular index: (0,1)->0, (0,2)->1, (1,2)->2
+    if (idxA === 0 && idxB === 1) return 0;
+    if (idxA === 0 && idxB === 2) return 1;
+    if (idxA === 1 && idxB === 2) return 2;
+    // Handle reversed order
+    if (idxA === 1 && idxB === 0) return 0;
+    if (idxA === 2 && idxB === 0) return 1;
+    if (idxA === 2 && idxB === 1) return 2;
+  }
+  // Legacy fallback
   if (pairStr.includes('0') && pairStr.includes('1')) return 0;
   if (pairStr.includes('0') && pairStr.includes('2')) return 1;
   if (pairStr.includes('1') && pairStr.includes('2')) return 2;
