@@ -446,11 +446,27 @@ function updateUI() {
 // ---------------------------------------------------------------------------
 
 async function init() {
-  const [particles, threads, cores] = await Promise.all([
-    createParticleSystem(),
-    createThreadSystem(),
-    createAttractorCores(),
-  ]);
+  console.log('[INIT] Starting Neiry Hyperscan visualizer...');
+
+  let particles, threads, cores;
+  try {
+    [particles, threads, cores] = await Promise.all([
+      createParticleSystem(),
+      createThreadSystem(),
+      createAttractorCores(),
+    ]);
+    console.log('[INIT] All systems created');
+  } catch (err) {
+    console.error('[INIT] Failed to create visualizer systems:', err);
+    document.body.innerHTML = `
+      <div style="color:#ff0055; font-family:monospace; padding:40px;">
+        <h2>Visualizer Error</h2>
+        <pre>${err.message}</pre>
+        <p>Check browser console for details.</p>
+      </div>
+    `;
+    return;
+  }
 
   scene.add(particles);
   scene.add(threads);

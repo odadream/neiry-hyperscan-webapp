@@ -1,4 +1,4 @@
-// Attractor core fragment shader — tech-noir orb with internal glow
+// Attractor core fragment shader - tech-noir orb with internal glow
 
 varying vec3 vColor;
 varying float vIntensity;
@@ -14,7 +14,7 @@ void main() {
   vec3 normal = normalize(cross(dFdx(vWorldPos), dFdy(vWorldPos)));
   float fresnel = pow(1.0 - abs(dot(viewDir, normal)), 3.0);
 
-  // Internal structure — concentric rings
+  // Internal structure - concentric rings
   float rings = sin(length(vWorldPos) * 20.0 - uTime * 3.0) * 0.5 + 0.5;
 
   // Core + rim + rings

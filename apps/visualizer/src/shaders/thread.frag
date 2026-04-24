@@ -1,4 +1,4 @@
-// Thread fragment shader — glowing fiber optic lines
+// Thread fragment shader - glowing fiber optic lines
 
 varying vec3 vColor;
 varying float vAlpha;

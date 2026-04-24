@@ -1,4 +1,4 @@
-// Particle vertex shader — Tech Noir attractor system
+// Particle vertex shader - Tech Noir attractor system
 // Each particle belongs to one of 3 attractors (people)
 // Particles orbit their attractor and form spindles when band power is high
 

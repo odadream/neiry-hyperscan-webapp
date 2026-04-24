@@ -1,5 +1,5 @@
 // Attractor core vertex shader
-// The central "node" for each person — a glowing tech-noir orb
+// The central "node" for each person - a glowing tech-noir orb
 
 uniform float uTime;
 uniform vec3 uAttractors[3];

@@ -1,4 +1,4 @@
-// Particle fragment shader — Tech Noir glow
+// Particle fragment shader - Tech Noir glow
 
 varying vec3 vColor;
 varying float vBrightness;
