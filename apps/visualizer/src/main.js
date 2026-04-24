@@ -395,7 +395,8 @@ function handleOSC(address, args) {
   const parts = address.split('/').filter(Boolean);
 
   // /neiry/<device_id>/<band> <value>
-  if (parts[0] === 'neiry' && parts.length === 3) {
+  // Skip aggregate addresses like /neiry/all/alpha
+  if (parts[0] === 'neiry' && parts.length === 3 && parts[1] !== 'all') {
     const deviceId = parts[1];
     const band = parts[2];
     const value = parseFloat(args[0]);
@@ -476,9 +477,10 @@ const DEVICE_MAP = {
   'sim1': 1,     // neiry-sim-1
   'sim2': 2,     // neiry-sim-2
   // MAC-based IDs from lsl-bridge.py / lsl-exporter.ts
-  '3461': 0,     // suffix of fc:e3:27:df:34:61
-  'e53ba8': 1,   // suffix of c1:ce:e2:e5:3b:a8
-  '6aa8': 2,     // suffix of c3:d3:02:0e:6a:a8
+  // source_id[-6:] with : and - removed
+  '3461': 0,     // fc:e3:27:df:34:61 -> "34:61" -> "3461"
+  '3ba8': 1,     // c1:ce:e2:e5:3b:a8 -> "3b:a8" -> "3ba8"
+  '6aa8': 2,     // c3:d3:02:0e:6a:a8 -> "6a:a8" -> "6aa8"
   // demo-generator IDs
   'p0': 0,
   'p1': 1,
