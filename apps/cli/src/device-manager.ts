@@ -291,13 +291,13 @@ export class DeviceManager {
 
       if (isConnLimit && attempt < this.config.connectMaxRetries) {
         this.logger.warn('connection', `Connection limit (0x85), retrying in ${this.config.connectRetryDelay}ms...`, { deviceId, attempt });
-        device.state = 'disconnected';
+        if (device) device.state = 'disconnected';
         await sleep(this.config.connectRetryDelay);
         this.connectingSet.delete(deviceId);
         return this.connect(deviceId, attempt + 1);
       }
 
-      device.state = 'error';
+      if (device) device.state = 'error';
       this.callbacks.onDeviceError?.(device || this.makeStubDevice(deviceId), msg);
       return false;
     } finally {

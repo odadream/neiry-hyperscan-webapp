@@ -1,7 +1,7 @@
 // Diagnostics — self-diagnosis, system health checks, and device validation
 // Includes cross-reference data from official Capsule SDK v2.0.40
 
-import { getAdapters } from 'webbluetooth';
+import { getAdapters, BluetoothRemoteGATTService } from 'webbluetooth';
 import { DeviceManager } from './device-manager.js';
 import { Logger } from './logger.js';
 
@@ -205,7 +205,7 @@ export async function profileDevice(
   try {
     const services = await device.gattServer.getPrimaryServices();
     report.servicesFound = services.length;
-    report.serviceUuids = services.map(s => s.uuid);
+    report.serviceUuids = services.map((s: BluetoothRemoteGATTService) => s.uuid);
 
     logger.info('diagnostics', `Found ${services.length} primary service(s)`, {
       uuids: report.serviceUuids,
