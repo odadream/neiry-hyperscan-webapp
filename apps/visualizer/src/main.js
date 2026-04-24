@@ -20,15 +20,16 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 // ---------------------------------------------------------------------------
 
 const CONFIG = {
-  particleCount: 12000,      // per attractor per band = 12000 / 3 / 4 = 1000
+  particleCount: 3000,       // total particles = 3000 / 3 / 4 = 250 per band
   attractorSpacing: 4.0,
   spindleThreshold: 0.75,
   threadSegments: 64,
   threadStrands: 8,
-  bloomStrength: 1.5,
-  bloomRadius: 0.4,
-  bloomThreshold: 0.1,
+  bloomStrength: 0.8,        // reduced bloom
+  bloomRadius: 0.3,
+  bloomThreshold: 0.2,       // higher threshold = less bloom
   wsPort: 8080,              // WebSocket bridge port
+  particleSize: 2.0,         // base particle size
 };
 
 // ---------------------------------------------------------------------------
@@ -151,7 +152,7 @@ async function createParticleSystem() {
       uBandPowers: { value: state.bandPowers },
       uSyncMatrix: { value: state.syncMatrix },
       uSpindleThreshold: { value: CONFIG.spindleThreshold },
-      uParticleSize: { value: 4.0 },
+      uParticleSize: { value: CONFIG.particleSize },
     },
     transparent: true,
     depthWrite: false,

@@ -102,10 +102,11 @@ void main() {
   // Brightness: glow when spindle forms
   vBrightness = 0.3 + bandPower * 0.7 + spindleStrength * 0.5;
 
-  // Size: larger when spindle forms
-  float size = uParticleSize * (0.5 + bandPower * 0.8 + spindleStrength * 1.5);
+  // Size: larger when spindle forms, but clamped
+  float size = uParticleSize * (0.5 + bandPower * 0.5 + spindleStrength * 0.8);
 
   vec4 mvPosition = modelViewMatrix * vec4(worldPos, 1.0);
   gl_Position = projectionMatrix * mvPosition;
-  gl_PointSize = size * (300.0 / -mvPosition.z);
+  // Clamp point size to avoid giant particles
+  gl_PointSize = clamp(size * (150.0 / -mvPosition.z), 1.0, 8.0);
 }
