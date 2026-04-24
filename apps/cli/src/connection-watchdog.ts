@@ -23,6 +23,7 @@ export class ConnectionWatchdog {
   private states = new Map<string, DeviceWatchState>();
   private timer: NodeJS.Timeout | null = null;
   private isRunning = false;
+  private pendingCheck: Promise<void> | null = null;
 
   constructor(
     manager: DeviceManager,
@@ -40,15 +41,26 @@ export class ConnectionWatchdog {
 
     this.logger.info('watchdog', 'Connection watchdog started');
 
-    this.timer = setInterval(() => {
-      this.checkAllDevices();
-    }, WATCHDOG_INTERVAL_MS);
+    // Use recursive setTimeout instead of setInterval to prevent overlap
+    const tick = () => {
+      if (!this.isRunning) return;
+      this.pendingCheck = this.checkAllDevices();
+      this.pendingCheck.catch((err) => {
+        this.logger.error('watchdog', `Check failed: ${err instanceof Error ? err.message : String(err)}`);
+      }).finally(() => {
+        this.pendingCheck = null;
+        if (this.isRunning) {
+          this.timer = setTimeout(tick, WATCHDOG_INTERVAL_MS);
+        }
+      });
+    };
+    this.timer = setTimeout(tick, WATCHDOG_INTERVAL_MS);
   }
 
   stop(): void {
     this.isRunning = false;
     if (this.timer) {
-      clearInterval(this.timer);
+      clearTimeout(this.timer);
       this.timer = null;
     }
     this.logger.info('watchdog', 'Connection watchdog stopped');
@@ -93,7 +105,7 @@ export class ConnectionWatchdog {
     this.states.delete(deviceId);
   }
 
-  private checkAllDevices(): void {
+  private async checkAllDevices(): Promise<void> {
     const now = Date.now();
 
     for (const state of this.states.values()) {
@@ -101,7 +113,7 @@ export class ConnectionWatchdog {
 
       const elapsed = now - state.lastPacketTime;
       if (elapsed > PACKET_TIMEOUT_MS) {
-        this.handleTimeout(state);
+        await this.handleTimeout(state);
       }
     }
   }
@@ -122,7 +134,12 @@ export class ConnectionWatchdog {
     this.logger.warn('watchdog', `Device ${deviceId} timeout (${Date.now() - state.lastPacketTime}ms), reconnecting (attempt ${state.reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}, delay ${delay}ms)`, { deviceId, attempt: state.reconnectAttempts });
 
     try {
-      await this.orchestrator.reconnect(deviceId);
+      // Add timeout to reconnect to prevent indefinite hang
+      const reconnectPromise = this.orchestrator.reconnect(deviceId);
+      const timeoutPromise = new Promise<void>((_, reject) => {
+        setTimeout(() => reject(new Error('Reconnect timeout')), 30000);
+      });
+      await Promise.race([reconnectPromise, timeoutPromise]);
       state.lastPacketTime = Date.now();
       this.logger.success('watchdog', `Device ${deviceId} reconnected`, { deviceId });
     } catch (e) {
