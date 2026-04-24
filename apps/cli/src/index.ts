@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Neiry CLI — console application for multi-device EEG collection
 
-import { Bluetooth } from 'webbluetooth';
+import { Bluetooth, BluetoothDevice } from 'webbluetooth';
 import { Logger, resetLogger } from './logger.js';
 import { DeviceManager } from './device-manager.js';
 import { ConnectionOrchestrator } from './connection-orchestrator.js';
@@ -436,54 +436,70 @@ async function main() {
   // Release mode: gracefully release all connected devices (for SDK handover)
   if (command === 'release') {
     logger.section('Device Release');
-    logger.info('release', 'Scanning for connected Neiry devices to release...');
 
+    // ── Strategy 1: Try previously paired devices from browser registry ──
     const bluetooth = new Bluetooth();
-    const devices = await bluetooth.getDevices();
-    const neiryDevices = devices.filter(d => d.name?.toLowerCase().includes('headband'));
+    const knownDevices = await bluetooth.getDevices();
+    const neiryKnown = knownDevices.filter(d => d.name?.toLowerCase().includes('headband'));
 
-    if (neiryDevices.length === 0) {
-      logger.warn('release', 'No previously connected Neiry devices found in browser registry');
-      logger.info('release', 'Device may already be disconnected or not bonded');
-    } else {
-      for (const d of neiryDevices) {
-        const serial = DEVICE_SERIALS[d.id.toLowerCase()] || 'unknown';
-        logger.info('release', `Releasing ${d.name} (${d.id}, serial=${serial})...`);
-        try {
-          const gatt = await d.gatt.connect();
-          const service = await gatt.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
-          const writeChar = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
-          const notifyChar = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
-
-          // Send GO_IDLE (0x02)
-          logger.tx('release', `GO_IDLE [0x02] → ${d.id}`);
-          await writeChar.writeValue(new Uint8Array([0x02]).buffer as ArrayBuffer);
-          await new Promise(r => setTimeout(r, 100));
-
-          // Stop notifications
-          try { await notifyChar.stopNotifications(); } catch { /* ignore */ }
-
-          // Disconnect GATT
-          gatt.disconnect();
-          logger.success('release', `${d.name} (${serial}) released successfully`);
-        } catch (e) {
-          const msg = e instanceof Error ? e.message : String(e);
-          logger.warn('release', `Failed to release ${d.id}: ${msg}`);
-        }
+    if (neiryKnown.length > 0) {
+      logger.info('release', `Found ${neiryKnown.length} paired device(s) in browser registry`);
+      for (const d of neiryKnown) {
+        await releaseDevice(d, logger);
       }
-      // BLE stack cleanup
-      logger.info('release', 'Waiting 3s for BLE stack cleanup...');
-      await new Promise(r => setTimeout(r, 3000));
     }
 
-    // Also try to clear Windows BLE cache for stubborn devices
+    // ── Strategy 2: Active BLE scan for devices stuck in streaming mode ──
+    logger.info('release', 'Starting active BLE scan for devices in streaming mode...');
+    try {
+      const scanned = await bluetooth.requestDevice({
+        filters: [{ namePrefix: 'Headband' }],
+        optionalServices: ['6e400001-b5a3-f393-e0a9-e50e24dcca9e'],
+      });
+      if (scanned) {
+        logger.info('release', `Found streaming device: ${scanned.name} (${scanned.id})`);
+        await releaseDevice(scanned, logger);
+      }
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      if (msg.includes('cancelled') || msg.includes('NotFoundError')) {
+        logger.info('release', 'Scan cancelled or no devices found in range');
+      } else {
+        logger.warn('release', `Scan error: ${msg}`);
+      }
+    }
+
+    // ── Strategy 3: Windows PnP reset for stubborn devices ──
     logger.info('release', 'Checking Windows BLE adapter state...');
     try {
       const { execSync } = await import('child_process');
-      // List any stuck bluetooth devices
       const result = execSync('powershell -Command "Get-PnpDevice -Class Bluetooth | Where-Object { $_.FriendlyName -like \'*Headband*\' } | Select-Object FriendlyName, Status, InstanceId"', { encoding: 'utf-8', timeout: 5000 });
       if (result.trim()) {
         logger.info('release', 'Found Bluetooth PnP devices:\n' + result);
+        // Reset any devices with Error status
+        const lines = result.split('\n');
+        const errorLines = lines.filter((l: string) => l.includes('Error') && l.includes('DEV_'));
+        if (errorLines.length > 0) {
+          logger.warn('release', `Found ${errorLines.length} device(s) with Error status — attempting auto-reset...`);
+          for (const line of errorLines) {
+            const match = line.match(/DEV_([0-9A-F]+)/i);
+            if (match) {
+              const mac = match[1];
+              // Find full InstanceId
+              const instanceMatch = line.match(/(BTHLE\\DEV_[0-9A-F]+\\[0-9A-Z&]+)/i);
+              if (instanceMatch) {
+                const instanceId = instanceMatch[1];
+                logger.info('release', `Resetting device ${mac}...`);
+                try {
+                  execSync(`powershell -Command "Disable-PnpDevice -InstanceId '${instanceId}' -Confirm:\$false; Start-Sleep 1; Enable-PnpDevice -InstanceId '${instanceId}' -Confirm:\$false"`, { encoding: 'utf-8', timeout: 15000 });
+                  logger.success('release', `Device ${mac} reset successfully`);
+                } catch (resetErr) {
+                  logger.warn('release', `Auto-reset failed for ${mac}: ${resetErr instanceof Error ? resetErr.message : String(resetErr)}`);
+                }
+              }
+            }
+          }
+        }
       } else {
         logger.info('release', 'No Headband devices in Windows PnP registry');
       }
@@ -491,9 +507,39 @@ async function main() {
       // ignore
     }
 
+    logger.info('release', 'Waiting 3s for BLE stack cleanup...');
+    await new Promise(r => setTimeout(r, 3000));
+
     logger.success('release', 'Release complete. Device is ready for SDK connection.');
     logger.finalize();
     process.exit(0);
+  }
+
+  // Helper: release a single device
+  async function releaseDevice(d: BluetoothDevice, logger: Logger): Promise<void> {
+    const serial = DEVICE_SERIALS[d.id.toLowerCase()] || 'unknown';
+    logger.info('release', `Releasing ${d.name} (${d.id}, serial=${serial})...`);
+    try {
+      const gatt = await d.gatt.connect();
+      const service = await gatt.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+      const writeChar = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
+      const notifyChar = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
+
+      // Send GO_IDLE (0x02)
+      logger.tx('release', `GO_IDLE [0x02] → ${d.id}`);
+      await writeChar.writeValue(new Uint8Array([0x02]).buffer as ArrayBuffer);
+      await new Promise(r => setTimeout(r, 100));
+
+      // Stop notifications
+      try { await notifyChar.stopNotifications(); } catch { /* ignore */ }
+
+      // Disconnect GATT
+      gatt.disconnect();
+      logger.success('release', `${d.name} (${serial}) released successfully`);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      logger.warn('release', `Failed to release ${d.id}: ${msg}`);
+    }
   }
 
   // Auto mode
