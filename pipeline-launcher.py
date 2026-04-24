@@ -8,7 +8,8 @@ and exposes an HTTP API for remote control from the browser.
 Usage:
     python pipeline-launcher.py --mode sim --devices 3
     python pipeline-launcher.py --mode real --devices 2
-    python pipeline-launcher.py --mode sim --no-sync
+    python pipeline-launcher.py --mode test --devices 3
+    python pipeline-launcher.py --mode test --signal sine_beta
 
 HTTP API (port 9000):
     GET  /api/status          -> JSON with all module statuses
@@ -63,6 +64,7 @@ PATHS = {
     "bridge": PROJECT_ROOT / "apps" / "visualizer" / "src" / "osc-bridge.py",
     "visualizer_dir": PROJECT_ROOT / "apps" / "visualizer",
     "cli": PROJECT_ROOT / "apps" / "cli" / "src" / "index.ts",
+    "test_bridge": PROJECT_ROOT / "apps" / "cli" / "src" / "test-bridge.py",
 }
 
 # Module definitions: name -> { order, description, depends_on }
@@ -362,6 +364,14 @@ class APIHandler(BaseHTTPRequestHandler):
             _start_pipeline("real")
             self._send_json({"success": True, "message": "Pipeline started in real mode"})
 
+        elif action == "start_test":
+            launcher_state["mode"] = "test"
+            launcher_state["test_signal"] = cmd.get("signal", "sine_alpha")
+            launcher_state["test_duration"] = cmd.get("duration", 60)
+            launcher_state["test_devices"] = cmd.get("devices", launcher_state["devices"])
+            _start_pipeline("test")
+            self._send_json({"success": True, "message": f"Pipeline started in test mode (signal={launcher_state['test_signal']})"})
+
         elif action == "stop_all":
             shutdown_all()
             launcher_state["mode"] = "stopped"
@@ -446,23 +456,47 @@ def _start_pipeline(mode: str):
     if mode == "sim":
         start_module("lsl_source", [py, str(PATHS["simulator"])])
         time.sleep(2)
+    elif mode == "test":
+        # Test mode: synthetic signals with known band powers
+        test_signal = launcher_state.get("test_signal", "sine_alpha")
+        test_duration = launcher_state.get("test_duration", 60)
+        test_devices = launcher_state.get("test_devices", devices)
+        print(f"[LAUNCHER] TEST MODE: signal={test_signal}, devices={test_devices}, duration={test_duration}s", flush=True)
+        start_module("lsl_source", [
+            py, str(PATHS["test_bridge"]),
+            "--signal", test_signal,
+            "--devices", str(test_devices),
+            "--duration", str(test_duration),
+            "--osc-port", str(config["osc_port"]),
+        ])
+        time.sleep(2)
+        # Mark bandpower/intersync as built-in (inside test-bridge)
+        launcher_state["modules"]["bandpower"] = {
+            "process": None,
+            "status": "running (built-in)",
+            "log": ["Bandpower DSP runs inside test-bridge.py"],
+            "start_time": time.time(),
+        }
+        if test_devices >= 2 and not launcher_state["no_sync"]:
+            launcher_state["modules"]["intersync"] = {
+                "process": None,
+                "status": "running (built-in)",
+                "log": ["Intersync runs inside test-bridge.py"],
+                "start_time": time.time(),
+            }
     else:
         # Real mode: CLI must be started manually or via Start-Process
-        # because subprocess.Popen on Windows breaks liblsl multicast discovery
         print("[LAUNCHER] Real mode: ensure CLI is running (started manually)", flush=True)
         time.sleep(2)
 
     # 2. Bandpower
-    # In real mode, bandpower DSP is built into lsl-bridge-with-dsp.py
-    # which runs inside the CLI process. No separate bandpower needed.
     if mode == "sim":
         print("[LAUNCHER] Waiting for LSL streams...", flush=True)
         time.sleep(2)
         start_module("bandpower", build_bandpower_cmd(config))
-    else:
+    elif mode == "real":
         print("[LAUNCHER] Real mode: bandpower DSP is built into CLI bridge", flush=True)
         time.sleep(2)
-        # Mark bandpower as running (it's inside CLI)
         launcher_state["modules"]["bandpower"] = {
             "process": None,
             "status": "running (built-in)",
@@ -471,11 +505,9 @@ def _start_pipeline(mode: str):
         }
 
     # 3. Inter-Sync
-    # In real mode, intersync is also built into lsl-bridge-with-dsp.py
     if mode == "sim" and devices >= 2 and not launcher_state["no_sync"]:
         start_module("intersync", build_intersync_cmd(config))
     elif mode == "real" and devices >= 2 and not launcher_state["no_sync"]:
-        # Mark intersync as running (it's inside CLI)
         launcher_state["modules"]["intersync"] = {
             "process": None,
             "status": "running (built-in)",
@@ -498,6 +530,8 @@ class PipelineLauncher:
         launcher_state["devices"] = args.devices
         launcher_state["no_sync"] = args.no_sync
         launcher_state["mode"] = args.mode
+        launcher_state["test_signal"] = getattr(args, "test_signal", "sine_alpha")
+        launcher_state["test_duration"] = getattr(args, "test_duration", 60)
 
     def _load_config(self) -> dict:
         """Load config from file or use defaults."""
@@ -564,8 +598,8 @@ def main() -> int:
         description="Launch the full Neiry EEG visualization pipeline with HTTP control API",
     )
     parser.add_argument(
-        "--mode", choices=["sim", "real"], default="sim",
-        help="Pipeline mode: sim=fake EEG, real=real devices via CLI",
+        "--mode", choices=["sim", "real", "test"], default="sim",
+        help="Pipeline mode: sim=fake EEG, real=real devices via CLI, test=synthetic validation signals",
     )
     parser.add_argument(
         "--devices", type=int, default=3,
@@ -582,6 +616,14 @@ def main() -> int:
     parser.add_argument(
         "--no-auto-start", action="store_true",
         help="Don't auto-start pipeline (wait for API commands)",
+    )
+    parser.add_argument(
+        "--test-signal", default="sine_alpha",
+        help="Test signal type for test mode (default: sine_alpha)",
+    )
+    parser.add_argument(
+        "--test-duration", type=int, default=60,
+        help="Test duration in seconds (default: 60)",
     )
     args = parser.parse_args()
 

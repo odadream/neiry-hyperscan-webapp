@@ -1,0 +1,596 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Neiry Diagnostics</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Segoe UI', system-ui, sans-serif;
+    background: #0a0a0f;
+    color: #e0e0e0;
+    min-height: 100vh;
+  }
+  .header {
+    background: #151520;
+    padding: 16px 24px;
+    border-bottom: 1px solid #2a2a3a;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .header h1 { font-size: 20px; color: #00d4aa; }
+  .status-badge {
+    padding: 6px 14px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    text-transform: uppercase;
+  }
+  .status-ok { background: #00d4aa22; color: #00d4aa; border: 1px solid #00d4aa44; }
+  .status-warn { background: #ffaa0022; color: #ffaa00; border: 1px solid #ffaa0044; }
+  .status-err { background: #ff444422; color: #ff4444; border: 1px solid #ff444444; }
+
+  .grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 16px;
+    padding: 16px;
+  }
+
+  .card {
+    background: #151520;
+    border-radius: 12px;
+    border: 1px solid #2a2a3a;
+    padding: 16px;
+  }
+  .card-title {
+    font-size: 14px;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 12px;
+  }
+
+  /* Device State Cards */
+  .device-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .device-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .device-name { font-size: 16px; font-weight: 600; }
+  .state-indicator {
+    width: 12px;
+    height: 12px;
+    border-radius: 50%;
+    animation: pulse 2s infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.4; }
+  }
+  .state-disconnected { background: #666; animation: none; }
+  .state-paired { background: #ffaa00; }
+  .state-idle { background: #4488ff; }
+  .state-streaming { background: #00d4aa; }
+  .state-error { background: #ff4444; }
+
+  .metrics-row {
+    display: flex;
+    gap: 12px;
+    font-size: 12px;
+  }
+  .metric {
+    background: #0a0a0f;
+    padding: 8px 12px;
+    border-radius: 8px;
+    flex: 1;
+  }
+  .metric-label { color: #666; font-size: 10px; text-transform: uppercase; }
+  .metric-value { font-size: 16px; font-weight: 600; font-family: monospace; }
+
+  /* Band Power Bars */
+  .band-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin: 4px 0;
+  }
+  .band-label { width: 50px; font-size: 11px; color: #888; text-transform: uppercase; }
+  .band-track {
+    flex: 1;
+    height: 20px;
+    background: #0a0a0f;
+    border-radius: 4px;
+    overflow: hidden;
+    position: relative;
+  }
+  .band-fill {
+    height: 100%;
+    border-radius: 4px;
+    transition: width 0.3s ease;
+  }
+  .band-theta { background: linear-gradient(90deg, #4488ff, #44aaff); }
+  .band-alpha { background: linear-gradient(90deg, #00d4aa, #00ffaa); }
+  .band-beta  { background: linear-gradient(90deg, #ffaa00, #ffcc00); }
+  .band-gamma { background: linear-gradient(90deg, #ff4444, #ff6666); }
+  .band-value {
+    width: 40px;
+    text-align: right;
+    font-size: 12px;
+    font-family: monospace;
+    color: #ccc;
+  }
+
+  /* Sync Matrix */
+  .sync-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+    gap: 8px;
+  }
+  .sync-cell {
+    background: #0a0a0f;
+    padding: 12px;
+    border-radius: 8px;
+    text-align: center;
+  }
+  .sync-pair { font-size: 10px; color: #666; }
+  .sync-val {
+    font-size: 20px;
+    font-weight: 700;
+    font-family: monospace;
+  }
+  .sync-high { color: #00d4aa; }
+  .sync-mid { color: #ffaa00; }
+  .sync-low { color: #ff4444; }
+
+  /* Validation Table */
+  .val-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  .val-table th {
+    text-align: left;
+    padding: 8px;
+    color: #888;
+    border-bottom: 1px solid #2a2a3a;
+  }
+  .val-table td { padding: 8px; border-bottom: 1px solid #1a1a2a; }
+  .val-ok { color: #00d4aa; }
+  .val-fail { color: #ff4444; }
+  .val-warn { color: #ffaa00; }
+
+  /* Packet Loss */
+  .loss-bar {
+    height: 24px;
+    background: #0a0a0f;
+    border-radius: 4px;
+    overflow: hidden;
+    display: flex;
+  }
+  .loss-good { background: #00d4aa44; }
+  .loss-bad { background: #ff444444; }
+
+  /* Log */
+  .log-container {
+    max-height: 200px;
+    overflow-y: auto;
+    font-family: monospace;
+    font-size: 11px;
+    background: #0a0a0f;
+    padding: 8px;
+    border-radius: 8px;
+  }
+  .log-entry { padding: 2px 0; }
+  .log-time { color: #666; }
+  .log-info { color: #4488ff; }
+  .log-warn { color: #ffaa00; }
+  .log-err { color: #ff4444; }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>Neiry System Diagnostics</h1>
+  <div style="display:flex;gap:12px;align-items:center;">
+    <span id="system-status" class="status-badge status-ok">Running</span>
+    <span id="fps-counter" style="font-size:12px;color:#666;">-- Hz</span>
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- Device States -->
+  <div class="card" style="grid-column: span 2;">
+    <div class="card-title">Headset States</div>
+    <div id="devices-container" class="grid" style="padding:0;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));">
+      <!-- Filled by JS -->
+    </div>
+  </div>
+
+  <!-- Band Powers -->
+  <div class="card">
+    <div class="card-title">Band Powers</div>
+    <div id="bands-container">
+      <!-- Filled by JS -->
+    </div>
+  </div>
+
+  <!-- Synchronization -->
+  <div class="card">
+    <div class="card-title">Inter-Device Sync</div>
+    <div id="sync-container" class="sync-grid">
+      <!-- Filled by JS -->
+    </div>
+  </div>
+
+  <!-- Validation -->
+  <div class="card" style="grid-column: span 2;">
+    <div class="card-title">Expected vs Actual Validation</div>
+    <table class="val-table">
+      <thead>
+        <tr><th>Device</th><th>Band</th><th>Expected</th><th>Actual</th><th>Error</th><th>Status</th></tr>
+      </thead>
+      <tbody id="val-body">
+        <!-- Filled by JS -->
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Packet Loss -->
+  <div class="card">
+    <div class="card-title">Packet Loss</div>
+    <div id="loss-container">
+      <!-- Filled by JS -->
+    </div>
+  </div>
+
+  <!-- System Log -->
+  <div class="card" style="grid-column: span 2;">
+    <div class="card-title">Event Log</div>
+    <div id="log-container" class="log-container">
+      <div class="log-entry"><span class="log-time">--:--:--</span> Waiting for data...</div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// ── Configuration ─────────────────────────────────────────────────────────
+const WS_URL = 'ws://localhost:8080';
+const API_URL = 'http://localhost:9000/api/status';
+const POLL_INTERVAL = 500; // ms
+
+// Expected values for validation (set by test mode)
+let expectedPowers = {};
+let expectedSync = null;
+
+// ── State ─────────────────────────────────────────────────────────────────
+let devices = {};
+let syncData = {};
+let packetLoss = {};
+let logs = [];
+let lastUpdate = Date.now();
+
+// ── WebSocket ─────────────────────────────────────────────────────────────
+let ws = null;
+let reconnectTimer = null;
+
+function connectWS() {
+  if (ws) return;
+  try {
+    ws = new WebSocket(WS_URL);
+    ws.onopen = () => {
+      log('info', 'WebSocket connected');
+      document.getElementById('system-status').textContent = 'Connected';
+      document.getElementById('system-status').className = 'status-badge status-ok';
+    };
+    ws.onmessage = (e) => {
+      try {
+        const msg = JSON.parse(e.data);
+        handleOSC(msg);
+      } catch (err) {
+        // Raw OSC format
+        handleRawOSC(e.data);
+      }
+      lastUpdate = Date.now();
+    };
+    ws.onclose = () => {
+      log('warn', 'WebSocket disconnected');
+      ws = null;
+      document.getElementById('system-status').textContent = 'Reconnecting...';
+      document.getElementById('system-status').className = 'status-badge status-warn';
+      reconnectTimer = setTimeout(connectWS, 2000);
+    };
+    ws.onerror = () => {
+      log('err', 'WebSocket error');
+    };
+  } catch (e) {
+    log('err', 'Failed to connect WebSocket');
+  }
+}
+
+// ── OSC Parsing ───────────────────────────────────────────────────────────
+function handleOSC(msg) {
+  // Handle both JSON and raw OSC
+  if (msg.address && msg.args) {
+    processOSCAddress(msg.address, msg.args);
+  }
+}
+
+function handleRawOSC(data) {
+  // Try to parse as JSON first
+  try {
+    const msg = JSON.parse(data);
+    handleOSC(msg);
+  } catch {
+    // Could be binary OSC - skip for now
+  }
+}
+
+function processOSCAddress(addr, args) {
+  const parts = addr.split('/').filter(p => p);
+  if (parts.length < 3) return;
+
+  // /neiry/<device_id>/<band>
+  if (parts[0] === 'neiry' && parts[1] !== 'all' && parts[1] !== 'sync') {
+    const deviceId = parts[1];
+    const band = parts[2];
+    const value = args[0];
+
+    if (!devices[deviceId]) {
+      devices[deviceId] = {
+        id: deviceId,
+        state: 'streaming',
+        impedance: 100000,
+        battery: 100,
+        bands: { theta: 0, alpha: 0, beta: 0, gamma: 0 },
+        lastSeen: Date.now(),
+      };
+    }
+    devices[deviceId].bands[band] = value;
+    devices[deviceId].lastSeen = Date.now();
+  }
+
+  // /neiry/all/<band> - aggregate
+  if (parts[0] === 'neiry' && parts[1] === 'all') {
+    // Aggregate data
+  }
+
+  // /neiry/sync/<pair>/<metric>/<band>
+  if (parts[0] === 'neiry' && parts[1] === 'sync') {
+    const pair = parts[2];
+    const metric = parts[3] || 'corr';
+    const band = parts[4] || 'all';
+    const value = args[0];
+
+    if (!syncData[pair]) syncData[pair] = {};
+    syncData[pair][`${metric}_${band}`] = value;
+  }
+}
+
+// ── HTTP API Polling ──────────────────────────────────────────────────────
+async function pollStatus() {
+  try {
+    const resp = await fetch(API_URL, { method: 'GET' });
+    const data = await resp.json();
+    updateSystemStatus(data);
+  } catch (e) {
+    // API might not be available
+  }
+}
+
+function updateSystemStatus(data) {
+  if (!data.modules) return;
+
+  // Update module statuses
+  for (const [modId, info] of Object.entries(data.modules)) {
+    if (modId === 'lsl_source' && info.status) {
+      // Could show CLI connection status
+    }
+  }
+}
+
+// ── Rendering ─────────────────────────────────────────────────────────────
+function renderDevices() {
+  const container = document.getElementById('devices-container');
+  const deviceList = Object.values(devices);
+
+  if (deviceList.length === 0) {
+    container.innerHTML = '<div style="color:#666;padding:20px;text-align:center;">No devices detected</div>';
+    return;
+  }
+
+  container.innerHTML = deviceList.map(d => {
+    const stateClass = `state-${d.state}`;
+    const stateLabel = d.state.toUpperCase();
+    const age = Date.now() - d.lastSeen;
+    const stale = age > 2000;
+
+    return `
+      <div class="card device-card" style="${stale ? 'opacity:0.5;' : ''}">
+        <div class="device-header">
+          <span class="device-name">${d.id}</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:11px;color:#888;">${stateLabel}</span>
+            <div class="state-indicator ${stateClass}"></div>
+          </div>
+        </div>
+        <div class="metrics-row">
+          <div class="metric">
+            <div class="metric-label">Impedance</div>
+            <div class="metric-value">${(d.impedance / 1000).toFixed(0)}k</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Battery</div>
+            <div class="metric-value" style="color:${d.battery < 20 ? '#ff4444' : '#00d4aa'}">${d.battery}%</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Age</div>
+            <div class="metric-value">${(age / 1000).toFixed(1)}s</div>
+          </div>
+        </div>
+        <div style="margin-top:4px;">
+          ${renderBandBars(d.bands, d.id)}
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderBandBars(bands, deviceId) {
+  const bandOrder = ['theta', 'alpha', 'beta', 'gamma'];
+  return bandOrder.map(band => {
+    const val = (bands[band] || 0) * 100;
+    const expected = expectedPowers[deviceId]?.[band];
+    let errorHint = '';
+    if (expected !== undefined) {
+      const err = Math.abs(val / 100 - expected);
+      errorHint = err < 0.1 ? '✓' : err < 0.3 ? '~' : '✗';
+    }
+    return `
+      <div class="band-bar">
+        <span class="band-label">${band}</span>
+        <div class="band-track">
+          <div class="band-fill band-${band}" style="width:${val}%"></div>
+        </div>
+        <span class="band-value">${val.toFixed(1)}% ${errorHint}</span>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderSync() {
+  const container = document.getElementById('sync-container');
+  const pairs = Object.entries(syncData);
+
+  if (pairs.length === 0) {
+    container.innerHTML = '<div style="color:#666;text-align:center;padding:20px;">No sync data</div>';
+    return;
+  }
+
+  container.innerHTML = pairs.map(([pair, metrics]) => {
+    const val = metrics.corr_all || metrics.corr_alpha || 0;
+    const syncClass = val > 0.7 ? 'sync-high' : val > 0.3 ? 'sync-mid' : 'sync-low';
+    return `
+      <div class="sync-cell">
+        <div class="sync-pair">${pair}</div>
+        <div class="sync-val ${syncClass}">${(val * 100).toFixed(0)}%</div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderValidation() {
+  const tbody = document.getElementById('val-body');
+  const rows = [];
+
+  for (const [deviceId, device] of Object.entries(devices)) {
+    const expected = expectedPowers[deviceId];
+    if (!expected) continue;
+
+    for (const [band, expVal] of Object.entries(expected)) {
+      const actual = device.bands[band] || 0;
+      const error = Math.abs(actual - expVal);
+      const status = error < 0.1 ? 'PASS' : error < 0.3 ? 'WARN' : 'FAIL';
+      const statusClass = status === 'PASS' ? 'val-ok' : status === 'WARN' ? 'val-warn' : 'val-fail';
+
+      rows.push(`
+        <tr>
+          <td>${deviceId}</td>
+          <td>${band}</td>
+          <td>${(expVal * 100).toFixed(1)}%</td>
+          <td>${(actual * 100).toFixed(1)}%</td>
+          <td>${(error * 100).toFixed(1)}%</td>
+          <td class="${statusClass}">${status}</td>
+        </tr>
+      `);
+    }
+  }
+
+  tbody.innerHTML = rows.length ? rows.join('') :
+    '<tr><td colspan="6" style="color:#666;text-align:center;">No expected values set. Run in test mode.</td></tr>';
+}
+
+function renderPacketLoss() {
+  const container = document.getElementById('loss-container');
+  const pairs = Object.entries(packetLoss);
+
+  if (pairs.length === 0) {
+    container.innerHTML = '<div style="color:#666;">No packet loss data</div>';
+    return;
+  }
+
+  container.innerHTML = pairs.map(([device, stats]) => {
+    const pct = stats.lossPercent || 0;
+    const badClass = pct > 5 ? 'loss-bad' : 'loss-good';
+    return `
+      <div style="margin:8px 0;">
+        <div style="display:flex;justify-content:space-between;font-size:11px;margin-bottom:4px;">
+          <span>${device}</span>
+          <span>${pct.toFixed(1)}% loss</span>
+        </div>
+        <div class="loss-bar">
+          <div class="${badClass}" style="width:${pct}%"></div>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+function renderLog() {
+  const container = document.getElementById('log-container');
+  container.innerHTML = logs.slice(-50).map(l => `
+    <div class="log-entry">
+      <span class="log-time">${l.time}</span>
+      <span class="log-${l.level}">[${l.level.toUpperCase()}]</span>
+      ${l.msg}
+    </div>
+  `).join('');
+  container.scrollTop = container.scrollHeight;
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────
+function log(level, msg) {
+  const now = new Date();
+  const time = now.toTimeString().split(' ')[0];
+  logs.push({ time, level, msg });
+  if (logs.length > 200) logs.shift();
+  renderLog();
+}
+
+function updateFPS() {
+  const now = Date.now();
+  const dt = now - lastUpdate;
+  const fps = dt > 0 ? (1000 / dt).toFixed(1) : 0;
+  document.getElementById('fps-counter').textContent = `${fps} Hz`;
+}
+
+// ── Main Loop ─────────────────────────────────────────────────────────────
+function tick() {
+  renderDevices();
+  renderSync();
+  renderValidation();
+  renderPacketLoss();
+  updateFPS();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────
+connectWS();
+pollStatus();
+setInterval(tick, POLL_INTERVAL);
+setInterval(pollStatus, 2000);
+
+log('info', 'Diagnostic dashboard started');
+
+// Expose for external control
+window.setExpectedPowers = (powers) => { expectedPowers = powers; };
+window.setExpectedSync = (sync) => { expectedSync = sync; };
+window.setPacketLoss = (loss) => { packetLoss = loss; };
+</script>
+
+</body>
+</html>
