@@ -352,8 +352,8 @@ def main() -> int:
         help="OSC receiver IP (default: 127.0.0.1)",
     )
     parser.add_argument(
-        "--osc-port", type=int, default=7000,
-        help="OSC receiver port (default: 7000)",
+        "--osc-port", type=int, default=7002,
+        help="OSC receiver port (default: 7002)",
     )
     parser.add_argument(
         "--bands", nargs="+", default=DEFAULT_BANDS,

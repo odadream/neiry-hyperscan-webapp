@@ -440,8 +440,8 @@ def main() -> int:
         help="OSC receiver IP (default: 127.0.0.1)",
     )
     parser.add_argument(
-        "--osc-port", type=int, default=7001,
-        help="OSC receiver port (default: 7001)",
+        "--osc-port", type=int, default=7002,
+        help="OSC receiver port (default: 7002)",
     )
     parser.add_argument(
         "--metrics", nargs="+", default=["wpli"],

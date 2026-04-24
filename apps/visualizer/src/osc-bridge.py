@@ -64,8 +64,8 @@ async def ws_handler(websocket):
 
 async def start_ws_server(port: int):
     """Start WebSocket server."""
-    print(f"[WS] Starting server on ws://localhost:{port}")
-    async with websockets.serve(ws_handler, "localhost", port):
+    print(f"[WS] Starting server on ws://0.0.0.0:{port}")
+    async with websockets.serve(ws_handler, "0.0.0.0", port):
         await asyncio.Future()  # run forever
 
 
@@ -78,9 +78,9 @@ async def start_osc_server(port: int):
     dispatcher = Dispatcher()
     dispatcher.map("/neiry/*", make_handler("/neiry"))
 
-    server = AsyncIOOSCUDPServer(("localhost", port), dispatcher, asyncio.get_event_loop())
+    server = AsyncIOOSCUDPServer(("0.0.0.0", port), dispatcher, asyncio.get_event_loop())
     transport, protocol = await server.create_serve_endpoint()
-    print(f"[OSC] Listening on udp://localhost:{port}")
+    print(f"[OSC] Listening on udp://0.0.0.0:{port}")
     return transport
 
 
@@ -97,8 +97,8 @@ async def main():
     print("=" * 50)
     print("Neiry OSC -> WebSocket Bridge")
     print("=" * 50)
-    print(f"OSC input:  udp://localhost:{args.osc_port}")
-    print(f"WS output:  ws://localhost:{args.ws_port}")
+    print(f"OSC input:  udp://0.0.0.0:{args.osc_port}")
+    print(f"WS output:  ws://0.0.0.0:{args.ws_port}")
     print("")
     print("Configure lsl-bandpower-osc.py to send to port 7002")
     print("Configure lsl-intersync-osc.py to send to port 7002")
