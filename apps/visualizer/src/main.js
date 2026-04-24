@@ -40,6 +40,7 @@ const CONFIG = {
 // Maps short device IDs to full info
 const DEVICE_REGISTRY = {
   // Real devices (MAC suffix = last 6 chars of source_id, sanitized)
+  // Person mapping: P1=820976, P2=822058, P3=822204
   '3461': { serial: '822058', mac: 'fc:e3:27:df:34:61', name: 'Headband', battery: null, status: 'offline' },
   '3ba8': { serial: '822204', mac: 'c1:ce:e2:e5:3b:a8', name: 'Headband', battery: null, status: 'offline' },
   '6aa8': { serial: '820976', mac: 'c3:d3:02:0e:6a:a8', name: 'Headband', battery: null, status: 'offline' },
@@ -502,20 +503,21 @@ function trackDevice(deviceId, personIdx) {
 
 // Device ID to person index mapping
 // Maps serial numbers / MAC suffixes to visualizer person slots
+// Person mapping: P1=820976, P2=822058, P3=822204
 const DEVICE_MAP = {
   // Real devices (serial numbers from HotSwap registry)
-  '822058': 0,   // fc:e3:27:df:34:61
-  '822204': 1,   // c1:ce:e2:e5:3b:a8
-  '820976': 2,   // c3:d3:02:0e:6a:a8
+  '820976': 0,   // P1: c3:d3:02:0e:6a:a8
+  '822058': 1,   // P2: fc:e3:27:df:34:61
+  '822204': 2,   // P3: c1:ce:e2:e5:3b:a8
   // Simulator IDs (from lsl-simulator.py source_id)
   'sim0': 0,     // neiry-sim-0
   'sim1': 1,     // neiry-sim-1
   'sim2': 2,     // neiry-sim-2
   // MAC-based IDs from lsl-bridge.py / lsl-exporter.ts
   // source_id[-6:] with : and - removed
-  '3461': 0,     // fc:e3:27:df:34:61 -> "34:61" -> "3461"
-  '3ba8': 1,     // c1:ce:e2:e5:3b:a8 -> "3b:a8" -> "3ba8"
-  '6aa8': 2,     // c3:d3:02:0e:6a:a8 -> "6a:a8" -> "6aa8"
+  '6aa8': 0,     // P1: c3:d3:02:0e:6a:a8 -> "6a:a8" -> "6aa8"
+  '3461': 1,     // P2: fc:e3:27:df:34:61 -> "34:61" -> "3461"
+  '3ba8': 2,     // P3: c1:ce:e2:e5:3b:a8 -> "3b:a8" -> "3ba8"
   // demo-generator IDs
   'p0': 0,
   'p1': 1,
