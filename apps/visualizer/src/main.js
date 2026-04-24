@@ -426,6 +426,37 @@ function handleOSC(address, args) {
       state.syncMatrix[pairIdx] = value;
     }
   }
+
+  // /neiry/status/<device_id>/battery <level>
+  // /neiry/status/<device_id>/serial <serial>
+  // /neiry/status/<device_id>/connected <0|1>
+  if (parts[0] === 'neiry' && parts[1] === 'status' && parts.length === 4) {
+    const deviceId = parts[2];
+    const attr = parts[3];
+    const value = args[0];
+
+    const personIdx = getPersonIndex(deviceId);
+    if (personIdx >= 0) {
+      const dev = state.activeDevices.get(personIdx) || {
+        deviceId,
+        serial: 'UNKNOWN',
+        name: 'Unknown',
+        battery: null,
+        status: 'unknown',
+      };
+
+      if (attr === 'battery') {
+        dev.battery = parseInt(value, 10);
+      } else if (attr === 'serial') {
+        dev.serial = value;
+      } else if (attr === 'connected') {
+        dev.status = parseFloat(value) > 0.5 ? 'online' : 'offline';
+      }
+
+      state.activeDevices.set(personIdx, dev);
+      state.dataSource = 'real';
+    }
+  }
 }
 
 function trackDevice(deviceId, personIdx) {

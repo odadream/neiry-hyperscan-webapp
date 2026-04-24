@@ -14,6 +14,7 @@ import { ConnectionHistory } from './connection-history.js';
 import { mergeConfig, type AppConfig } from './config.js';
 import { mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
+import { batterySender } from './osc-battery.js';
 
 // Device serial numbers from HotSwap registry
 const DEVICE_SERIALS: Record<string, string> = {
@@ -410,9 +411,15 @@ async function main() {
         // Register device for LSL streaming
         const serial = DEVICE_SERIALS[d.id.toLowerCase()];
         collector.registerLSLDevice(d.id, d.name, d.settings.channels, d.settings.sampleRate || 250, serial);
+        // Send battery status via OSC
+        const battery = d.batteryLevel ?? 100;
+        batterySender.sendBattery(d.id, serial || d.id, battery);
+        batterySender.sendConnectionStatus(d.id, serial || d.id, true);
       },
       onDeviceDisconnected: (d) => {
         logger.warn('connection', `${d.name} disconnected`, { deviceId: d.id });
+        const serial = DEVICE_SERIALS[d.id.toLowerCase()];
+        batterySender.sendConnectionStatus(d.id, serial || d.id, false);
       },
       onDeviceError: (d, err) => {
         logger.error('connection', `${d.name} error: ${err}`, { deviceId: d.id });
