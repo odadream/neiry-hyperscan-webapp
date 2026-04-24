@@ -26,7 +26,20 @@ export class LSLExporter {
   }
 
   private startPythonBridge(): void {
-    const scriptPath = join(process.cwd(), 'src', 'lsl-bridge.py');
+    // Try multiple possible paths for lsl-bridge.py
+    const possiblePaths = [
+      join(process.cwd(), 'src', 'lsl-bridge.py'),
+      join(process.cwd(), 'apps', 'cli', 'src', 'lsl-bridge.py'),
+      join(dirname(fileURLToPath(import.meta.url)), 'lsl-bridge.py'),
+    ];
+    
+    let scriptPath = possiblePaths[0];
+    for (const p of possiblePaths) {
+      if (existsSync(p)) {
+        scriptPath = p;
+        break;
+      }
+    }
     
     this.pythonProcess = spawn('python', [scriptPath], {
       stdio: ['pipe', 'pipe', 'pipe'],
