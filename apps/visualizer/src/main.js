@@ -97,14 +97,14 @@ console.log('[GPU]', gpuInfo.renderer, '|', gpuInfo.vendor);
 // ---------------------------------------------------------------------------
 // UI Controls Setup
 // ---------------------------------------------------------------------------
-function setupControls() {
+function setupControls(particles, threads, cores) {
   const sliders = {
     'slider-bloom': { target: bloomPass, prop: 'strength', display: 'val-bloom' },
-    'slider-particle': { target: null, prop: 'uParticleSize', display: 'val-particle', uniform: true },
-    'slider-spindle': { target: null, prop: 'uSpindleThreshold', display: 'val-spindle', uniform: true },
+    'slider-particle': { target: particles.material.uniforms.uParticleSize, prop: 'value', display: 'val-particle' },
+    'slider-spindle': { target: particles.material.uniforms.uSpindleThreshold, prop: 'value', display: 'val-spindle' },
     'slider-glow': { target: threads.material.uniforms.uThreadGlow, prop: 'value', display: 'val-glow' },
     'slider-rotate': { target: controls, prop: 'autoRotateSpeed', display: 'val-rotate' },
-    'slider-cam': { target: camera.position, prop: 'z', display: 'val-cam', callback: (v) => { camera.position.z = parseFloat(v); } },
+    'slider-cam': { target: null, prop: null, display: 'val-cam', callback: (v) => { camera.position.z = parseFloat(v); } },
   };
 
   for (const [id, cfg] of Object.entries(sliders)) {
@@ -115,9 +115,6 @@ function setupControls() {
       document.getElementById(cfg.display).textContent = val.toFixed(2);
       if (cfg.callback) {
         cfg.callback(val);
-      } else if (cfg.uniform) {
-        // Will be applied in animate loop via global CONFIG
-        CONFIG[cfg.prop.replace('u', '').toLowerCase()] = val;
       } else if (cfg.target) {
         cfg.target[cfg.prop] = val;
       }
@@ -563,8 +560,8 @@ async function init() {
   scene.add(threads);
   scene.add(cores);
 
-  // Setup UI controls
-  setupControls();
+  // Setup UI controls (now that all materials exist)
+  setupControls(particles, threads, cores);
 
   // Try WebSocket, fallback to simulation
   connectWebSocket();
@@ -599,10 +596,6 @@ async function init() {
     controls.update();
     updateUI();
     updateFPS();
-
-    // Apply dynamic config updates
-    particles.material.uniforms.uParticleSize.value = CONFIG.particlesize || CONFIG.particleSize;
-    particles.material.uniforms.uSpindleThreshold.value = CONFIG.spindlethreshold || CONFIG.spindleThreshold;
 
     composer.render();
   }
