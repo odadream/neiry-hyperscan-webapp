@@ -39,9 +39,9 @@ const CONFIG = {
 // Device metadata registry
 // Maps short device IDs to full info
 const DEVICE_REGISTRY = {
-  // Real devices
+  // Real devices (MAC suffix = last 6 chars of source_id, sanitized)
   '3461': { serial: '822058', mac: 'fc:e3:27:df:34:61', name: 'Headband', battery: null, status: 'offline' },
-  'e53ba8': { serial: '822204', mac: 'c1:ce:e2:e5:3b:a8', name: 'Headband', battery: null, status: 'offline' },
+  '3ba8': { serial: '822204', mac: 'c1:ce:e2:e5:3b:a8', name: 'Headband', battery: null, status: 'offline' },
   '6aa8': { serial: '820976', mac: 'c3:d3:02:0e:6a:a8', name: 'Headband', battery: null, status: 'offline' },
   // Simulator
   'sim0': { serial: 'SIM-A', mac: 'neiry-sim-0', name: 'Simulator', battery: 100, status: 'sim' },
