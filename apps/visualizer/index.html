@@ -27,6 +27,13 @@
     #ui .label { color: #ff0055; text-shadow: 0 0 8px #ff005588; }
     #ui .value { color: #00f0ff; }
     #ui .sync { color: #ffaa00; text-shadow: 0 0 8px #ffaa0088; }
+    #ui .device-tag { color: #888; font-size: 9px; }
+    #ui .battery { color: #0f0; }
+    #ui .battery-low { color: #f80; }
+    #ui .battery-critical { color: #f00; }
+    #ui .status-sim { color: #ff0; }
+    #ui .status-real { color: #0f0; }
+    #ui .status-offline { color: #f00; }
 
     /* Controls panel (top-right) */
     #controls {
@@ -103,10 +110,33 @@
   <!-- Data overlay -->
   <div id="ui">
     <div><span class="label">NEIRY HYPERSCAN v1.0</span></div>
+    <div id="data-source">SOURCE: <span class="status-offline">OFFLINE</span></div>
     <div>---</div>
-    <div id="dev0">P1: <span class="value">--</span></div>
-    <div id="dev1">P2: <span class="value">--</span></div>
-    <div id="dev2">P3: <span class="value">--</span></div>
+
+    <!-- Device 0 -->
+    <div id="dev0-header">
+      <span class="label">P1</span>
+      <span class="device-tag" id="dev0-tag">--</span>
+      <span class="battery" id="dev0-battery">--%</span>
+    </div>
+    <div id="dev0">--</div>
+
+    <!-- Device 1 -->
+    <div id="dev1-header">
+      <span class="label">P2</span>
+      <span class="device-tag" id="dev1-tag">--</span>
+      <span class="battery" id="dev1-battery">--%</span>
+    </div>
+    <div id="dev1">--</div>
+
+    <!-- Device 2 -->
+    <div id="dev2-header">
+      <span class="label">P3</span>
+      <span class="device-tag" id="dev2-tag">--</span>
+      <span class="battery" id="dev2-battery">--%</span>
+    </div>
+    <div id="dev2">--</div>
+
     <div>---</div>
     <div id="sync01">SYNC 1-2: <span class="sync">--</span></div>
     <div id="sync02">SYNC 1-3: <span class="sync">--</span></div>

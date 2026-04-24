@@ -36,6 +36,19 @@ const CONFIG = {
 // State — updated by OSC/WebSocket
 // ---------------------------------------------------------------------------
 
+// Device metadata registry
+// Maps short device IDs to full info
+const DEVICE_REGISTRY = {
+  // Real devices
+  '3461': { serial: '822058', mac: 'fc:e3:27:df:34:61', name: 'Headband', battery: null, status: 'offline' },
+  'e53ba8': { serial: '822204', mac: 'c1:ce:e2:e5:3b:a8', name: 'Headband', battery: null, status: 'offline' },
+  '6aa8': { serial: '820976', mac: 'c3:d3:02:0e:6a:a8', name: 'Headband', battery: null, status: 'offline' },
+  // Simulator
+  'sim0': { serial: 'SIM-A', mac: 'neiry-sim-0', name: 'Simulator', battery: 100, status: 'sim' },
+  'sim1': { serial: 'SIM-B', mac: 'neiry-sim-1', name: 'Simulator', battery: 100, status: 'sim' },
+  'sim2': { serial: 'SIM-C', mac: 'neiry-sim-2', name: 'Simulator', battery: 100, status: 'sim' },
+};
+
 const state = {
   // Band powers: [person] as Vector4 for Three.js shader compatibility
   // band = 0:theta, 1:alpha, 2:beta, 3:gamma
@@ -47,6 +60,9 @@ const state = {
   // Sync matrix (upper triangular): [0]=P1-P2, [1]=P1-P3, [2]=P2-P3
   syncMatrix: new Float32Array([0.3, 0.5, 0.2]),
   time: 0,
+  // Data source tracking
+  dataSource: 'offline', // 'offline' | 'sim' | 'real'
+  activeDevices: new Map(), // personIdx -> { deviceId, serial, battery, lastSeen }
 };
 
 // ---------------------------------------------------------------------------
@@ -393,6 +409,9 @@ function handleOSC(address, args) {
       else if (bandIdx === 1) v.y = value;
       else if (bandIdx === 2) v.z = value;
       else if (bandIdx === 3) v.w = value;
+
+      // Track device metadata
+      trackDevice(deviceId, personIdx);
     }
   }
 
@@ -405,6 +424,43 @@ function handleOSC(address, args) {
     if (pairIdx >= 0) {
       state.syncMatrix[pairIdx] = value;
     }
+  }
+}
+
+function trackDevice(deviceId, personIdx) {
+  const now = performance.now();
+  const reg = DEVICE_REGISTRY[deviceId];
+
+  if (reg) {
+    // Determine data source
+    if (reg.status === 'sim') {
+      state.dataSource = 'sim';
+    } else if (['online', 'streaming'].includes(reg.status)) {
+      state.dataSource = 'real';
+    } else if (state.dataSource === 'offline') {
+      state.dataSource = 'real';
+    }
+
+    // Update active device info
+    state.activeDevices.set(personIdx, {
+      deviceId,
+      serial: reg.serial,
+      name: reg.name,
+      battery: reg.battery,
+      lastSeen: now,
+      status: reg.status,
+    });
+  } else {
+    // Unknown device
+    state.dataSource = 'real';
+    state.activeDevices.set(personIdx, {
+      deviceId,
+      serial: 'UNKNOWN',
+      name: 'Unknown',
+      battery: null,
+      lastSeen: now,
+      status: 'unknown',
+    });
   }
 }
 
@@ -510,16 +566,56 @@ function updateSimulatedData(dt) {
 // ---------------------------------------------------------------------------
 
 function updateUI() {
-  const bands = ['theta', 'alpha', 'beta', 'gamma'];
+  // Update data source status
+  const sourceEl = document.getElementById('data-source');
+  if (sourceEl) {
+    const sourceColors = {
+      'offline': 'status-offline',
+      'sim': 'status-sim',
+      'real': 'status-real',
+    };
+    const sourceLabels = {
+      'offline': 'OFFLINE',
+      'sim': 'SIMULATION',
+      'real': 'LIVE DEVICES',
+    };
+    const cls = sourceColors[state.dataSource] || 'status-offline';
+    const label = sourceLabels[state.dataSource] || 'OFFLINE';
+    sourceEl.innerHTML = `SOURCE: <span class="${cls}">${label}</span>`;
+  }
+
+  // Update per-device info
   for (let p = 0; p < 3; p++) {
+    const devInfo = state.activeDevices.get(p);
+
+    // Header: tag + battery
+    const tagEl = document.getElementById(`dev${p}-tag`);
+    const battEl = document.getElementById(`dev${p}-battery`);
+    if (tagEl && devInfo) {
+      tagEl.textContent = devInfo.serial;
+    } else if (tagEl) {
+      tagEl.textContent = '--';
+    }
+    if (battEl && devInfo && devInfo.battery !== null) {
+      const batt = devInfo.battery;
+      let battCls = 'battery';
+      if (batt < 20) battCls = 'battery-critical';
+      else if (batt < 50) battCls = 'battery-low';
+      battEl.innerHTML = `<span class="${battCls}">${batt}%</span>`;
+    } else if (battEl) {
+      battEl.textContent = '--%';
+    }
+
+    // Band values
     const el = document.getElementById(`dev${p}`);
     if (el) {
       const v = state.bandPowers[p];
       const vals = `theta:${v.x.toFixed(2)} alpha:${v.y.toFixed(2)} beta:${v.z.toFixed(2)} gamma:${v.w.toFixed(2)}`;
-      el.innerHTML = `P${p + 1}: <span class="value">${vals}</span>`;
+      el.innerHTML = `<span class="value">${vals}</span>`;
     }
   }
 
+  // Sync values
   const pairs = ['sync01', 'sync02', 'sync12'];
   for (let i = 0; i < 3; i++) {
     const el = document.getElementById(pairs[i]);
