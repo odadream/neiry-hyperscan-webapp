@@ -172,10 +172,14 @@ async function createThreadSystem() {
     loadShader('./src/shaders/thread.frag'),
   ]);
 
-  const segments = CONFIG.threadSegments;
-  const strands = CONFIG.threadStrands;
+  const segments = CONFIG.threadSegments;  // points per strand
+  const strands = CONFIG.threadStrands;      // strands per pair
   const pairs = 3;
-  const totalVerts = segments * strands * pairs;
+  // For LineSegments: each segment needs 2 vertices
+  const vertsPerStrand = segments;
+  const totalVerts = vertsPerStrand * strands * pairs;
+  // Indices: each line segment connects (i, i+1) within each strand
+  const totalIndices = (segments - 1) * 2 * strands * pairs;
 
   const geometry = new THREE.BufferGeometry();
 
@@ -187,11 +191,25 @@ async function createThreadSystem() {
   for (let pair = 0; pair < pairs; pair++) {
     for (let strand = 0; strand < strands; strand++) {
       for (let seg = 0; seg < segments; seg++) {
-        const idx = v++;
-        pairIdx[idx] = pair;
-        segmentT[idx] = seg / (segments - 1);
-        strandIdx[idx] = strand;
+        pairIdx[v] = pair;
+        segmentT[v] = seg / (segments - 1);
+        strandIdx[v] = strand;
+        v++;
       }
+    }
+  }
+
+  // Build indices for LineSegments: each consecutive pair of points forms a line
+  const indices = new Uint16Array(totalIndices);
+  let idx = 0;
+  let base = 0;
+  for (let pair = 0; pair < pairs; pair++) {
+    for (let strand = 0; strand < strands; strand++) {
+      for (let seg = 0; seg < segments - 1; seg++) {
+        indices[idx++] = base + seg;
+        indices[idx++] = base + seg + 1;
+      }
+      base += segments;
     }
   }
 
@@ -199,6 +217,7 @@ async function createThreadSystem() {
   geometry.setAttribute('aPairIdx', new THREE.BufferAttribute(pairIdx, 1));
   geometry.setAttribute('aSegmentT', new THREE.BufferAttribute(segmentT, 1));
   geometry.setAttribute('aStrandIdx', new THREE.BufferAttribute(strandIdx, 1));
+  geometry.setIndex(new THREE.BufferAttribute(indices, 1));
 
   const material = new THREE.ShaderMaterial({
     vertexShader: vertSrc,
@@ -214,7 +233,7 @@ async function createThreadSystem() {
     blending: THREE.AdditiveBlending,
   });
 
-  return new THREE.Points(geometry, material);
+  return new THREE.LineSegments(geometry, material);
 }
 
 // ---------------------------------------------------------------------------
