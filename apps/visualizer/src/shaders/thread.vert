@@ -1,5 +1,7 @@
 // Thread/connection line vertex shader
 // Draws sync connections between attractors as glowing threads
+// All strands are always visible, but their collective thickness/brightness
+// scales smoothly with sync value
 
 uniform float uTime;
 uniform vec3 uAttractors[3];
@@ -22,6 +24,14 @@ const vec3 PAIR_COLORS[3] = vec3[](
 
 float hash(float n) { return fract(sin(n) * 43758.5453123); }
 
+// Smoothstep with sine ease for organic fade
+float smoothFade(float x) {
+  // Smoothstep then sine ease for very gentle curve
+  float t = clamp(x, 0.0, 1.0);
+  t = t * t * (3.0 - 2.0 * t);  // smoothstep
+  return sin(t * 1.5708);         // sine ease-out
+}
+
 void main() {
   int pair = int(aPairIdx);
   float syncVal = uSyncMatrix[pair];
@@ -32,15 +42,20 @@ void main() {
   vec3 p0 = uAttractors[i0];
   vec3 p1 = uAttractors[i1];
 
-  // Multiple strands per connection
-  float strandOffset = (aStrandIdx - 3.5) * 0.15 * syncVal;
+  // Global fade for entire thread bundle (all strands together)
+  float bundleFade = smoothFade(syncVal);
+
+  // Strand spread: wider when sync is high, collapses to center when low
+  // But all 8 strands always exist, just get closer together
+  float spread = 0.15 * (0.1 + syncVal * 0.9);
+  float strandOffset = (aStrandIdx - 3.5) * spread;
 
   // Catenary / sag curve
   float t = aSegmentT;
   vec3 mid = mix(p0, p1, t);
 
-  // Sag based on sync strength (more sync = tighter, less sag)
-  float sag = (1.0 - syncVal) * 2.0 * sin(t * 3.14159);
+  // Sag: more sag when sync is low (loose thread), tight when high
+  float sag = (1.0 - syncVal * 0.7) * 1.5 * sin(t * 3.14159);
   mid.y -= sag;
 
   // Perpendicular offset for strand spread
@@ -49,28 +64,24 @@ void main() {
   vec3 perp = normalize(cross(dir, up));
   if (length(perp) < 0.01) perp = vec3(1.0, 0.0, 0.0);
 
-  // Organic wobble
-  float wobble = sin(uTime * 2.0 + aStrandIdx * 1.5 + t * 10.0) * 0.1 * syncVal;
+  // Organic wobble: more wobble when sync is high (energized)
+  float wobble = sin(uTime * 2.0 + aStrandIdx * 1.5 + t * 10.0) * 0.08 * (0.2 + syncVal * 0.8);
   mid += perp * (strandOffset + wobble);
 
-  // Smooth fade-in/out: use sine easing instead of sharp smoothstep
-  // Each strand fades in over a range of sync values
-  float strandFadeStart = aStrandIdx / 8.0;
-  float strandFadeEnd = (aStrandIdx + 1.5) / 8.0;
-  float rawVisibility = smoothstep(strandFadeStart, strandFadeEnd, syncVal);
-  // Sine ease for smoother appearance/disappearance
-  float strandVisibility = sin(rawVisibility * 1.5708); // sin(x * PI/2) = ease-out
+  // Traveling pulse along the thread
+  float pulse = sin(uTime * 2.5 + t * 20.0 + aStrandIdx * 0.3) * 0.5 + 0.5;
 
-  // Pulse along the thread (slower, more organic)
-  float pulse = sin(uTime * 2.0 + t * 15.0 + aStrandIdx * 0.5) * 0.5 + 0.5;
-
-  // Color: base pair color, brighter with sync
+  // Color: base pair color, overall brightness follows sync
   vec3 baseColor = PAIR_COLORS[pair];
-  vColor = baseColor * (0.2 + syncVal * 0.6 + pulse * 0.2 * syncVal);
+  float brightness = 0.1 + bundleFade * 0.8 + pulse * 0.15 * bundleFade;
+  vColor = baseColor * brightness;
 
-  // Alpha: smooth fade based on strand visibility
-  vAlpha = strandVisibility * (0.15 + syncVal * 0.7);
-  vGlow = syncVal * strandVisibility;
+  // Alpha: entire bundle fades smoothly
+  // Minimum visibility so threads don't fully vanish (ghost threads)
+  vAlpha = 0.05 + bundleFade * 0.75;
+
+  // Glow: follows sync smoothly
+  vGlow = bundleFade;
 
   gl_Position = projectionMatrix * modelViewMatrix * vec4(mid, 1.0);
 }
