@@ -302,35 +302,41 @@ class OSCSender:
 # Main runtime
 # ---------------------------------------------------------------------------
 
-def resolve_neiry_streams(timeout: float = 5.0) -> list[StreamInlet]:
-    """Resolve all LSL streams and return inlets for Neiry devices."""
-    print(f"[LSL] Resolving streams (timeout={timeout}s)...")
-    streams = resolve_streams(timeout)
-    if not streams:
-        print("[LSL] No streams found.")
-        return []
+def resolve_neiry_streams(timeout: float = 5.0, max_retries: int = 30, retry_interval: float = 2.0) -> list[StreamInlet]:
+    """Resolve all LSL streams with retry logic.
 
-    inlets = []
-    for s in streams:
-        name = s.name()
-        type_ = s.type()
-        source_id = s.source_id()
-        # Accept EEG streams from Neiry or any EEG stream
-        if "neiry" in name.lower() or type_.lower() == "eeg":
-            inlet = StreamInlet(s)
-            inlets.append(inlet)
-            print(
-                f"  -> {name} | type={type_} | "
-                f"channels={s.channel_count()} | srate={s.nominal_srate():.0f} | "
-                f"source={source_id}"
-            )
+    Retries until streams are found or max_retries exhausted.
+    This allows starting bandpower before the LSL source is ready.
+    """
+    for attempt in range(max_retries):
+        print(f"[LSL] Resolving streams (attempt {attempt + 1}/{max_retries}, timeout={timeout}s)...")
+        streams = resolve_streams(timeout)
 
-    if not inlets:
-        print("[LSL] No EEG/Neiry streams found.")
-    else:
-        print(f"[LSL] Connected to {len(inlets)} stream(s).")
+        inlets = []
+        for s in streams:
+            name = s.name()
+            type_ = s.type()
+            source_id = s.source_id()
+            # Accept EEG streams from Neiry or any EEG stream
+            if "neiry" in name.lower() or type_.lower() == "eeg":
+                inlet = StreamInlet(s)
+                inlets.append(inlet)
+                print(
+                    f"  -> {name} | type={type_} | "
+                    f"channels={s.channel_count()} | srate={s.nominal_srate():.0f} | "
+                    f"source={source_id}"
+                )
 
-    return inlets
+        if inlets:
+            print(f"[LSL] Connected to {len(inlets)} stream(s).")
+            return inlets
+
+        if attempt < max_retries - 1:
+            print(f"[LSL] No streams found. Retrying in {retry_interval}s...")
+            time.sleep(retry_interval)
+
+    print("[LSL] No EEG/Neiry streams found after all retries.")
+    return []
 
 
 def make_device_id(inlet: StreamInlet) -> str:
@@ -382,10 +388,10 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    # Resolve LSL streams
+    # Resolve LSL streams (with retry)
     inlets = resolve_neiry_streams(args.lsl_timeout)
     if not inlets:
-        print("[ERROR] No LSL streams available. Start EEG streaming first.")
+        print("[ERROR] No LSL streams available after retries. Start EEG streaming first.")
         return 1
 
     # Create one DSP engine + processor per device
