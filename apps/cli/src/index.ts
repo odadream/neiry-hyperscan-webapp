@@ -15,6 +15,7 @@ import { mergeConfig, type AppConfig } from './config.js';
 import { mkdirSync, existsSync } from 'fs';
 import { join } from 'path';
 import { batterySender } from './osc-battery.js';
+import { processManager } from './process-manager.js';
 
 // Device serial numbers from HotSwap registry
 const DEVICE_SERIALS: Record<string, string> = {
@@ -44,6 +45,8 @@ Options:
   --history                 Show connection history for all devices
   --history-device <id>     Show history for specific device
   --release                 Gracefully release all connected devices (GO_IDLE + disconnect)
+  --status                  Show status of running CLI processes
+  --kill-stale              Kill stale CLI processes and release BLE
   --verbose                 Enable debug logging
   --help                    Show this help
 
@@ -52,6 +55,8 @@ Examples:
   npx tsx cli/src/index.ts --diagnose --verbose
   npx tsx cli/src/index.ts --diagnose-device --scan-time 30
   npx tsx cli/src/index.ts --test-single
+  npx tsx cli/src/index.ts --status
+  npx tsx cli/src/index.ts --kill-stale
 `;
 
 function parseArgs(): { command: string; config: Partial<AppConfig>; duration: number; verbose: boolean; historyDeviceId?: string } {
@@ -76,6 +81,8 @@ function parseArgs(): { command: string; config: Partial<AppConfig>; duration: n
   if (args.includes('--history')) command = 'history';
   if (args.includes('--history-device')) command = 'history-device';
   if (args.includes('--release')) command = 'release';
+  if (args.includes('--status')) command = 'status';
+  if (args.includes('--kill-stale')) command = 'kill-stale';
 
   let historyDeviceId: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -113,6 +120,103 @@ async function main() {
     process.exit(0);
   }
 
+  // ─── Process Manager: check for other instances ────────────────────────
+  if (command === 'status') {
+    console.log('=== Neiry CLI Process Status ===\n');
+    const running = processManager.getRunningInstance();
+    if (running) {
+      console.log(`🟢 Active instance found:`);
+      console.log(`   PID: ${running.pid}`);
+      console.log(`   Started: ${running.startTime}`);
+      console.log(`   Command: ${running.command}`);
+      console.log(`   Session: ${running.sessionDir}`);
+      try {
+        const proc = process.kill(running.pid, 0);
+        console.log(`   Status: RUNNING`);
+      } catch {
+        console.log(`   Status: STALE (process dead, lock not cleared)`);
+      }
+    } else {
+      console.log(`⚪ No active CLI instance found`);
+    }
+
+    // Also show all node processes
+    console.log('\n--- All node processes ---');
+    try {
+      const { execSync } = await import('child_process');
+      const output = execSync('tasklist /fi "imagename eq node.exe" /fo csv', { encoding: 'utf-8' });
+      console.log(output);
+    } catch {
+      console.log('Could not list node processes');
+    }
+    process.exit(0);
+  }
+
+  if (command === 'kill-stale') {
+    console.log('=== Killing stale CLI processes ===\n');
+
+    // Strategy 1: Kill from PID file
+    const result = processManager.killStaleProcesses();
+    if (result.killed > 0) {
+      console.log(`✅ Killed ${result.killed} stale process(es) from PID file`);
+    }
+
+    // Strategy 2: Kill all node processes running index.ts (except current)
+    console.log('Scanning for orphan node processes...');
+    try {
+      const { execSync } = await import('child_process');
+      const output = execSync('wmic process where "name=\'node.exe\'" get ProcessId,CommandLine /format:csv', { encoding: 'utf-8', timeout: 5000 });
+      const lines = output.split('\n').filter((l: string) => l.trim() && !l.startsWith('Node'));
+      let orphanKilled = 0;
+      for (const line of lines) {
+        const parts = line.split(',').map((p: string) => p.trim());
+        if (parts.length >= 3) {
+          const pid = parseInt(parts[parts.length - 1], 10);
+          const cmd = parts.slice(1, parts.length - 1).join(',');
+          if (cmd.includes('index.ts') && pid !== process.pid && !isNaN(pid)) {
+            console.log(`  Found orphan: PID ${pid}`);
+            try {
+              process.kill(pid, 'SIGTERM');
+              await new Promise(r => setTimeout(r, 500));
+              try { process.kill(pid, 0); process.kill(pid, 'SIGKILL'); } catch { /* dead */ }
+              orphanKilled++;
+              console.log(`    ✅ Killed PID ${pid}`);
+            } catch (e) {
+              console.log(`    ⚠️ Failed to kill PID ${pid}: ${e instanceof Error ? e.message : String(e)}`);
+            }
+          }
+        }
+      }
+      if (orphanKilled > 0) {
+        console.log(`\n✅ Killed ${orphanKilled} orphan CLI process(es)`);
+      } else if (result.killed === 0) {
+        console.log(`⚪ No stale processes found`);
+      }
+    } catch (e) {
+      console.log(`⚠️ WMIC scan failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
+    if (result.errors.length > 0) {
+      console.log('Errors:');
+      for (const err of result.errors) console.log(`  ⚠️ ${err}`);
+    }
+    process.exit(0);
+  }
+
+  // For auto/test-single modes: check lock and acquire
+  if (command === 'auto' || command === 'test-single') {
+    if (processManager.isAnotherInstanceRunning()) {
+      const other = processManager.getRunningInstance();
+      console.error(`\n❌ Another CLI instance is already running!`);
+      console.error(`   PID: ${other?.pid}`);
+      console.error(`   Started: ${other?.startTime}`);
+      console.error(`   Session: ${other?.sessionDir}`);
+      console.error(`\nUse --kill-stale to force kill, or --status to check.`);
+      console.error(`Or use --release to gracefully hand over to SDK.\n`);
+      process.exit(1);
+    }
+  }
+
   // ─── Graceful shutdown on SIGINT/SIGTERM ───────────────────────────────
   let shutdownInProgress = false;
   let orchestratorForShutdown: ConnectionOrchestrator | null = null;
@@ -138,6 +242,7 @@ async function main() {
 
     logger.info('shutdown', `Graceful shutdown complete (${signal})`);
     logger.finalize();
+    processManager.releaseLock();
     console.log('✅ Graceful shutdown complete. Device released.');
     process.exit(0);
   }
@@ -546,6 +651,21 @@ async function main() {
   if (command === 'auto') {
     const sessionDir = join(cfg.outputDir, `session_${Date.now()}`);
     mkdirSync(sessionDir, { recursive: true });
+
+    // Acquire process lock
+    const lockAcquired = processManager.acquireLock(`auto --max-devices ${cfg.maxDevices} --duration ${duration}`, sessionDir);
+    if (!lockAcquired) {
+      const other = processManager.getRunningInstance();
+      logger.error('init', `Failed to acquire lock — another instance is running (PID ${other?.pid})`);
+      console.error(`\n❌ Another CLI instance is already running!`);
+      console.error(`   PID: ${other?.pid}, started: ${other?.startTime}`);
+      console.error(`   Use --kill-stale to force kill, or --status to check.\n`);
+      process.exit(1);
+    }
+    logger.info('init', `Process lock acquired (PID ${process.pid})`);
+
+    // Ensure lock is released on exit
+    process.on('exit', () => processManager.releaseLock());
 
     // Initialize components
     const collector = new EEGCollector(logger, cfg, sessionDir);
