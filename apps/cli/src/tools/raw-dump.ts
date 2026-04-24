@@ -299,14 +299,25 @@ async function main() {
   stream.write(`# rate_pkt_sec: ${(packetCount / elapsedSec).toFixed(3)}\n`);
   stream.end();
 
-  // Disconnect
+  // Graceful disconnect: GO_IDLE → stop notifications → GATT disconnect → cleanup
   for (const [deviceId, dev] of devices) {
+    try {
+      logger.info('connection', `${dev.name} sending GO_IDLE (0x02)...`);
+      await dev.writeChar.writeValue(new Uint8Array([0x02]).buffer as ArrayBuffer);
+      await sleep(100);
+    } catch (e) {
+      logger.warn('connection', `GO_IDLE failed for ${dev.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+
     try {
       await dev.notifyChar.stopNotifications();
       dev.gatt.disconnect();
-      logger.info('connection', `${dev.name} disconnected`);
+      logger.success('connection', `${dev.name} gracefully disconnected`);
     } catch { /* ignore */ }
   }
+
+  // BLE stack cleanup delay (Windows needs this)
+  await sleep(3000);
 
   logger.finalize();
   process.exit(0);

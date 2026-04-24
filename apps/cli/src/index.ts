@@ -43,6 +43,7 @@ Options:
   --sdk-compare             Compare BLE scan against SDK-validated profiles
   --history                 Show connection history for all devices
   --history-device <id>     Show history for specific device
+  --release                 Gracefully release all connected devices (GO_IDLE + disconnect)
   --verbose                 Enable debug logging
   --help                    Show this help
 
@@ -74,6 +75,7 @@ function parseArgs(): { command: string; config: Partial<AppConfig>; duration: n
   if (args.includes('--sdk-compare')) command = 'sdk-compare';
   if (args.includes('--history')) command = 'history';
   if (args.includes('--history-device')) command = 'history-device';
+  if (args.includes('--release')) command = 'release';
 
   let historyDeviceId: string | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -109,6 +111,42 @@ async function main() {
   if (command === 'help') {
     console.log(HELP);
     process.exit(0);
+  }
+
+  // ─── Graceful shutdown on SIGINT/SIGTERM ───────────────────────────────
+  let shutdownInProgress = false;
+  let orchestratorForShutdown: ConnectionOrchestrator | null = null;
+  let watchdogForShutdown: ConnectionWatchdog | null = null;
+  let adapterMonitorForShutdown: AdapterMonitor | null = null;
+  let collectorForShutdown: EEGCollector | null = null;
+
+  async function gracefulShutdown(signal: string) {
+    if (shutdownInProgress) return;
+    shutdownInProgress = true;
+    console.log(`\n🛑 ${signal} received. Graceful shutdown in progress...`);
+
+    try {
+      watchdogForShutdown?.stop();
+      adapterMonitorForShutdown?.stop();
+      if (orchestratorForShutdown) {
+        await orchestratorForShutdown.shutdown();
+      }
+      collectorForShutdown?.stop();
+    } catch (e) {
+      console.error('Shutdown error:', e);
+    }
+
+    logger.info('shutdown', `Graceful shutdown complete (${signal})`);
+    logger.finalize();
+    console.log('✅ Graceful shutdown complete. Device released.');
+    process.exit(0);
+  }
+
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  // Windows doesn't have SIGINT in the same way, but Node handles Ctrl+C
+  if (process.platform === 'win32') {
+    process.on('SIGBREAK', () => gracefulShutdown('SIGBREAK'));
   }
 
   // Setup directories
@@ -395,6 +433,69 @@ async function main() {
     process.exit(0);
   }
 
+  // Release mode: gracefully release all connected devices (for SDK handover)
+  if (command === 'release') {
+    logger.section('Device Release');
+    logger.info('release', 'Scanning for connected Neiry devices to release...');
+
+    const bluetooth = new Bluetooth();
+    const devices = await bluetooth.getDevices();
+    const neiryDevices = devices.filter(d => d.name?.toLowerCase().includes('headband'));
+
+    if (neiryDevices.length === 0) {
+      logger.warn('release', 'No previously connected Neiry devices found in browser registry');
+      logger.info('release', 'Device may already be disconnected or not bonded');
+    } else {
+      for (const d of neiryDevices) {
+        const serial = DEVICE_SERIALS[d.id.toLowerCase()] || 'unknown';
+        logger.info('release', `Releasing ${d.name} (${d.id}, serial=${serial})...`);
+        try {
+          const gatt = await d.gatt.connect();
+          const service = await gatt.getPrimaryService('6e400001-b5a3-f393-e0a9-e50e24dcca9e');
+          const writeChar = await service.getCharacteristic('6e400002-b5a3-f393-e0a9-e50e24dcca9e');
+          const notifyChar = await service.getCharacteristic('6e400003-b5a3-f393-e0a9-e50e24dcca9e');
+
+          // Send GO_IDLE (0x02)
+          logger.tx('release', `GO_IDLE [0x02] → ${d.id}`);
+          await writeChar.writeValue(new Uint8Array([0x02]).buffer as ArrayBuffer);
+          await new Promise(r => setTimeout(r, 100));
+
+          // Stop notifications
+          try { await notifyChar.stopNotifications(); } catch { /* ignore */ }
+
+          // Disconnect GATT
+          gatt.disconnect();
+          logger.success('release', `${d.name} (${serial}) released successfully`);
+        } catch (e) {
+          const msg = e instanceof Error ? e.message : String(e);
+          logger.warn('release', `Failed to release ${d.id}: ${msg}`);
+        }
+      }
+      // BLE stack cleanup
+      logger.info('release', 'Waiting 3s for BLE stack cleanup...');
+      await new Promise(r => setTimeout(r, 3000));
+    }
+
+    // Also try to clear Windows BLE cache for stubborn devices
+    logger.info('release', 'Checking Windows BLE adapter state...');
+    try {
+      const { execSync } = await import('child_process');
+      // List any stuck bluetooth devices
+      const result = execSync('powershell -Command "Get-PnpDevice -Class Bluetooth | Where-Object { $_.FriendlyName -like \'*Headband*\' } | Select-Object FriendlyName, Status, InstanceId"', { encoding: 'utf-8', timeout: 5000 });
+      if (result.trim()) {
+        logger.info('release', 'Found Bluetooth PnP devices:\n' + result);
+      } else {
+        logger.info('release', 'No Headband devices in Windows PnP registry');
+      }
+    } catch {
+      // ignore
+    }
+
+    logger.success('release', 'Release complete. Device is ready for SDK connection.');
+    logger.finalize();
+    process.exit(0);
+  }
+
   // Auto mode
   if (command === 'auto') {
     const sessionDir = join(cfg.outputDir, `session_${Date.now()}`);
@@ -443,6 +544,12 @@ async function main() {
     const watchdog = new ConnectionWatchdog(manager, orchestrator, logger);
     const adapterMonitor = new AdapterMonitor(logger);
 
+    // Store refs for graceful shutdown
+    orchestratorForShutdown = orchestrator;
+    watchdogForShutdown = watchdog;
+    adapterMonitorForShutdown = adapterMonitor;
+    collectorForShutdown = collector;
+
     // Start adapter monitoring
     adapterMonitor.start();
 
@@ -484,9 +591,9 @@ async function main() {
       await orchestrator.shutdown();
       collector.stop();
     } else {
-      logger.info('streaming', 'Collecting EEG data indefinitely. Press Ctrl+C to stop...');
+      logger.info('streaming', 'Collecting EEG data indefinitely. Press Ctrl+C for graceful shutdown...');
       logger.info('streaming', `Output: ${sessionDir}`);
-      // Keep running until process is killed
+      // Keep running until Ctrl+C triggers graceful shutdown
       await new Promise(() => {});
     }
 
