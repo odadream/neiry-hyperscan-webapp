@@ -4,6 +4,7 @@
 import { existsSync, readFileSync, writeFileSync, unlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { execSync } from 'child_process';
 
 const LOCK_FILE = join(tmpdir(), 'neiry-cli.lock');
 const PID_FILE = join(tmpdir(), 'neiry-cli.pid');
@@ -135,7 +136,6 @@ export class ProcessManager {
 
     try {
       // Use WMIC on Windows
-      const { execSync } = require('child_process');
       const output = execSync(
         'wmic process where "name=\'node.exe\'" get ProcessId,CommandLine /format:csv',
         { encoding: 'utf-8', timeout: 5000 }
@@ -149,7 +149,7 @@ export class ProcessManager {
           const cmd = parts.slice(1, parts.length - 1).join(',');
           if (cmd.includes('index.ts') && !isNaN(pid)) {
             try {
-              const proc = process.kill(pid, 0);
+              process.kill(pid, 0);
               // Get runtime from PID file or estimate
               result.push({ pid, runtime: -1, command: cmd });
             } catch {
