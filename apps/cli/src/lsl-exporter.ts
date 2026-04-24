@@ -4,6 +4,7 @@
 import { spawn, ChildProcess } from 'child_process';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
+import { existsSync } from 'fs';
 import type { EEGPoint } from 'neiry-ble-core';
 
 export interface LSLOutletConfig {
