@@ -1,4 +1,4 @@
-# Start Neiry Dashboard v2.0 — Gateway + Dashboard
+# Start Neiry Dashboard v2.0 - Gateway + Dashboard
 # Requires: Node.js, Python with pylsl
 
 param(
@@ -11,20 +11,20 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 
 function Start-Gateway {
-  Write-Host "🚀 Starting Gateway (WebSocket 8081)..." -ForegroundColor Cyan
-  $proc = Start-Process -FilePath "npm" -ArgumentList "run","dev" -WorkingDirectory "$root\apps\gateway" -PassThru -NoNewWindow
+  Write-Host "[START] Gateway (WebSocket 8081)..." -ForegroundColor Cyan
+  $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c","npm","run","dev" -WorkingDirectory "$root\apps\gateway" -PassThru -NoNewWindow
   return $proc
 }
 
 function Start-Dashboard {
-  Write-Host "🎨 Starting Dashboard (Vite dev server)..." -ForegroundColor Cyan
-  $proc = Start-Process -FilePath "npm" -ArgumentList "run","dev" -WorkingDirectory "$root\apps\dashboard" -PassThru -NoNewWindow
+  Write-Host "[START] Dashboard (Vite dev server)..." -ForegroundColor Cyan
+  $proc = Start-Process -FilePath "cmd.exe" -ArgumentList "/c","npm","run","dev" -WorkingDirectory "$root\apps\dashboard" -PassThru -NoNewWindow
   return $proc
 }
 
 # Build if requested
 if ($Build) {
-  Write-Host "🔨 Building packages..." -ForegroundColor Yellow
+  Write-Host "[BUILD] Building packages..." -ForegroundColor Yellow
   & npm run build:core
   & npm run build:gateway
 }
@@ -43,9 +43,9 @@ try {
   }
 
   Write-Host ""
-  Write-Host "✅ Neiry Dashboard v2.0 is running!" -ForegroundColor Green
-  Write-Host "   Gateway:   ws://localhost:8081" -ForegroundColor Gray
-  Write-Host "   Dashboard: http://localhost:5173" -ForegroundColor Gray
+  Write-Host "[OK] Neiry Dashboard v2.0 is running!" -ForegroundColor Green
+  Write-Host "     Gateway:   ws://localhost:8081" -ForegroundColor Gray
+  Write-Host "     Dashboard: http://localhost:5173" -ForegroundColor Gray
   Write-Host ""
   Write-Host "Press Ctrl+C to stop all services." -ForegroundColor Yellow
 
@@ -53,17 +53,17 @@ try {
   while ($true) {
     Start-Sleep -Seconds 1
     if ($gateway -and $gateway.HasExited) {
-      Write-Host "⚠️ Gateway exited unexpectedly" -ForegroundColor Red
+      Write-Host "[WARN] Gateway exited unexpectedly" -ForegroundColor Red
       break
     }
     if ($dashboard -and $dashboard.HasExited) {
-      Write-Host "⚠️ Dashboard exited unexpectedly" -ForegroundColor Red
+      Write-Host "[WARN] Dashboard exited unexpectedly" -ForegroundColor Red
       break
     }
   }
 } finally {
   Write-Host ""
-  Write-Host "🛑 Shutting down..." -ForegroundColor Yellow
+  Write-Host "[STOP] Shutting down..." -ForegroundColor Yellow
   if ($gateway) { Stop-Process -Id $gateway.Id -Force -ErrorAction SilentlyContinue }
   if ($dashboard) { Stop-Process -Id $dashboard.Id -Force -ErrorAction SilentlyContinue }
 }

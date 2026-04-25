@@ -96,7 +96,7 @@ export class SystemMonitor {
     try {
       const out = execSync('python apps/cli/src/tools/hotswap/hotswap.py status', {
         encoding: 'utf-8',
-        cwd: process.cwd(),
+        cwd: 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp',
         timeout: 3000,
       });
       // Parse simple output
