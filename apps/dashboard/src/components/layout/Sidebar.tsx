@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import {
   Activity, Battery, Bluetooth, BluetoothOff, Play, Square,
-  CircleOff, Radio, Server, Usb, Cable
+  CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, Info
 } from 'lucide-react';
 
 interface Props {
@@ -50,15 +50,32 @@ export function Sidebar({ connected }: Props) {
           <Server className="w-3 h-3" /> System
         </h2>
         <div className="space-y-1">
-          {Object.entries(system.modules).map(([name, active]) => (
-            <div key={name} className="flex items-center justify-between text-[11px]">
-              <span className="text-slate-600 capitalize">{name.replace(/_/g, ' ')}</span>
-              <Badge variant={active ? 'default' : 'secondary'} className={`text-[9px] h-4 ${active ? 'bg-green-600' : ''}`}>
-                {active ? 'ON' : 'OFF'}
-              </Badge>
-            </div>
-          ))}
+          {Object.entries(system.modules).map(([name, active]) => {
+            const moduleInfo: Record<string, { label: string; icon: React.ReactNode; desc: string }> = {
+              cli: { label: 'EEG Collector', icon: <Terminal className="w-3 h-3" />, desc: 'Main CLI that reads headbands via BLE' },
+              lsl_bridge: { label: 'LSL Bridge', icon: <Link className="w-3 h-3" />, desc: 'Forwards EEG data to LSL streams' },
+              bandpower_osc: { label: 'Bandpower DSP', icon: <Zap className="w-3 h-3" />, desc: 'Calculates theta/alpha/beta/gamma and sends OSC' },
+            };
+            const info = moduleInfo[name] || { label: name.replace(/_/g, ' '), icon: null, desc: '' };
+            return (
+              <div key={name} className={`flex items-center justify-between text-[11px] rounded px-2 py-1 border ${active ? 'bg-green-50 border-green-100' : 'bg-slate-50 border-slate-100'}`}>
+                <div className="flex items-center gap-1.5">
+                  <span className={active ? 'text-green-600' : 'text-slate-400'}>{info.icon}</span>
+                  <span className="text-slate-700 font-medium">{info.label}</span>
+                </div>
+                <Badge variant={active ? 'default' : 'secondary'} className={`text-[9px] h-4 ${active ? 'bg-green-600' : ''}`}>
+                  {active ? 'Running' : 'Stopped'}
+                </Badge>
+              </div>
+            );
+          })}
         </div>
+        {Object.values(system.modules).some((v) => !v) && (
+          <div className="flex items-start gap-1 text-[9px] text-slate-400 bg-slate-50 rounded p-1.5 border border-slate-100">
+            <Info className="w-3 h-3 mt-0.5 shrink-0" />
+            <span>Stopped modules start automatically when you run the CLI.</span>
+          </div>
+        )}
         <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-500">
           <div className="bg-slate-50 rounded p-1 border border-slate-100">
             <div className="text-slate-400">OSC</div>
