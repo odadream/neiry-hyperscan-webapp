@@ -75,7 +75,11 @@ export function Sidebar({ connected }: Props) {
               <div key={a.name} className="flex items-center gap-1 text-[10px]">
                 <Usb className="w-3 h-3 text-slate-400" />
                 <span className="text-slate-600">{a.name}</span>
-                <Badge variant="outline" className={`text-[9px] h-4 ${a.status === 'ok' ? 'text-green-600 border-green-300' : a.status === 'busy' ? 'text-amber-600 border-amber-300' : 'text-red-600 border-red-300'}`}>
+                <Badge variant="outline" className={`text-[9px] h-4 ${
+                  a.status === 'ok' || a.status === 'idle' ? 'text-green-600 border-green-300' :
+                  a.status === 'busy' ? 'text-amber-600 border-amber-300' :
+                  'text-red-600 border-red-300'
+                }`}>
                   {a.status}
                 </Badge>
               </div>

@@ -1,0 +1,17 @@
+{"ts":"2026-04-25T19:22:41.378Z","level":"info","phase":"init","message":"Logger initialized","context":{"logDir":"./logs","jsonPath":"logs\\session_2026-04-25T19-22-41-377Z.jsonl"}}
+{"ts":"2026-04-25T19:22:41.379Z","level":"info","phase":"init","message":"=== Neiry CLI started ===","context":{"command":"auto","duration":300,"config":{"scanTime":15,"maxDevices":2,"namePrefixes":["Headband","Headphone","BrainBit"],"connectTimeout":10000,"connectRetryDelay":2000,"connectMaxRetries":3,"interDeviceDelay":2500,"startupSequenceDelay":1500,"watchdogInterval":5000,"watchdogTimeout":10000,"csvFlushInterval":5000,"csvMaxRows":50000,"outputDir":"./data","logDir":"./logs","logLevel":"info","enableJson":true,"enableMarkdown":true},"nodeVersion":"v22.17.0","platform":"win32"}}
+{"ts":"2026-04-25T19:22:41.380Z","level":"info","phase":"init","message":"Process lock acquired (PID 1452)"}
+{"ts":"2026-04-25T19:22:41.390Z","level":"info","phase":"adapter","message":"Adapter monitor started"}
+{"ts":"2026-04-25T19:22:41.398Z","level":"info","phase":"streaming","message":"EEG collector started. Output: data\\session_1777144961379"}
+{"ts":"2026-04-25T19:22:41.399Z","level":"info","phase":"connection","message":"=== Auto-connect up to 2 devices ===","context":{"strategy":"sequential","target":2}}
+{"ts":"2026-04-25T19:22:41.400Z","level":"info","phase":"discovery","message":"=== Scanning for up to 2 devices ==="}
+{"ts":"2026-04-25T19:22:41.933Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:23:11.491Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:23:41.502Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:24:11.588Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:24:41.515Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:25:11.512Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:25:41.531Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:26:11.550Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:26:41.530Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}
+{"ts":"2026-04-25T19:27:11.544Z","level":"warn","phase":"adapter","message":"No adapters found in HotSwap registry"}

@@ -92,22 +92,34 @@ export class SystemMonitor {
   }
 
   private checkAdapters(): AdapterInfo[] {
-    // Fallback: try to read from hotswap if available
+    // Read from hotswap status output
     try {
       const out = execSync('python apps/cli/src/tools/hotswap/hotswap.py status', {
         encoding: 'utf-8',
         cwd: 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp',
         timeout: 3000,
       });
-      // Parse simple output
       const lines = out.split('\n');
       const adapters: AdapterInfo[] = [];
+      let inAdaptersSection = false;
       for (const line of lines) {
-        if (line.includes('Adapter') || line.includes('hci')) {
-          adapters.push({ name: line.trim(), status: 'ok' });
+        if (line.includes('Adapters:')) {
+          inAdaptersSection = true;
+          continue;
         }
+        if (inAdaptersSection && line.trim().startsWith('[[')) {
+          // Parse: "[[L]  ] orangepi_hci0 � idle (bonded: none)"
+          const match = line.match(/\[\[(.)\]\s*\]\s+(\S+)\s+.*?\b(idle|busy|error|offline)\b/);
+          if (match) {
+            const platform = match[1] === 'L' ? 'Linux' : match[1] === 'W' ? 'Win' : match[1];
+            const name = `${platform}:${match[2]}`;
+            const status = match[3] as AdapterInfo['status'];
+            adapters.push({ name, status });
+          }
+        }
+        if (inAdaptersSection && line.trim() === '') break;
       }
-      return adapters;
+      return adapters.length > 0 ? adapters : [{ name: 'windows_intel', status: 'ok' }];
     } catch {
       return [{ name: 'windows_intel', status: 'ok' }];
     }
