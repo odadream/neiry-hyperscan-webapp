@@ -23,10 +23,10 @@ export class AdapterMonitor {
     this.logger.info('adapter', 'Adapter monitor started');
 
     // Run first check immediately
-    this.checkAdapters();
+    void this.checkAdapters();
 
     this.timer = setInterval(() => {
-      this.checkAdapters();
+      void this.checkAdapters();
     }, MONITOR_INTERVAL_MS);
   }
 

@@ -20,8 +20,8 @@
 import { Bluetooth } from 'webbluetooth';
 import { mkdirSync, existsSync, createWriteStream, WriteStream } from 'fs';
 import { dirname, join } from 'path';
-import { Logger } from '../logger.js';
-import { mergeConfig } from '../config.js';
+import { Logger } from '../../core/logger.js';
+import { mergeConfig } from '../../core/config.js';
 
 // ─── Helpers ───────────────────────────────────────────────────────────────
 

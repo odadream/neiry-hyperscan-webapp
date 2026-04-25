@@ -4,41 +4,124 @@
 
 Multi-device EEG streaming pipeline for Neiry Headband Pro. Collects BLE EEG data, processes it with FFT bandpower DSP, and streams via LSL/OSC/WebSocket.
 
-## Architecture
+## Directory Structure
 
 ```
-Headband (BLE) → CLI (TypeScript) → LSL Bridge (Python) → OSC → Visualizer
-                                    ↓
-                              EEG Collector (CSV)
+neiry-hyperscan-webapp/
+├── apps/
+│   ├── cli/                    # Main CLI application
+│   │   ├── src/
+│   │   │   ├── core/           # Core modules (NEVER import from tools/)
+│   │   │   │   ├── index.ts          # Entry point
+│   │   │   │   ├── device-manager.ts
+│   │   │   │   ├── connection-orchestrator.ts
+│   │   │   │   ├── connection-watchdog.ts
+│   │   │   │   ├── eeg-collector.ts
+│   │   │   │   ├── lsl-exporter.ts
+│   │   │   │   ├── process-manager.ts
+│   │   │   │   ├── logger.ts
+│   │   │   │   └── ...
+│   │   │   ├── tools/
+│   │   │   │   ├── diagnostic/     # Signal generators, test bridges, stress tests
+│   │   │   │   ├── development/    # BLE discovery, packet analyzers
+│   │   │   │   ├── hotswap/        # Multi-adapter device management
+│   │   │   │   └── opi-sniffer/    # OrangePi BLE capture tools
+│   │   │   └── legacy/             # Deprecated scripts (DO NOT USE)
+│   │   ├── package.json
+│   │   └── tsconfig.json
+│   ├── dashboard/              # React web dashboard
+│   ├── gateway/                # Gateway service
+│   └── visualizer/             # Real-time WebGL visualizer
+│
+├── packages/
+│   └── neiry-ble-core/         # Shared BLE protocol library
+│
+├── scripts/                    # Automation scripts
+│   ├── start-real.ps1          # Single-command launcher
+│   └── pipeline-launcher.py    # HTTP API launcher
+│
+├── docs/                       # Documentation (ONLY here)
+│   ├── architecture/           # System design docs
+│   ├── protocols/              # BLE, OSC, LSL protocols
+│   ├── research/               # Investigation notes
+│   └── ops/                    # Runbooks and procedures
+│
+├── var/                        # Runtime data (gitignored)
+│   ├── data/                   # EEG CSV sessions
+│   ├── logs/                   # JSONL and markdown logs
+│   ├── captures/               # BLE ETL captures
+│   └── temp/                   # Temporary files (auto-cleaned)
+│
+├── AGENTS.md                   # This file
+├── README.md                   # Human-facing docs
+├── package.json                # Root workspace config
+├── eslint.config.mjs           # ESLint v9 config
+└── .prettierrc                 # Prettier config
 ```
 
-### Key Components
+## Directory Rules
 
-| Component | Tech | Purpose |
-|-----------|------|---------|
-| `apps/cli/src/index.ts` | TypeScript | Main CLI, BLE discovery, connection management |
-| `apps/cli/src/lsl-bridge-with-dsp.py` | Python | LSL outlet + FFT bandpower + intersync correlation |
-| `apps/cli/src/eeg-collector.ts` | TypeScript | CSV writer + LSL exporter |
-| `apps/cli/src/connection-watchdog.ts` | TypeScript | Auto-reconnect on packet timeout |
-| `apps/cli/src/process-manager.ts` | TypeScript | Prevents concurrent CLI instances |
-| `apps/visualizer/` | HTML/JS | Real-time diagnostic dashboard |
+### `apps/cli/src/core/` — Core Application Logic
+- **What goes here**: Production modules that form the main application
+- **Import rule**: Core modules import from other core modules via `./xxx.js`
+- **NEVER import from**: `../tools/`, `../legacy/`
+- **Entry point**: `apps/cli/src/core/index.ts`
+
+### `apps/cli/src/tools/` — Utilities and Diagnostics
+- **What goes here**: Standalone scripts, diagnostic tools, development helpers
+- **Import rule**: Tools import from core via `../core/xxx.js`
+- **Subdirectories**:
+  - `diagnostic/` — Signal generators, test bridges, stress tests, mode explorers
+  - `development/` — BLE discovery, packet analyzers, OSC splitters
+  - `hotswap/` — Multi-adapter device management (OrangePi + Windows)
+  - `opi-sniffer/` — OrangePi BLE capture and decode tools
+
+### `apps/cli/src/legacy/` — Deprecated Code
+- **What goes here**: Old scripts kept for reference only
+- **Rule**: DO NOT import from legacy in new code
+- **Current contents**: `lsl-bridge.py`, `lsl-bandpower-osc.py`, `lsl-intersync-osc.py`
+
+### `var/` — Runtime Data (gitignored)
+- **Rule**: ALL runtime output goes here, NEVER in `src/` or root
+- **Subdirectories**:
+  - `var/data/` — EEG CSV sessions (`session_<timestamp>/`)
+  - `var/logs/` — JSONL structured logs + markdown reports
+  - `var/captures/` — BLE ETL captures, sniffer dumps
+  - `var/temp/` — Temporary files, auto-cleaned periodically
+
+### `docs/` — Documentation
+- **Rule**: ALL documentation goes here, scattered `.md` files are forbidden
+- **Subdirectories**:
+  - `architecture/` — System design, audit reports
+  - `protocols/` — BLE, OSC, LSL protocol specs
+  - `research/` — Investigation notes, prototypes
+  - `ops/` — Runbooks, procedures, pairing guides
+
+### `scripts/` — Automation
+- **What goes here**: PowerShell, Python automation scripts
+- **Rule**: Scripts are called by users or CI, not imported by application code
 
 ## Development Standards
 
 ### TypeScript
 - **Strict mode enabled** (`strict: true` in tsconfig.json)
 - All functions must have explicit return types
-- No `any` types in new code (existing `any` flagged as warning)
+- No `any` types in new code
 - Use `void` operator for intentionally unawaited Promises
 
 ### Code Quality
 - **ESLint v9** with `typescript-eslint` recommended + type-aware rules
 - **Prettier** with 100 char line width, single quotes
-- Run before commit: `npx tsc --noEmit && npx eslint src/`
+- Run before commit:
+  ```bash
+  cd apps/cli
+  npm run lint
+  npm run format:fix
+  ```
 
 ### Python
 - Use `pylsl` for LSL, `numpy` for DSP, `pythonosc` for OSC
-- Python files in `apps/cli/src/` are executed by Node via `child_process.spawn`
+- Python files in `src/` are executed by Node via `child_process.spawn`
 
 ## Critical Rules
 
@@ -54,32 +137,38 @@ Headband (BLE) → CLI (TypeScript) → LSL Bridge (Python) → OSC → Visualiz
 ### Graceful Shutdown Protocol
 1. Send `0x02 GO_IDLE` to device
 2. Stop notifications
-3. Disconnect GATT
+3. Disconnect GATT (`await` the Promise!)
 4. Wait 3s for BLE stack cleanup
 5. Release process lock
+
+### File Output Rules
+- **EEG data**: `var/data/session_<timestamp>/eeg_<device_id>.csv`
+- **Logs**: `var/logs/session_<timestamp>.jsonl`
+- **Temp files**: `var/temp/` (auto-cleaned)
+- **NEVER write to**: root directory, `src/`, `node_modules/`
 
 ## Commands
 
 ```bash
 # Development
-npx tsx src/index.ts --auto --max-devices 3 --duration 60
+cd apps/cli
+npx tsx src/core/index.ts --auto --max-devices 3 --duration 60
 
 # Process management
-npx tsx src/index.ts --status
-npx tsx src/index.ts --kill-stale
-npx tsx src/index.ts --release
+npx tsx src/core/index.ts --status
+npx tsx src/core/index.ts --kill-stale
+npx tsx src/core/index.ts --release
 
 # Diagnostics
-npx tsx src/index.ts --diagnose
-npx tsx src/index.ts --diagnose-device
+npx tsx src/core/index.ts --diagnose
+npx tsx src/core/index.ts --diagnose-device
 
 # Testing
-npx tsx src/tools/stress-test.ts
+npx tsx src/tools/diagnostic/stress-test.ts
 
 # Linting
-npx tsc --noEmit
-npx eslint src/
-npx prettier --check src/
+npm run lint
+npm run format:fix
 ```
 
 ## Known Limitations
