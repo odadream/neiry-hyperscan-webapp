@@ -9,11 +9,10 @@ import { useDeviceStore } from '@/stores/deviceStore';
 import { useGateway } from '@/hooks/useGateway';
 import type { DeviceUIState } from '@/lib/protocol';
 import { Badge } from '@/components/ui/badge';
-import { Activity, Bluetooth } from 'lucide-react';
+import { Bluetooth, Activity } from 'lucide-react';
 
 export default function App() {
   const deviceIds = useDeviceStore((s) => s.deviceIds);
-  const deviceCount = useDeviceStore((s) => s.deviceCount);
   const { connected } = useGateway();
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
@@ -26,15 +25,6 @@ export default function App() {
     setImpedanceOpen(true);
   }, []);
 
-  const streamingCount = useDeviceStore((s) => {
-    let count = 0;
-    for (const id of s.deviceIds) {
-      const d = s.devices.get(id);
-      if (d?.connectionState === 'streaming') count++;
-    }
-    return count;
-  });
-
   return (
     <AppShell>
       {/* Top Bar */}
@@ -45,11 +35,6 @@ export default function App() {
             {connected ? <Bluetooth className="w-3 h-3" /> : <Activity className="w-3 h-3" />}
             {connected ? 'Gateway Online' : 'Gateway Offline'}
           </Badge>
-        </div>
-        <div className="flex items-center gap-2 text-sm text-slate-500">
-          <span>{deviceCount} devices</span>
-          <span className="text-slate-300">|</span>
-          <span>{streamingCount} streaming</span>
         </div>
       </div>
 

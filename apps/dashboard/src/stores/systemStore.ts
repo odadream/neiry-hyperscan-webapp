@@ -4,7 +4,7 @@ import type { WSMessage } from '@/lib/protocol';
 interface SystemStore {
   modules: Record<string, boolean>;
   ports: Record<string, number | string>;
-  adapters: { name: string; status: 'ok' | 'busy' | 'error' | 'offline' }[];
+  adapters: { name: string; status: 'ok' | 'idle' | 'busy' | 'error' | 'offline' }[];
   lastUpdate: number;
   handleMessage: (msg: WSMessage) => void;
 }

@@ -1,12 +1,15 @@
+import { useState } from 'react';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useSystemStore } from '@/stores/systemStore';
 import { useGateway } from '@/hooks/useGateway';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
+import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip';
 import {
   Activity, Battery, Bluetooth, BluetoothOff, Play, Square,
-  CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, Info, ScanLine
+  CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, ScanLine,
+  Eye, EyeOff, Signal
 } from 'lucide-react';
 
 interface Props {
@@ -25,9 +28,14 @@ export function Sidebar({ connected }: Props) {
   const devices = useDeviceStore((s) => s.devices);
   const system = useSystemStore();
   const { send } = useGateway();
+  const [showAllAdapters, setShowAllAdapters] = useState(false);
 
   const streamingCount = Array.from(devices.values()).filter((d) => d.connectionState === 'streaming').length;
   const connectedCount = Array.from(devices.values()).filter((d) => d.connectionState === 'connected' || d.connectionState === 'streaming').length;
+
+  const activeAdapters = system.adapters.filter((a) => a.status === 'ok' || a.status === 'idle' || a.status === 'busy');
+  const hiddenAdapterCount = system.adapters.length - activeAdapters.length;
+  const displayedAdapters = showAllAdapters ? system.adapters : activeAdapters;
 
   return (
     <aside className="w-72 bg-white border-r border-slate-200 flex flex-col shrink-0">
@@ -44,19 +52,48 @@ export function Sidebar({ connected }: Props) {
         </div>
       </div>
 
+      {/* Stats Bar */}
+      <div className="grid grid-cols-3 gap-1 p-3 border-b border-slate-200">
+        <div className="bg-slate-50 rounded border border-slate-100 p-1.5 text-center">
+          <div className="text-[9px] text-slate-400 uppercase tracking-wider flex items-center justify-center gap-1">
+            <ScanLine className="w-2.5 h-2.5" /> Discovered
+          </div>
+          <div className="text-sm font-bold text-slate-700">{deviceIds.length}</div>
+        </div>
+        <div className="bg-slate-50 rounded border border-slate-100 p-1.5 text-center">
+          <div className="text-[9px] text-slate-400 uppercase tracking-wider flex items-center justify-center gap-1">
+            <Signal className="w-2.5 h-2.5" /> Connected
+          </div>
+          <div className="text-sm font-bold text-slate-700">{connectedCount}</div>
+        </div>
+        <div className="bg-slate-50 rounded border border-slate-100 p-1.5 text-center">
+          <div className="text-[9px] text-slate-400 uppercase tracking-wider flex items-center justify-center gap-1">
+            <Activity className="w-2.5 h-2.5" /> Streaming
+          </div>
+          <div className="text-sm font-bold text-blue-600">{streamingCount}</div>
+        </div>
+      </div>
+
       {/* System Status */}
       <div className="p-3 border-b border-slate-200 space-y-2">
-        <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-          <Server className="w-3 h-3" /> System
-        </h2>
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1 cursor-help">
+              <Server className="w-3 h-3" /> System
+            </h2>
+          </TooltipTrigger>
+          <TooltipContent side="right" className="max-w-52">
+            EEG Collector reads BLE data, LSL Bridge forwards to streams, Bandpower DSP calculates frequency bands.
+          </TooltipContent>
+        </Tooltip>
         <div className="space-y-1">
           {Object.entries(system.modules).map(([name, active]) => {
-            const moduleInfo: Record<string, { label: string; icon: React.ReactNode; desc: string }> = {
-              cli: { label: 'EEG Collector', icon: <Terminal className="w-3 h-3" />, desc: 'Main CLI that reads headbands via BLE' },
-              lsl_bridge: { label: 'LSL Bridge', icon: <Link className="w-3 h-3" />, desc: 'Forwards EEG data to LSL streams' },
-              bandpower_osc: { label: 'Bandpower DSP', icon: <Zap className="w-3 h-3" />, desc: 'Calculates theta/alpha/beta/gamma and sends OSC' },
+            const moduleInfo: Record<string, { label: string; icon: React.ReactNode }> = {
+              cli: { label: 'EEG Collector', icon: <Terminal className="w-3 h-3" /> },
+              lsl_bridge: { label: 'LSL Bridge', icon: <Link className="w-3 h-3" /> },
+              bandpower_osc: { label: 'Bandpower DSP', icon: <Zap className="w-3 h-3" /> },
             };
-            const info = moduleInfo[name] || { label: name.replace(/_/g, ' '), icon: null, desc: '' };
+            const info = moduleInfo[name] || { label: name.replace(/_/g, ' '), icon: null };
             return (
               <div key={name} className={`flex items-center justify-between text-[11px] rounded px-2 py-1 border ${active ? 'bg-green-50 border-green-100' : 'bg-slate-50 border-slate-100'}`}>
                 <div className="flex items-center gap-1.5">
@@ -70,29 +107,45 @@ export function Sidebar({ connected }: Props) {
             );
           })}
         </div>
-        {Object.values(system.modules).some((v) => !v) && (
-          <div className="flex items-start gap-1 text-[9px] text-slate-400 bg-slate-50 rounded p-1.5 border border-slate-100">
-            <Info className="w-3 h-3 mt-0.5 shrink-0" />
-            <span>Stopped modules start automatically when you run the CLI.</span>
+        <div className="flex items-center gap-2 text-[10px] text-slate-500">
+          <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
+            <span className="text-slate-400">OSC </span>
+            <span className="font-mono font-semibold">{system.ports.osc}</span>
           </div>
-        )}
-        <div className="grid grid-cols-2 gap-1 text-[10px] text-slate-500">
-          <div className="bg-slate-50 rounded p-1 border border-slate-100">
-            <div className="text-slate-400">OSC</div>
-            <div className="font-mono font-semibold">{system.ports.osc}</div>
-          </div>
-          <div className="bg-slate-50 rounded p-1 border border-slate-100">
-            <div className="text-slate-400">WS</div>
-            <div className="font-mono font-semibold">{system.ports.websocket}</div>
+          <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
+            <span className="text-slate-400">WS </span>
+            <span className="font-mono font-semibold">{system.ports.websocket}</span>
           </div>
         </div>
-        {/* Bluetooth Adapters */}
-        {system.adapters.length > 0 && (
-          <div className="space-y-1.5">
-            <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-              <Usb className="w-3 h-3" /> Bluetooth Adapters
-            </div>
-            {system.adapters.map((a) => {
+      </div>
+
+      {/* Bluetooth Adapters */}
+      {system.adapters.length > 0 && (
+        <div className="p-3 border-b border-slate-200 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1 cursor-help">
+                  <Usb className="w-3 h-3" /> Bluetooth Adapters
+                </h2>
+              </TooltipTrigger>
+              <TooltipContent side="right" className="max-w-52">
+                USB Bluetooth dongles used to connect headbands. Idle = ready, Busy = in use.
+              </TooltipContent>
+            </Tooltip>
+            {hiddenAdapterCount > 0 && (
+              <button
+                onClick={() => setShowAllAdapters((v) => !v)}
+                className="text-[9px] text-slate-400 hover:text-slate-600 flex items-center gap-0.5 transition-colors"
+                title={showAllAdapters ? 'Hide offline adapters' : 'Show all adapters'}
+              >
+                {showAllAdapters ? <EyeOff className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
+                {showAllAdapters ? 'Active only' : `Show all (${system.adapters.length})`}
+              </button>
+            )}
+          </div>
+          <div className="space-y-1">
+            {displayedAdapters.map((a) => {
               const isLinux = a.name.startsWith('Linux:');
               const shortName = a.name.replace(/^(Linux|Win):/, '');
               return (
@@ -113,24 +166,20 @@ export function Sidebar({ connected }: Props) {
                 </div>
               );
             })}
-            <div className="text-[9px] text-slate-400 leading-tight">
-              Adapters are USB Bluetooth dongles used to connect headbands.
-              <span className="text-slate-300"> · </span>
-              <span className="text-green-600">idle</span> = ready,
-              <span className="text-amber-600"> busy</span> = in use
-            </div>
           </div>
-        )}
-      </div>
+          {!showAllAdapters && hiddenAdapterCount > 0 && (
+            <div className="text-[9px] text-slate-400 text-center">
+              {hiddenAdapterCount} offline adapter{hiddenAdapterCount > 1 ? 's' : ''} hidden
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Device List */}
       <div className="p-3 border-b border-slate-200 flex-1 overflow-auto">
-        <div className="flex items-center justify-between mb-2">
-          <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
-            <Radio className="w-3 h-3" /> Devices
-          </h2>
-          <Badge variant="secondary" className="text-[9px] h-4">{deviceIds.length}</Badge>
-        </div>
+        <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1 mb-2">
+          <Radio className="w-3 h-3" /> Devices
+        </h2>
         <div className="space-y-2">
           {deviceIds.length === 0 && (
             <div className="text-[11px] text-slate-400 text-center py-4">No devices detected</div>
@@ -219,14 +268,6 @@ export function Sidebar({ connected }: Props) {
           >
             <ScanLine className="w-3 h-3" /> Scan / Restart
           </Button>
-        </div>
-        <div className="text-[9px] text-slate-400 leading-tight">
-          Start/Stop controls streaming (sending EEG data).
-          Release disconnects devices. Pair prepares new devices for first connection.
-        </div>
-        <div className="flex items-center justify-between text-[10px] text-slate-500">
-          <span>{connectedCount} connected</span>
-          <span>{streamingCount} streaming</span>
         </div>
       </div>
     </aside>
