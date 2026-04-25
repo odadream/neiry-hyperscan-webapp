@@ -52,6 +52,14 @@ P6.3 Error recovery: 0-services| [x] | Root cause identified: paired elsewhere. 
 P6.4 Cross-platform: macOS/Linux | [?] | OrangePi (Linux) works via bleak. macOS untested. | No Mac hardware | -
 P6.5 SDK .NET interface | [!] | `CapsuleClient.dll` is .NET assembly. `ctypes` fails. Need `pythonnet`. | Low priority | -
 
+## Deferred / Tickets
+
+- **Adapter physical presence vs registry state**
+  - `hotswap.py status` (and therefore Dashboard) lists 6 adapters, but only the built-in Intel is actually physically present/functional.
+  - rtl54, rtl53, asus — Code 31 or physically unplugged, yet still appear in the adapter registry.
+  - **Action needed:** Filter adapters by real USB/PCI presence (e.g., Windows `devcon`, `Get-PnpDevice`, or `hciconfig` on Linux) before reporting to the Dashboard.
+  - **Impact:** Reduces noise in adapter list; makes "active only" filter actually useful.
+
 ---
 
 *Updated: 2026-04-25*
