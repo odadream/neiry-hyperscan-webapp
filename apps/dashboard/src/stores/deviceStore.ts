@@ -49,7 +49,6 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
       set({ syncPairs: msg.pairs });
       return;
     }
-
     set((state) => {
       const next = new Map(state.devices);
       let deviceChanged = false;

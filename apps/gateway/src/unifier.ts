@@ -204,6 +204,7 @@ export class Unifier {
     if (!dev) {
       dev = this.createDeviceState(deviceId);
       this.devices.set(deviceId, dev);
+      this.broadcastDeviceInfo(dev);
     }
     if (!dev.bandpower) dev.bandpower = { theta: 0, alpha: 0, beta: 0, gamma: 0 };
     (dev.bandpower as Record<string, number>)[band] = value;
