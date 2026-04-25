@@ -22,6 +22,8 @@ export class CommandExecutor {
         return this.startCLI();
       case 'stop_all':
         return this.stopCLI();
+      case 'scan':
+        return this.scanRestart();
       case 'release':
         return this.releaseDevices();
       case 'pair_mode':
@@ -92,6 +94,16 @@ export class CommandExecutor {
         return { success: false, message: `Failed to stop CLI: ${forceErr}` };
       }
     }
+  }
+
+  private async scanRestart(): Promise<CommandResult> {
+    const pid = this.getCLIPid();
+    if (pid) {
+      console.log('[Command] Restarting CLI for fresh BLE scan...');
+      this.stopCLI();
+      await new Promise((r) => setTimeout(r, 3000));
+    }
+    return this.startCLI();
   }
 
   private releaseDevices(): CommandResult {

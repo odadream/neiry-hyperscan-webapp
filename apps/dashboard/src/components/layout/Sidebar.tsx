@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { Progress } from '@/components/ui/progress';
 import {
   Activity, Battery, Bluetooth, BluetoothOff, Play, Square,
-  CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, Info
+  CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, Info, ScanLine
 } from 'lucide-react';
 
 interface Props {
@@ -208,6 +208,16 @@ export function Sidebar({ connected }: Props) {
             title="Put devices in Bluetooth pairing mode"
           >
             <Cable className="w-3 h-3" /> Pair
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            className="h-7 text-[10px] gap-1 col-span-2"
+            onClick={() => send({ type: 'command', action: 'scan' })}
+            disabled={!connected}
+            title="Restart CLI and scan for newly powered-on devices"
+          >
+            <ScanLine className="w-3 h-3" /> Scan / Restart
           </Button>
         </div>
         <div className="text-[9px] text-slate-400 leading-tight">
