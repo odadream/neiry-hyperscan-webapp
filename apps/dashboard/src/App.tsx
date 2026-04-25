@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { Toaster } from 'sonner';
 import { AppShell } from '@/components/layout/AppShell';
 import DevicePanel from '@/components/device/DevicePanel';
 import { SyncHeatmap } from '@/components/charts/SyncHeatmap';
@@ -95,6 +96,7 @@ export default function App() {
         open={impedanceOpen}
         onOpenChange={setImpedanceOpen}
       />
+      <Toaster position="bottom-right" richColors />
     </AppShell>
   );
 }

@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { toast } from 'sonner';
 import { useGateway } from '@/hooks/useGateway';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useSystemStore } from '@/stores/systemStore';
@@ -17,6 +18,15 @@ export function AppShell({ children }: Props) {
     const unsub = subscribe((msg) => {
       handleDeviceMessage(msg);
       handleSystemMessage(msg);
+
+      if (msg.type === 'command.ack') {
+        const ack = msg as { action: string; status: string; message: string };
+        if (ack.status === 'success') {
+          toast.success(ack.message, { description: `Command: ${ack.action}` });
+        } else {
+          toast.error(ack.message, { description: `Command: ${ack.action}` });
+        }
+      }
     });
     return unsub;
   }, [subscribe, handleDeviceMessage, handleSystemMessage]);

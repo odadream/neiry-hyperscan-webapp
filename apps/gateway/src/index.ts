@@ -6,6 +6,7 @@ import { OSCListener } from './osc-listener.js';
 import { GatewayWebSocketServer } from './websocket-server.js';
 import { SystemMonitor } from './system-monitor.js';
 import { Unifier } from './unifier.js';
+import { CommandExecutor } from './command-executor.js';
 
 const WS_PORT = Number(process.env.GATEWAY_WS_PORT) || 8081;
 const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
@@ -21,8 +22,11 @@ async function main() {
   const wss = new GatewayWebSocketServer(WS_PORT);
   wss.start();
 
+  // Command executor — handles dashboard control buttons
+  const executor = new CommandExecutor();
+
   // Unifier — merges all data sources
-  const unifier = new Unifier(wss);
+  const unifier = new Unifier(wss, executor);
   unifier.start();
 
   // Forward commands from dashboard

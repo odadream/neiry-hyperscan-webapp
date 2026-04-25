@@ -71,13 +71,13 @@ export class GatewayWebSocketServer {
     }
   }
 
-  private handleCommand(msg: WSMessage, ws: WebSocket): void {
+  private async handleCommand(msg: WSMessage, ws: WebSocket): Promise<void> {
     if (msg.type === 'command') {
       console.log('[WS] Received command:', msg);
       // Commands are forwarded to the unifier for processing
-      this.onCommand?.(msg);
+      await this.onCommand?.(msg);
     }
   }
 
-  onCommand?: (msg: WSMessage) => void;
+  onCommand?: (msg: WSMessage) => void | Promise<void>;
 }

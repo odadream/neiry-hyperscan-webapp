@@ -4,6 +4,7 @@ import type { EEGSample } from './downsampler.js';
 import type { OSCMessage } from './osc-listener.js';
 import type { SystemStatus } from './system-monitor.js';
 import type { GatewayWebSocketServer, WSMessage } from './websocket-server.js';
+import { CommandExecutor } from './command-executor.js';
 import { DEVICE_REGISTRY, DEVICE_SERIALS } from 'neiry-ble-core';
 
 export interface DeviceState {
@@ -46,7 +47,7 @@ export class Unifier {
   private systemStatus: SystemStatus | null = null;
   private eegFlushInterval?: ReturnType<typeof setInterval>;
 
-  constructor(private wss: GatewayWebSocketServer) {}
+  constructor(private wss: GatewayWebSocketServer, private executor: CommandExecutor) {}
 
   start(): void {
     // Flush EEG buffers every 100ms (50 Hz batches)
@@ -147,14 +148,17 @@ export class Unifier {
   }
 
   // --- Commands from dashboard ---
-  onCommand(msg: WSMessage): void {
+  async onCommand(msg: WSMessage): Promise<void> {
     console.log('[Unifier] Command received:', msg);
-    // TODO: Phase 4 — forward to CLI via process spawn or IPC
+    const action = (msg as Record<string, unknown>).action as string;
+    const deviceId = (msg as Record<string, unknown>).deviceId as string | undefined;
+
+    const result = await this.executor.execute(action, deviceId);
     this.wss.broadcast({
       type: 'command.ack',
-      action: msg.action as string,
-      status: 'pending',
-      message: 'Command forwarding not yet implemented',
+      action,
+      status: result.success ? 'success' : 'error',
+      message: result.message,
     });
   }
 
