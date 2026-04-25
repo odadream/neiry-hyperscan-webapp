@@ -40,7 +40,7 @@ async function verify() {
         
         console.log('\\n✓✓✓ Headband 822204 FULLY WORKING ✓✓✓');
     } catch (e) {
-        console.error('✗ Error:', e.message);
+        console.error('✗ Error:', e instanceof Error ? e.message : String(e));
     }
     
     await server.disconnect();
