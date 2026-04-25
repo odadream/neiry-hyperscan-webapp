@@ -190,6 +190,7 @@ export class Unifier {
     if (!dev) {
       dev = this.createDeviceState(deviceId);
       this.devices.set(deviceId, dev);
+      this.broadcastDeviceInfo(dev);
     }
     Object.assign(dev, patch);
   }
