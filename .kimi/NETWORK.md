@@ -1,7 +1,14 @@
 # Network Infrastructure — MikroTik hAP lite
 
 > Lab network backbone device. Provides internet uplink via WiFi station mode and LAN connectivity for development hosts.
-> Updated: 2026-04-23
+> Updated: 2026-04-25
+
+## Network History
+
+| Date | WAN Network | WAN IP | LAN IP | Notes |
+|------|-------------|--------|--------|-------|
+| 2026-04-25 | ICC_WiFi | 10.60.44.38/16 | 10.146.185.49 (PC via LAN) | Captive portal, auth pending |
+| 2026-04-23 | Hotel_ZuL | 192.168.11.214/23 | 192.168.88.10 (PC via LAN) | Original config |
 
 ---
 
@@ -74,7 +81,25 @@
 
 ## Network Configuration
 
-### WiFi (wlan1)
+### WiFi (wlan1) — CURRENT: ICC_WiFi
+
+| Field | Value |
+|-------|-------|
+| mode | station |
+| ssid | ICC_WiFi |
+| bssid | 04:18:D6:82:F2:E3 |
+| frequency | 2462 MHz (channel 11) |
+| band | 2ghz-onlyn |
+| channel-width | 20mhz |
+| security-profile | default (open/none) |
+| tx-power | 18 dBm |
+| signal-strength | -51 dBm |
+| rx-rate | 144.4 Mbps |
+| tx-rate | 1 Mbps |
+| status | connected-to-ess |
+| WAN IP | 10.60.44.38/16 (DHCP) |
+
+### WiFi (wlan1) — PREVIOUS: Hotel_ZuL
 
 | Field | Value |
 |-------|-------|
@@ -90,13 +115,16 @@
 | rx-rate | 130 Mbps |
 | tx-rate | 115.5 Mbps |
 | status | connected-to-ess |
+| WAN IP | 192.168.11.214/23 (DHCP) |
 
 ### IP Addresses
 
 | Address | Interface | Role |
 |---------|-----------|------|
 | 192.168.88.1/24 | bridge | LAN gateway |
-| 192.168.11.214/23 (DHCP) | wlan1 | WAN via Hotel_ZuL |
+| 10.60.44.38/16 (DHCP) | wlan1 | WAN via ICC_WiFi |
+
+**Previous:** 192.168.11.214/23 (DHCP) via Hotel_ZuL
 
 ### DHCP
 
@@ -109,9 +137,11 @@
 
 | DST-ADDRESS | Gateway | Status |
 |-------------|---------|--------|
-| 0.0.0.0/0 | 192.168.10.1 | active (via wlan1) |
+| 0.0.0.0/0 | 10.60.0.1 | active (via wlan1) |
 | 192.168.88.0/24 | bridge | connected |
-| 192.168.10.0/23 | wlan1 | connected |
+| 10.60.0.0/16 | wlan1 | connected |
+
+**Previous (Hotel_ZuL):** Gateway 192.168.10.1, network 192.168.10.0/23
 
 ### Firewall
 
@@ -218,6 +248,13 @@ ssh admin@192.168.88.1
 
 Switch the router to a different WiFi network (e.g., when moving to a new location).
 
+### Known Networks
+
+| Network | Type | Auth | Notes |
+|---------|------|------|-------|
+| ICC_WiFi | Open | None | Captive portal (SMS), 5GHz/2.4GHz, current |
+| Hotel_ZuL | Open | None | Captive portal, 2.4GHz only, previous |
+
 ### Method 1: Via SSH (Fastest)
 
 ```bash
@@ -243,6 +280,24 @@ ssh -i ~/.ssh/id_rsa_mikrotik admin@192.168.88.1
 /interface wireless scan wlan1
 # Note the frequency of your network, then:
 /interface wireless set wlan1 frequency=2437
+```
+
+### Switch to ICC_WiFi (from Hotel_ZuL or other)
+
+```bash
+ssh -i ~/.ssh/id_rsa_mikrotik admin@192.168.88.1
+/interface wireless set wlan1 ssid="ICC_WiFi" mode=station band=2ghz-onlyn channel-width=20mhz security-profile=default
+/interface wireless monitor wlan1 once
+/ip dhcp-client print
+```
+
+### Switch to Hotel_ZuL (from ICC_WiFi or other)
+
+```bash
+ssh -i ~/.ssh/id_rsa_mikrotik admin@192.168.88.1
+/interface wireless set wlan1 ssid="Hotel_ZuL" mode=station band=2ghz-onlyn channel-width=20mhz frequency=2452 security-profile=default
+/interface wireless monitor wlan1 once
+/ip dhcp-client print
 ```
 
 ### Method 2: Via Winbox (GUI)
@@ -450,8 +505,11 @@ The reset button is located on the front panel, labeled **RES**. It is a small r
 
 | Device | IP | MAC | Interface | Role | Status |
 |--------|-----|-----|-----------|------|--------|
-| PC-Admin | 192.168.88.10 | F0:2F:74:49:29:BE | ether4 | Primary management host | ✅ Static DHCP |
+| PC-Admin (WiFi) | 10.60.43.231 | BC:17:B8:7A:E6:DA | wlan (Intel AX201) | Primary management host | ✅ ICC_WiFi |
+| PC-Admin (LAN) | 10.146.185.49 | F0:2F:74:49:29:BE | ether4 | Primary management host | ✅ DHCP from router |
 | OrangePi-BLE | 192.168.88.20 | 02:00:BB:C9:D7:1D | ether3 | BLE sniffer / Linux host | ✅ Static DHCP |
+
+**Note:** When router WAN is on ICC_WiFi, LAN devices may receive IPs from 10.146.185.x range instead of 192.168.88.x depending on DHCP server configuration.
 
 ---
 

@@ -1,7 +1,7 @@
 {
   "name": "neiry-hyperscan",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Neiry hyperscanning system: BLE multi-device EEG collection → LSL → media control",
   "workspaces": [
     "packages/*",
@@ -10,12 +10,15 @@
   "scripts": {
     "build:core": "cd packages/neiry-ble-core && npm run build",
     "dev:dashboard": "cd apps/dashboard && npm run dev",
+    "dev:dashboard-v2": "concurrently \"npm run dev:gateway\" \"npm run dev:dashboard\"",
     "dev:cli": "cd apps/cli && npm run dev",
-    "dev:gateway": "cd apps/gateway && python src/main.py",
+    "dev:gateway": "cd apps/gateway && npm run dev",
     "build:dashboard": "cd apps/dashboard && npm run build",
     "build:cli": "cd apps/cli && npm run build",
+    "build:gateway": "cd apps/gateway && npm run build",
     "test": "echo 'Run tests in individual workspaces'"
   },
-  "devDependencies": {},
-  "dependencies": {}
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  }
 }

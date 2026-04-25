@@ -1,0 +1,90 @@
+import { useEffect, useRef, useState, useCallback } from 'react';
+import type { WSMessage } from '@/lib/protocol';
+
+const WS_URL = import.meta.env.VITE_GATEWAY_WS_URL || 'ws://localhost:8081';
+const RECONNECT_BASE_MS = 1000;
+const RECONNECT_MAX_MS = 30000;
+
+export function useGateway() {
+  const wsRef = useRef<WebSocket | null>(null);
+  const [connected, setConnected] = useState(false);
+  const [lastMessage, setLastMessage] = useState<WSMessage | null>(null);
+  const reconnectAttempt = useRef(0);
+  const reconnectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handlersRef = useRef<Set<(msg: WSMessage) => void>>(new Set());
+
+  const connect = useCallback(() => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) return;
+    if (wsRef.current?.readyState === WebSocket.CONNECTING) return;
+
+    try {
+      const ws = new WebSocket(WS_URL);
+      wsRef.current = ws;
+
+      ws.onopen = () => {
+        console.log('[Gateway] Connected');
+        setConnected(true);
+        reconnectAttempt.current = 0;
+      };
+
+      ws.onmessage = (event) => {
+        try {
+          const msg = JSON.parse(event.data) as WSMessage;
+          setLastMessage(msg);
+          for (const h of handlersRef.current) {
+            try { h(msg); } catch { /* ignore */ }
+          }
+        } catch (err) {
+          console.error('[Gateway] Parse error:', err);
+        }
+      };
+
+      ws.onclose = () => {
+        console.log('[Gateway] Disconnected');
+        setConnected(false);
+        wsRef.current = null;
+        // Schedule reconnect
+        const delay = Math.min(RECONNECT_BASE_MS * Math.pow(2, reconnectAttempt.current), RECONNECT_MAX_MS);
+        reconnectAttempt.current++;
+        reconnectTimer.current = setTimeout(connect, delay);
+      };
+
+      ws.onerror = (err) => {
+        console.error('[Gateway] WS error:', err);
+      };
+    } catch (err) {
+      console.error('[Gateway] Connection error:', err);
+    }
+  }, []);
+
+  const disconnect = useCallback(() => {
+    if (reconnectTimer.current) {
+      clearTimeout(reconnectTimer.current);
+      reconnectTimer.current = null;
+    }
+    reconnectAttempt.current = Infinity; // prevent auto-reconnect
+    wsRef.current?.close();
+    wsRef.current = null;
+    setConnected(false);
+  }, []);
+
+  const send = useCallback((msg: object) => {
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(msg));
+    }
+  }, []);
+
+  const subscribe = useCallback((handler: (msg: WSMessage) => void) => {
+    handlersRef.current.add(handler);
+    return () => { handlersRef.current.delete(handler); };
+  }, []);
+
+  useEffect(() => {
+    connect();
+    return () => {
+      disconnect();
+    };
+  }, [connect, disconnect]);
+
+  return { connected, lastMessage, send, subscribe, connect, disconnect };
+}
