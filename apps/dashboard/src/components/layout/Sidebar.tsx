@@ -69,21 +69,39 @@ export function Sidebar({ connected }: Props) {
             <div className="font-mono font-semibold">{system.ports.websocket}</div>
           </div>
         </div>
+        {/* Bluetooth Adapters */}
         {system.adapters.length > 0 && (
-          <div className="space-y-1">
-            {system.adapters.map((a) => (
-              <div key={a.name} className="flex items-center gap-1 text-[10px]">
-                <Usb className="w-3 h-3 text-slate-400" />
-                <span className="text-slate-600">{a.name}</span>
-                <Badge variant="outline" className={`text-[9px] h-4 ${
-                  a.status === 'ok' || a.status === 'idle' ? 'text-green-600 border-green-300' :
-                  a.status === 'busy' ? 'text-amber-600 border-amber-300' :
-                  'text-red-600 border-red-300'
-                }`}>
-                  {a.status}
-                </Badge>
-              </div>
-            ))}
+          <div className="space-y-1.5">
+            <div className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1">
+              <Usb className="w-3 h-3" /> Bluetooth Adapters
+            </div>
+            {system.adapters.map((a) => {
+              const isLinux = a.name.startsWith('Linux:');
+              const shortName = a.name.replace(/^(Linux|Win):/, '');
+              return (
+                <div key={a.name} className="flex items-center justify-between bg-slate-50 rounded px-2 py-1 border border-slate-100">
+                  <div className="flex items-center gap-1.5">
+                    <span className={`text-[9px] px-1 rounded ${isLinux ? 'bg-orange-100 text-orange-700' : 'bg-blue-100 text-blue-700'}`}>
+                      {isLinux ? 'Pi' : 'PC'}
+                    </span>
+                    <span className="text-[10px] text-slate-700 font-mono">{shortName}</span>
+                  </div>
+                  <Badge variant="outline" className={`text-[9px] h-4 ${
+                    a.status === 'ok' || a.status === 'idle' ? 'text-green-600 border-green-300' :
+                    a.status === 'busy' ? 'text-amber-600 border-amber-300' :
+                    'text-red-600 border-red-300'
+                  }`}>
+                    {a.status}
+                  </Badge>
+                </div>
+              );
+            })}
+            <div className="text-[9px] text-slate-400 leading-tight">
+              Adapters are USB Bluetooth dongles used to connect headbands.
+              <span className="text-slate-300"> · </span>
+              <span className="text-green-600">idle</span> = ready,
+              <span className="text-amber-600"> busy</span> = in use
+            </div>
           </div>
         )}
       </div>
