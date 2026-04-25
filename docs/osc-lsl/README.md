@@ -2,6 +2,7 @@
 
 > Полная документация по потоковой передаче данных в проекте Neiry Hyperscan WebApp.
 > Covers OSC output, LSL streaming, data flow, integration with TouchDesigner and other software.
+> **Version:** 2026-04-25 (post-restructure)
 
 ---
 
@@ -46,8 +47,8 @@
 │                         NEIRY HYPERSCAN — DATA FLOW                         │
 ├─────────────────────────────────────────────────────────────────────────────┤
 │                                                                             │
-│  [Headband Pro] ──BLE──► [CLI/index.ts] ──JSON──► [lsl-bridge.py]         │
-│       (250Hz)              (webbluetooth)            (pylsl)                │
+│  [Headband Pro] ──BLE──► [CLI/core/index.ts] ──JSON──► [lsl-bridge.py]    │
+│       (250Hz)              (webbluetooth/SimpleBLE)      (pylsl)            │
 │                              │                         │                    │
 │                              │                         ▼                    │
 │                              │                    [LSL Network]             │
@@ -55,7 +56,7 @@
 │                              │                         │                    │
 │                              ▼                         ▼                    │
 │                        [CSV files]               [lsl-bandpower-osc.py]     │
-│                        (./data/)                      (DSP + FFT)           │
+│                        (var/data/)                    (DSP + FFT)           │
 │                              │                         │                    │
 │                              │                         ▼                    │
 │                              │                    [OSC UDP]                  │
@@ -125,13 +126,15 @@ Raw EEG (250 Hz, 4 ch) ──► LSL Stream ──► Band Power Processor
 
 ### 2.3 LSL Files Reference
 
-| File | Path | Purpose | Language |
-|------|------|---------|----------|
-| `lsl-bridge.py` | `apps/cli/src/lsl-bridge.py` | Receives JSON via stdin, pushes to LSL outlets | Python |
-| `lsl-exporter.ts` | `apps/cli/src/lsl-exporter.ts` | Spawns bridge, sends JSON commands | TypeScript |
-| `lsl-bandpower-osc.py` | `apps/cli/src/tools/lsl-bandpower-osc.py` | Reads LSL → FFT band powers → OSC | Python |
-| `lsl-intersync-osc.py` | `apps/cli/src/tools/lsl-intersync-osc.py` | Reads LSL → sync metrics → OSC | Python |
-| `lsl-simulator.py` | `apps/visualizer/src/lsl-simulator.py` | Generates fake LSL EEG streams | Python |
+| File | Path | Purpose | Language | Status |
+|------|------|---------|----------|--------|
+| `lsl-bridge.py` | `apps/cli/src/legacy/lsl-bridge.py` | Receives JSON via stdin, pushes to LSL outlets | Python | ⚠️ Legacy — use `lsl-bridge-with-dsp.py` or `lsl-exporter.ts` |
+| `lsl-exporter.ts` | `apps/cli/src/core/lsl-exporter.ts` | Spawns bridge, sends JSON commands | TypeScript | ✅ Active |
+| `lsl-bandpower-osc.py` | `apps/cli/src/legacy/lsl-bandpower-osc.py` | Reads LSL → FFT band powers → OSC | Python | ⚠️ Legacy — see `tools/development/` for current scripts |
+| `lsl-intersync-osc.py` | `apps/cli/src/legacy/lsl-intersync-osc.py` | Reads LSL → sync metrics → OSC | Python | ⚠️ Legacy |
+| `lsl-simulator.py` | `apps/visualizer/src/lsl-simulator.py` | Generates fake LSL EEG streams | Python | ✅ Active |
+
+> **Note:** After monorepo restructure, core modules live in `apps/cli/src/core/` and tools in `apps/cli/src/tools/`. Legacy scripts remain in `apps/cli/src/legacy/` for reference.
 
 ### 2.4 LSL Stream Format
 
@@ -226,13 +229,14 @@ LSL Stream (250 Hz raw) ──► DSP Processor ──► OSC (10-30 Hz features
 
 ### 3.3 OSC Files Reference
 
-| File | Path | Purpose | Language |
-|------|------|---------|----------|
-| `osc-battery.ts` | `apps/cli/src/osc-battery.ts` | Sends battery/status via raw UDP OSC | TypeScript |
-| `lsl-bandpower-osc.py` | `apps/cli/src/tools/lsl-bandpower-osc.py` | LSL → band powers → OSC | Python |
-| `lsl-intersync-osc.py` | `apps/cli/src/tools/lsl-intersync-osc.py` | LSL → sync metrics → OSC | Python |
-| `osc-splitter.py` | `apps/cli/src/tools/osc-splitter.py` | UDP OSC forwarder (1→N) | Python |
-| `osc-bridge.py` | `apps/visualizer/src/osc-bridge.py` | OSC → WebSocket JSON bridge | Python |
+| File | Path | Purpose | Language | Status |
+|------|------|---------|----------|--------|
+| `osc-battery.ts` | `apps/cli/src/core/osc-battery.ts` | Sends battery/status via raw UDP OSC | TypeScript | ✅ Active |
+| `lsl-bandpower-osc.py` | `apps/cli/src/legacy/lsl-bandpower-osc.py` | LSL → band powers → OSC | Python | ⚠️ Legacy |
+| `lsl-intersync-osc.py` | `apps/cli/src/legacy/lsl-intersync-osc.py` | LSL → sync metrics → OSC | Python | ⚠️ Legacy |
+| `osc-splitter.py` | `apps/cli/src/tools/development/osc-splitter.py` | UDP OSC forwarder (1→N) | Python | ✅ Active |
+| `osc-bridge.py` | `apps/visualizer/src/osc-bridge.py` | OSC → WebSocket JSON bridge | Python | ✅ Active |
+| `demo-generator.py` | `apps/visualizer/src/demo-generator.py` | Direct WebSocket demo data | Python | ⚠️ Deprecated — use launcher or lsl-simulator |
 
 ### 3.4 OSC Address Reference
 
@@ -240,10 +244,10 @@ LSL Stream (250 Hz raw) ──► DSP Processor ──► OSC (10-30 Hz features
 
 | Address Pattern | Example | Value Range | Rate |
 |-----------------|---------|-------------|------|
-| `/neiry/<device_id>/theta` | `/neiry/e4511c/theta` | 0.0 – 1.0 | 30 Hz |
-| `/neiry/<device_id>/alpha` | `/neiry/e4511c/alpha` | 0.0 – 1.0 | 30 Hz |
-| `/neiry/<device_id>/beta` | `/neiry/e4511c/beta` | 0.0 – 1.0 | 30 Hz |
-| `/neiry/<device_id>/gamma` | `/neiry/e4511c/gamma` | 0.0 – 1.0 | 30 Hz |
+| `/neiry/<device_id>/theta` | `/neiry/df3461/theta` | 0.0 – 1.0 | 30 Hz |
+| `/neiry/<device_id>/alpha` | `/neiry/df3461/alpha` | 0.0 – 1.0 | 30 Hz |
+| `/neiry/<device_id>/beta` | `/neiry/df3461/beta` | 0.0 – 1.0 | 30 Hz |
+| `/neiry/<device_id>/gamma` | `/neiry/df3461/gamma` | 0.0 – 1.0 | 30 Hz |
 | `/neiry/all/theta` | `/neiry/all/theta` | 0.0 – 1.0 (avg) | 30 Hz |
 | `/neiry/all/alpha` | `/neiry/all/alpha` | 0.0 – 1.0 (avg) | 30 Hz |
 | `/neiry/all/beta` | `/neiry/all/beta` | 0.0 – 1.0 (avg) | 30 Hz |
@@ -303,27 +307,28 @@ Example: MAC `fc:e3:27:df:34:61` → device_id `df3461`
 
 **Prerequisites:**
 - Headband Pro powered on and paired
-- Capsule SDK or webbluetooth available
+- webbluetooth/SimpleBLE available (Node.js)
 - Python dependencies: `pylsl`, `pythonosc`, `numpy`, `scipy`, `websockets`
 
-**Terminal 1 — CLI (BLE → LSL):**
+**Terminal 1 — CLI (BLE → LSL + CSV):**
 ```bash
-npx tsx apps/cli/src/index.ts --auto --max-devices 2 --duration 0
+cd apps/cli
+npx tsx src/core/index.ts --auto --max-devices 2 --duration 0
 ```
 
 **Terminal 2 — OSC Splitter (optional, for multiple consumers):**
 ```bash
-python apps/cli/src/tools/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
+python apps/cli/src/tools/development/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
 ```
 
 **Terminal 3 — Band Power (LSL → OSC):**
 ```bash
-python apps/cli/src/tools/lsl-bandpower-osc.py --osc-port 7002
+python apps/cli/src/legacy/lsl-bandpower-osc.py --osc-port 7002
 ```
 
 **Terminal 4 — Inter-Sync (LSL → OSC, needs ≥2 devices):**
 ```bash
-python apps/cli/src/tools/lsl-intersync-osc.py --osc-port 7002
+python apps/cli/src/legacy/lsl-intersync-osc.py --osc-port 7002
 ```
 
 **Terminal 5 — OSC Bridge (OSC → WebSocket, for web visualizer):**
@@ -342,7 +347,7 @@ Test the full pipeline without real hardware:
 
 ```bash
 # One command starts everything
-python pipeline-launcher.py --mode sim --devices 3
+python scripts/pipeline-launcher.py --mode sim --devices 3
 ```
 
 Or manually:
@@ -352,10 +357,10 @@ Or manually:
 python apps/visualizer/src/lsl-simulator.py
 
 # Terminal 2 — Band power
-python apps/cli/src/tools/lsl-bandpower-osc.py --osc-port 7002
+python apps/cli/src/legacy/lsl-bandpower-osc.py --osc-port 7002
 
 # Terminal 3 — Inter-sync
-python apps/cli/src/tools/lsl-intersync-osc.py --osc-port 7002
+python apps/cli/src/legacy/lsl-intersync-osc.py --osc-port 7002
 
 # Terminal 4 — OSC Bridge
 python apps/visualizer/src/osc-bridge.py --osc-port 7002 --ws-port 8080
@@ -426,7 +431,7 @@ Since UDP ports cannot be shared, use the splitter when running both the web vis
 
 ```bash
 # Splitter receives on 7002, forwards to 7000 (bridge) and 7003 (TD)
-python apps/cli/src/tools/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
+python apps/cli/src/tools/development/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
 ```
 
 **Architecture with splitter:**
@@ -499,7 +504,7 @@ Use **Select CHOP** with patterns like `neiry_*_alpha` to select specific bands 
 ### 6.1 Band Power Parameters
 
 ```bash
-python lsl-bandpower-osc.py \
+python apps/cli/src/legacy/lsl-bandpower-osc.py \
   --osc-host 127.0.0.1 \
   --osc-port 7002 \
   --bands theta alpha beta gamma \
@@ -519,7 +524,7 @@ python lsl-bandpower-osc.py \
 ### 6.2 Inter-Sync Parameters
 
 ```bash
-python lsl-intersync-osc.py \
+python apps/cli/src/legacy/lsl-intersync-osc.py \
   --osc-host 127.0.0.1 \
   --osc-port 7002 \
   --metrics wpli plv coh \
@@ -549,13 +554,13 @@ Default port assignments (after audit fix):
 To change ports, update all components consistently:
 ```bash
 # Sender
-python lsl-bandpower-osc.py --osc-port 7005
+python apps/cli/src/legacy/lsl-bandpower-osc.py --osc-port 7005
 
 # Splitter
-python osc-splitter.py --listen-port 7005 --forward 127.0.0.1:7006 127.0.0.1:7007
+python apps/cli/src/tools/development/osc-splitter.py --listen-port 7005 --forward 127.0.0.1:7006 127.0.0.1:7007
 
 # Bridge
-python osc-bridge.py --osc-port 7006
+python apps/visualizer/src/osc-bridge.py --osc-port 7006
 
 # TouchDesigner OSC In CHOP: Network Port = 7007
 ```
@@ -603,32 +608,35 @@ while ($true) {
 
 ### LSL-Related Files
 
-| # | File | Path | Lines | Description |
-|---|------|------|-------|-------------|
-| 1 | `lsl-bridge.py` | `apps/cli/src/` | 149 | JSON stdin → pylsl StreamOutlet |
-| 2 | `lsl-exporter.ts` | `apps/cli/src/` | 162 | TypeScript wrapper, spawns bridge |
-| 3 | `lsl-bandpower-osc.py` | `apps/cli/src/tools/` | 464 | LSL inlet → FFT → OSC |
-| 4 | `lsl-intersync-osc.py` | `apps/cli/src/tools/` | 561 | LSL inlet → sync metrics → OSC |
-| 5 | `lsl-simulator.py` | `apps/visualizer/src/` | 96 | Fake EEG LSL streams |
+| # | File | Path | Description | Status |
+|---|------|------|-------------|--------|
+| 1 | `lsl-bridge.py` | `apps/cli/src/legacy/` | JSON stdin → pylsl StreamOutlet | ⚠️ Legacy |
+| 2 | `lsl-bridge-with-dsp.py` | `apps/cli/src/core/` | JSON stdin → pylsl with optional DSP | ✅ Active |
+| 3 | `lsl-exporter.ts` | `apps/cli/src/core/` | TypeScript wrapper, spawns bridge | ✅ Active |
+| 4 | `lsl-bandpower-osc.py` | `apps/cli/src/legacy/` | LSL inlet → FFT → OSC | ⚠️ Legacy |
+| 5 | `lsl-intersync-osc.py` | `apps/cli/src/legacy/` | LSL inlet → sync metrics → OSC | ⚠️ Legacy |
+| 6 | `lsl-simulator.py` | `apps/visualizer/src/` | Fake EEG LSL streams | ✅ Active |
 
 ### OSC-Related Files
 
-| # | File | Path | Lines | Description |
-|---|------|------|-------|-------------|
-| 1 | `osc-battery.ts` | `apps/cli/src/` | 99 | Raw UDP battery/status sender |
-| 2 | `osc-splitter.py` | `apps/cli/src/tools/` | 170 | UDP OSC 1→N forwarder |
-| 3 | `osc-bridge.py` | `apps/visualizer/src/` | 119 | OSC → WebSocket JSON bridge |
-| 4 | `demo-generator.py` | `apps/visualizer/src/` | 54 | Direct WebSocket demo data |
+| # | File | Path | Description | Status |
+|---|------|------|-------------|--------|
+| 1 | `osc-battery.ts` | `apps/cli/src/core/` | Raw UDP battery/status sender | ✅ Active |
+| 2 | `osc-splitter.py` | `apps/cli/src/tools/development/` | UDP OSC 1→N forwarder | ✅ Active |
+| 3 | `osc-bridge.py` | `apps/visualizer/src/` | OSC → WebSocket JSON bridge | ✅ Active |
+| 4 | `demo-generator.py` | `apps/visualizer/src/` | Direct WebSocket demo data | ⚠️ Deprecated |
 
 ### Core Streaming Files
 
-| # | File | Path | Lines | Description |
-|---|------|------|-------|-------------|
-| 1 | `index.ts` | `apps/cli/src/` | 511 | Main CLI entry point |
-| 2 | `eeg-collector.ts` | `apps/cli/src/` | 193 | CSV + LSL data collection |
-| 3 | `device-manager.ts` | `apps/cli/src/` | ~600 | BLE GATT operations |
-| 4 | `connection-orchestrator.ts` | `apps/cli/src/` | ~300 | Multi-device connection |
-| 5 | `pipeline-launcher.py` | Root | 265 | Unified pipeline launcher |
+| # | File | Path | Description |
+|---|------|------|-------------|
+| 1 | `index.ts` | `apps/cli/src/core/` | Main CLI entry point |
+| 2 | `eeg-collector.ts` | `apps/cli/src/core/` | CSV + LSL data collection |
+| 3 | `device-manager.ts` | `apps/cli/src/core/` | BLE GATT operations |
+| 4 | `connection-orchestrator.ts` | `apps/cli/src/core/` | Multi-device connection |
+| 5 | `connection-watchdog.ts` | `apps/cli/src/core/` | Connection health monitoring |
+| 6 | `process-manager.ts` | `apps/cli/src/core/` | Process lock and lifecycle |
+| 7 | `pipeline-launcher.py` | `scripts/` | Unified pipeline launcher |
 
 ### Protocol / Types
 
@@ -637,3 +645,21 @@ while ($true) {
 | 1 | `protocol.ts` | `packages/neiry-ble-core/src/` | UUIDs, commands, constants |
 | 2 | `parser.ts` | `packages/neiry-ble-core/src/` | BLE packet → EEG samples |
 | 3 | `types.ts` | `packages/neiry-ble-core/src/` | TypeScript interfaces |
+| 4 | `config.ts` | `packages/neiry-ble-core/src/` | Default configuration |
+
+### Diagnostic / Development Tools
+
+| # | File | Path | Description |
+|---|------|------|-------------|
+| 1 | `ble-discovery.ts` | `apps/cli/src/tools/development/` | BLE scanning and discovery |
+| 2 | `packet-analyzer.ts` | `apps/cli/src/tools/development/` | BLE packet analysis |
+| 3 | `signal-generator.py` | `apps/cli/src/tools/diagnostic/` | Synthetic signal generator |
+| 4 | `stress-test.ts` | `apps/cli/src/tools/diagnostic/` | Connection stress test |
+| 5 | `mode-explorer.ts` | `apps/cli/src/tools/diagnostic/` | BLE mode exploration |
+| 6 | `raw-dump.ts` | `apps/cli/src/tools/diagnostic/` | Raw BLE data dump |
+
+---
+
+*Document version: 2026-04-25*
+*Project: neiry-hyperscan-webapp*
+*Structure: apps/cli/src/core/, apps/cli/src/tools/, apps/cli/src/legacy/*

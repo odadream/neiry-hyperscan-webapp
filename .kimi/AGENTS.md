@@ -1,14 +1,14 @@
 # Agent Instructions for Neiry Hyperscan WebApp
 
-## Headband Pro Device Modes (CRITICAL)
+> **TL;DR:** Read `CONTEXT.md` for quick facts. Read `AGENTS.md` for full context. Read `DECISIONS.md` before architectural changes.
 
-The Headband Pro has distinct physical states that MUST be understood for correct operation. Always check the LED indicator before making assumptions.
+## Headband Pro Device Modes (CRITICAL)
 
 ### LED Indicator States
 
 | LED State | Visual | Meaning | Agent Action |
 |-----------|--------|---------|-------------|
-| **OFF** | Not lit | Device powered off, fully discharged, or charging without power | Power on device (short press 2 sec) or charge |
+| **OFF** | Not lit | Device powered off, fully discharged, or charging without power | Power on (short press 2 sec) or charge |
 | **Slow blink** | Green ~1/sec | Device ON, advertising BLE — ready to connect | Can connect if already bonded |
 | **Fast blink** | Green ~4/sec | **PAIRING MODE** — ready to bond with NEW adapter | REQUIRED for first pair or cross-platform switch |
 | **Solid** | Green continuous | **EEG STREAMING** — data is flowing | Normal operation during experiment |
@@ -49,39 +49,28 @@ The Headband Pro has distinct physical states that MUST be understood for correc
 
 ### HotSwap State Fields
 
-When working with hotswap, these fields track device mode:
-
 ```python
 {
-    "status": "available" | "connected",        # Logical state in hotswap
+    "status": "available" | "connected",
     "ble_state": "disconnected" | "advertising" | "connected" | "streaming" | "resist",
     "led_state": "off" | "slow_blink" | "fast_blink" | "solid" | "charging_red" | "charging_complete" | "low_battery",
-    "bonded_to": "windows_intel" | "orangepi_hci0" | ...,  # Which adapter holds keys
-    "services_verified": true | false,           # Were GATT services confirmed?
-    "pairing_mode_required": true | false,       # Will need pairing mode for next switch
+    "bonded_to": "windows_intel" | "orangepi_hci0" | ...,
+    "services_verified": true | false,
+    "pairing_mode_required": true | false,
 }
 ```
 
-### HotSwap Commands for Mode Management
+### HotSwap Commands
 
 ```bash
-# Check all devices and their modes
-python hotswap.py status
+# Check all devices
+python apps/cli/src/tools/hotswap/hotswap.py status
 
-# Record LED state observed by operator
-python hotswap.py led --device <MAC> --state slow_blink
+# Full pairing cycle
+python apps/cli/src/tools/hotswap/hotswap.py pair --device <MAC> --adapter <ADAPTER>
 
-# Probe device state (interactive — asks for LED, checks bonding)
-python hotswap.py probe --device <MAC>
-
-# Full pairing cycle (remove old + pairing mode + bond + verify)
-python hotswap.py pair --device <MAC> --adapter <ADAPTER>
-
-# Acquire with auto pairing-mode detection
-python hotswap.py acquire --device <MAC> --adapter <ADAPTER> --owner <OWNER>
-
-# Cross-platform switch (auto-detects, prompts for pairing mode)
-python hotswap.py switch --device <MAC> --adapter <ADAPTER> --owner <OWNER>
+# Cross-platform switch
+python apps/cli/src/tools/hotswap/hotswap.py switch --device <MAC> --adapter <ADAPTER> --owner <OWNER>
 ```
 
 ### Decision Tree: Device Not Found / Not Connecting
@@ -106,8 +95,6 @@ Connection drops during streaming?
 
 ## New Device Onboarding Protocol
 
-When a new Headband Pro arrives (unknown serial/MAC), follow this protocol:
-
 ### Prerequisites
 - Capsule SDK v2.0.40 installed (`CapsuleClient.dll` available)
 - Device charged (LED shows red solid or green slow blink when ON)
@@ -126,41 +113,32 @@ Get-Process | Where-Object { $_.ProcessName -match "Capsule|node|tsx" }
 python apps/cli/tools/onboard_new_device.py --auto-register --yes
 ```
 
-### What the script does:
-
-| Step | Action | Verification |
-|------|--------|-------------|
-| 1/5 | SDK discovery | Device found via Capsule SDK (confirms pairing mode worked) |
-| 2/5 | SDK verification | Connect, read serial/battery/channels, test EEG stream |
-| 3/5 | BLE MAC discovery | Find MAC via Windows PnP or manual input |
-| 4/5 | Code registration | Auto-add to `KNOWN_DEVICE_MACS`, `DEVICE_SERIALS`, `DEVICE_REGISTRY` |
-| 5/5 | HotSwap registration | Add to live state with `onboard_profile` |
-
 ### Manual registration (if script fails):
 
 ```bash
 # 1. Get serial from device sticker or SDK
 # 2. Get MAC from Windows Bluetooth settings
-# 3. Add to device-manager.ts:
-#    'xx:xx:xx:xx:xx:xx',  // <serial> <color>
-# 4. Add to index.ts:
-#    'xx:xx:xx:xx:xx:xx': '<serial>',
+# 3. Add to packages/neiry-ble-core/src/devices.ts DEVICE_REGISTRY:
+#    'xx:xx:xx:xx:xx:xx': { serial: '<serial>', name: 'Headband Pro', color: '<color>', status: 'active' },
+#    DEVICE_SERIALS и KNOWN_DEVICE_MACS обновятся автоматически.
+# 4. Rebuild: cd packages/neiry-ble-core && npm run build
 # 5. Add to hotswap/lib/state.py DEVICE_REGISTRY:
 #    "XX:XX:XX:XX:XX:XX": {"serial": "<serial>", "name": "Headband Pro", "color": "<color>"},
-# 6. Run: python hotswap/hotswap.py init
+# 6. Run: python apps/cli/src/tools/hotswap/hotswap.py init
 ```
 
 ### Post-onboarding validation:
 
 ```bash
 # Check device appears in status
-python hotswap/hotswap.py status
+python apps/cli/src/tools/hotswap/hotswap.py status
 
 # Pair with target adapter
-python hotswap/hotswap.py pair --device <MAC> --adapter windows_intel
+python apps/cli/src/tools/hotswap/hotswap.py pair --device <MAC> --adapter windows_intel
 
 # Test with CLI
-npx tsx apps/cli/src/index.ts --auto --max-devices 1 --duration 10
+cd apps/cli
+npx tsx src/core/index.ts --auto --max-devices 1 --duration 10
 ```
 
 ---
@@ -182,17 +160,15 @@ npx tsx apps/cli/src/index.ts --auto --max-devices 1 --duration 10
 4. If device still not found, power cycle it (long press to turn off, short press to turn on)
 
 ### Rule 2a: BT Adapter Change Requires Re-Pairing
-**CRITICAL:** When the BT USB dongle is changed (e.g., moved from OrangePi to PC, or swapped for a different dongle), Windows treats the device as paired with the OLD adapter.
+**CRITICAL:** When the BT USB dongle is changed, Windows treats the device as paired with the OLD adapter.
 
 **Symptom:** SDK scan finds 0 devices even though the Headband is ON and nearby.
 
 **Solution:**
-1. Remove the Headband from Windows Bluetooth paired devices (Settings → Bluetooth & devices → Remove "Headband")
+1. Remove the Headband from Windows Bluetooth paired devices
 2. Long-press the Headband button until LED blinks rapidly (pairing mode)
 3. Pair the Headband with Windows again via Settings → Add device → Bluetooth
 4. Only then run SDK test
-
-**Why:** Windows stores pairing keys (LTK) per adapter. The old adapter's keys don't work with the new one.
 
 ### Rule 3: CLI ↔ SDK Switching Protocol
 ```
@@ -216,9 +192,9 @@ SDK → CLI:
 - If device shows 0 services on reconnect: it's still paired elsewhere, power cycle needed
 
 ### Rule 5: Multiple Devices
-- Two devices on table: S/N 821654 (MAC c0:33:3e:e4:e5:1c) and S/N 822058 (MAC fc:e3:27:df:34:61)
-- Both have identical protocol behavior
-- Can test on either; default to fc:e3 if not specified
+- Four devices in lab: S/N 820976, 821654, 822058, 822204
+- All have identical protocol behavior
+- Can test on any; default to fc:e3 if not specified
 
 ### Rule 6: EEG Data Endianness (CRITICAL)
 **Device 822058 sends EEG data in LITTLE-ENDIAN format.**
@@ -252,11 +228,7 @@ char.addEventListener('characteristicvaluechanged', handler);
 await char.startNotifications();
 ```
 
-**Incorrect order:**
-```typescript
-await char.startNotifications(); // DON'T DO THIS
-char.addEventListener('characteristicvaluechanged', handler);
-```
+---
 
 ## PPG/MEMS Hunt Results (2026-04-21)
 
@@ -295,7 +267,7 @@ PPG IR amplitude=0, PPG Red amplitude=42
 
 ### ❌ CLI FAILURES
 - Commands 0x04, 0x05, 0x06, 0x07 — do NOT turn on LED
-- Subscribing to ALL characteristics (0x0002, 0x0004, 0x0005, 0x0007, 0x0008) — LED stays OFF
+- Subscribing to ALL characteristics — LED stays OFF
 - Various settings packet modifications — no effect on LED
 
 ### 🔍 HYPOTHESIS: SDK uses BLE-level difference
@@ -320,9 +292,9 @@ To find exact BLE bytes, need:
 **Breakthrough:** `netsh trace start provider=Microsoft-Windows-BTH-BTHPORT capture=yes` works WITHOUT admin privileges and captures real HCI packets!
 
 **Capture files:**
-- `logs/ble-captures/bthport_20260422_0142.csv` — SDK with Cardio (LED ON)
-- `logs/ble-captures/bthport_with_cardio.csv` — SDK with Cardio (ETL export)
-- `netsh_bth_20260422_0139.etl` — First successful BTHUSB capture (6.3 MB)
+- `var/captures/bthport_20260422_0142.csv` — SDK with Cardio (LED ON)
+- `var/captures/bthport_with_cardio.csv` — SDK with Cardio (ETL export)
+- `var/captures/netsh_bth_20260422_0139.etl` — First successful BTHUSB capture (6.3 MB)
 
 **What the capture contains:**
 - BLE advertisement packets (`0x3E...` HCI events)
@@ -351,27 +323,7 @@ To find exact BLE bytes, need:
 | `opi-sniffer/run-etw-capture.ps1` | ETW capture (admin) | ⚠️ Needs admin |
 | `netsh trace` (manual) | ETW BTHPORT capture | ✅ Works without admin! |
 
-### 📋 NEXT STEPS (for tomorrow)
-
-1. **Compare two captures:**
-   - `bthport_with_cardio.csv` vs baseline (no Cardio or no start)
-   - Look for extra ATT Write Commands after connection
-   - Focus on packets around `start()` time
-
-2. **Run baseline capture:**
-   - SDK connect-only (no start) → LED should be OFF
-   - SDK with start but NO Cardio → check if LED is ON
-   - Compare HCI command sequences
-
-3. **Decode HCI packets:**
-   - Parse `0x3E...` advertisement events
-   - Parse `0x02...` HCI commands
-   - Look for ATT Write to characteristic 0x0003 (commands)
-
-4. **OrangePi sniffer still useful:**
-   - For passive RF capture (independent of host)
-   - btmon on hci0 captures all BLE traffic in range
-   - Can capture CLI + SDK traffic simultaneously
+---
 
 ## Protocol Decoded So Far
 
@@ -423,20 +375,6 @@ To find exact BLE bytes, need:
 [10-11] gyroscope Z
 ```
 
-### Tools Created
-- `sdk_ctypes_v3.py` — ✅ Working SDK test with callbacks (LED ON)
-- `sdk_ctypes_no_cardio.py` — SDK without Cardio (LED OFF)
-- `sdk_ctypes_cardio_only.py` — SDK Cardio only (LED ON)
-- `sdk_ctypes_connect_only.py` — SDK connect only (LED OFF)
-- `sdk_cardio_no_start.py` — SDK Cardio without start (LED OFF)
-- `sdk_cardio_after_start.py` — SDK Cardio created after start (LED OFF)
-- `sdk_ppg_raw_capture.py` — SDK PPG data capture
-- `sdk_mode_tracking.py` — SDK mode change tracking
-- `sdk_led_step_by_step.py` — Interactive step-by-step (requires manual input)
-- `cli-connect-only.ts` — CLI connect only
-- `cli-cardio-mimic.ts` — CLI command variations
-- `cli-full-subscribe.ts` — CLI subscribe all characteristics
-
 ---
 
 ## OSC & LSL Streaming Reference
@@ -451,12 +389,12 @@ To find exact BLE bytes, need:
 
 | Stage | Files | Data | Rate |
 |-------|-------|------|------|
-| BLE → LSL | `lsl-bridge.py`, `lsl-exporter.ts` | Raw EEG (4 ch, µV) | 250 Hz |
-| LSL → Band Power | `lsl-bandpower-osc.py` | θ, α, β, γ [0-1] | 30 Hz OSC |
-| LSL → Sync | `lsl-intersync-osc.py` | PLV, wPLI, Coh [0-1] | 10 Hz OSC |
-| Status → OSC | `osc-battery.ts` | Battery, connection | On change |
-| OSC → WebSocket | `osc-bridge.py` | JSON to browser | Real-time |
-| OSC → TD | `osc-splitter.py` | UDP fan-out | Real-time |
+| BLE → LSL | `lsl-exporter.ts`, `lsl-bridge-with-dsp.py` | Raw EEG (4 ch, µV) | 250 Hz |
+| LSL → Band Power | `apps/cli/src/legacy/lsl-bandpower-osc.py` | θ, α, β, γ [0-1] | 30 Hz OSC |
+| LSL → Sync | `apps/cli/src/legacy/lsl-intersync-osc.py` | PLV, wPLI, Coh [0-1] | 10 Hz OSC |
+| Status → OSC | `apps/cli/src/core/osc-battery.ts` | Battery, connection | On change |
+| OSC → WebSocket | `apps/visualizer/src/osc-bridge.py` | JSON to browser | Real-time |
+| OSC → TD | `apps/cli/src/tools/development/osc-splitter.py` | UDP fan-out | Real-time |
 
 ### OSC Addresses
 
@@ -484,7 +422,7 @@ To find exact BLE bytes, need:
 
 **With splitter (bridge + TD simultaneously):**
 ```bash
-python apps/cli/src/tools/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
+python apps/cli/src/tools/development/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003
 python apps/visualizer/src/osc-bridge.py --osc-port 7000 --ws-port 8080
 # TD: OSC In CHOP port = 7003
 ```
@@ -495,15 +433,17 @@ python apps/visualizer/src/osc-bridge.py --osc-port 7000 --ws-port 8080
 
 | File | Path | Purpose |
 |------|------|---------|
-| `lsl-bridge.py` | `apps/cli/src/` | JSON stdin → LSL outlet |
-| `lsl-exporter.ts` | `apps/cli/src/` | Spawns bridge |
-| `lsl-bandpower-osc.py` | `apps/cli/src/tools/` | LSL → FFT → OSC |
-| `lsl-intersync-osc.py` | `apps/cli/src/tools/` | LSL → sync → OSC |
-| `osc-battery.ts` | `apps/cli/src/` | Battery/status OSC |
-| `osc-splitter.py` | `apps/cli/src/tools/` | UDP OSC 1→N forwarder |
+| `lsl-bridge-with-dsp.py` | `apps/cli/src/core/` | JSON stdin → LSL outlet |
+| `lsl-exporter.ts` | `apps/cli/src/core/` | Spawns bridge |
+| `lsl-bandpower-osc.py` | `apps/cli/src/legacy/` | LSL → FFT → OSC |
+| `lsl-intersync-osc.py` | `apps/cli/src/legacy/` | LSL → sync → OSC |
+| `osc-battery.ts` | `apps/cli/src/core/` | Battery/status OSC |
+| `osc-splitter.py` | `apps/cli/src/tools/development/` | UDP OSC 1→N forwarder |
 | `osc-bridge.py` | `apps/visualizer/src/` | OSC → WebSocket |
 | `lsl-simulator.py` | `apps/visualizer/src/` | Fake EEG for testing |
-| `pipeline-launcher.py` | Root | Unified launcher |
+| `pipeline-launcher.py` | `scripts/` | Unified launcher |
+
+---
 
 ## BLE HCI Capture Analysis (2026-04-22)
 
@@ -532,3 +472,34 @@ It is sent by SDK when clCCardio_Create() is called, BEFORE start().
 
 ### Next Step
 Try sending this ATT Write Command via CLI/webbluetooth to activate PPG.
+
+---
+
+## Code Location Reference
+
+### Production (`apps/cli/src/core/`)
+| File | Lines | Purpose |
+|------|-------|---------|
+| `index.ts` | 790 | CLI entry, arg parsing, main loops |
+| `device-manager.ts` | 575 | BLE scan, connect, GATT operations |
+| `connection-orchestrator.ts` | 228 | Multi-device connection logic |
+| `connection-watchdog.ts` | 152 | Health monitoring, reconnect |
+| `eeg-collector.ts` | 199 | CSV + LSL data collection |
+| `lsl-exporter.ts` | 165 | LSL bridge spawner |
+| `diagnostics.ts` | 383 | System diagnostics, health scoring |
+| `process-manager.ts` | 178 | Process lock, lifecycle |
+| `logger.ts` | 263 | Structured logging |
+
+### Shared Package (`packages/neiry-ble-core/src/`)
+| File | Lines | Purpose |
+|------|-------|---------|
+| `protocol.ts` | 125 | UUIDs, commands, constants |
+| `parser.ts` | 224 | BLE packet → EEG samples |
+| `types.ts` | 102 | TypeScript interfaces |
+| `config.ts` | 58 | Default configuration |
+
+---
+
+*Version: 2026-04-25*
+*For quick facts: see CONTEXT.md*
+*For architecture decisions: see DECISIONS.md*

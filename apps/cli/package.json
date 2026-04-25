@@ -1,6 +1,6 @@
 {
   "name": "@neiry/cli",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Neiry CLI — Multi-device EEG collector with DSP, LSL, OSC, and diagnostic tools",
   "main": "dist/index.js",
   "scripts": {

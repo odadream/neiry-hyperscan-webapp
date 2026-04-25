@@ -1,7 +1,8 @@
 # Neiry Headband Pro — System Status Report
 
-**Date:** 2026-04-24
+**Date:** 2026-04-25
 **Branch:** restructure/monorepo
+**CLI Version:** v1.1.0
 
 ---
 
@@ -63,6 +64,8 @@
 | ETW capture (Windows) | ✅ | `netsh trace` works without admin |
 | CLI diagnostics | ✅ | `--diagnose`, `--diagnose-device`, `--test-single` modes |
 | Connection history | ✅ | JSONL logging with stats |
+| Process manager | ✅ | `--status`, `--kill-stale`, `--release` flags |
+| Monorepo structure | ✅ | `apps/cli/src/core/`, `tools/`, `legacy/` separated |
 
 ---
 
@@ -87,6 +90,16 @@
 | SDK works via official app | ✅ Confirmed | Capsule v2.0.40 GUI works |
 
 **Blocker:** Need pythonnet or COM to interface with .NET DLL.
+
+### 2.3 Multi-Device Stability
+| Feature | Status | Notes |
+|---------|--------|-------|
+| 1 device × 20 min | ✅ Stable | Baseline confirmed |
+| 2 devices × 20 min | 🟡 Partial | Synchronous reconnects ~23s interval |
+| 3 devices × 20 min | 🔴 Unstable | Device 822204 failed at 7 min (low battery 4%) |
+| Separate adapters | ❌ Not tested | Realtek BT5.4 DOA, ASUS BT500 incompatible |
+
+**Hypothesis:** Windows BLE stack has limitations with multiple simultaneous connections. Connection parameters may conflict.
 
 ---
 
@@ -116,7 +129,7 @@
 | 0x002B | 7e400008 | notify | Unknown | ⚠️ Not tested |
 | 0x0030 | 8ec90003 | write, indicate | Nordic DFU | ✅ Works |
 
-**Note:** EEG data comes via 7e400004 (not 7e400002 as initially thought). 7e400002 returns 4-byte status packets.
+**Note:** EEG data comes via 7e400004 (handle 0x001F, not 7e400002 as initially thought). 7e400002 returns 4-byte status packets.
 
 ---
 
@@ -160,38 +173,86 @@ Scaling: µV = signed24 × (2.4 / 8388607) × (1e6 / 6)
 **Problem:** `test-single` mode created `DeviceManager` without `onNotifyRaw`/`onEEGData` callbacks.
 **Solution:** Added callbacks to count and log packets.
 
+### Fix 5: Monorepo Restructure
+**Problem:** All code was in flat `apps/cli/src/` directory.
+**Solution:** Separated into `core/` (production), `tools/` (diagnostics), `legacy/` (deprecated).
+
 ---
 
-## 7. Next Steps Priority
+## 7. Code Locations
+
+### Production Code (`apps/cli/src/core/`)
+| File | Purpose |
+|------|---------|
+| `index.ts` | Main CLI entry point |
+| `device-manager.ts` | BLE GATT operations |
+| `eeg-collector.ts` | CSV + LSL data collection |
+| `connection-orchestrator.ts` | Multi-device connection logic |
+| `connection-watchdog.ts` | Connection health monitoring |
+| `lsl-exporter.ts` | LSL bridge spawner |
+| `osc-battery.ts` | Battery/status OSC sender |
+| `process-manager.ts` | Process lock and lifecycle |
+| `diagnostics.ts` | System diagnostics |
+
+### Shared Package (`packages/neiry-ble-core/src/`)
+| File | Purpose |
+|------|---------|
+| `protocol.ts` | UUIDs, commands, constants |
+| `parser.ts` | BLE packet → EEG samples |
+| `types.ts` | TypeScript interfaces |
+| `config.ts` | Default configuration |
+
+### Tools (`apps/cli/src/tools/`)
+| Subdir | Files | Purpose |
+|--------|-------|---------|
+| `diagnostic/` | `stress-test.ts`, `mode-explorer.ts`, `raw-dump.ts`, `signal-generator.py` | Signal generators, test bridges, stress tests |
+| `development/` | `ble-discovery.ts`, `packet-analyzer.ts`, `osc-splitter.py` | BLE discovery, packet analyzers, OSC splitters |
+| `hotswap/` | `hotswap.py`, `lib/*.py` | Multi-adapter device management |
+| `opi-sniffer/` | `opi-capture-*.ts`, `sdk-runner.ts`, `analyze.py` | OrangePi BLE capture and decode |
+
+---
+
+## 8. Next Steps Priority
 
 ### Immediate (working now)
-1. ✅ **EEG streaming on Windows** — fully working via Intel Bluetooth (2 devices max)
-2. ✅ **3-device parallel streaming** — 30-second test successful (Intel + shared scheduling)
-3. ✅ **PPG data streaming** — 108-byte packets active
-4. ✅ **MEMS streaming** — format decoded
-5. ✅ **Resistance/Impedance** — command works
-6. ✅ **Battery monitoring** — simple read
-7. ✅ **HotSwap v4 mode-aware** — power_state, led_state, ble_state, bonded_to tracking
+1. ✅ **EEG streaming on Windows** — fully working via Intel Bluetooth (2 devices max stable)
+2. ✅ **3-device parallel streaming** — 30-second test successful; 20-min has reconnects
+3. ✅ **MEMS streaming** — format decoded
+4. ✅ **Resistance/Impedance** — command works
+5. ✅ **Battery monitoring** — simple read
+6. ✅ **HotSwap v4 mode-aware** — power_state, led_state, ble_state, bonded_to tracking
 
 ### Requires investigation
-8. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
-9. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
-10. ❓ **3+ device support** — need additional working adapter (Realtek BT5.4 DOA, ASUS BT500 incompatible)
+7. ❓ **PPG LED activation** — Phase 5 ETW capture analysis
+8. ❓ **SDK .NET interface** — use pythonnet instead of ctypes
+9. ❓ **3+ device support** — need additional working adapter (Realtek BT5.4 DOA, ASUS BT500 incompatible)
+10. ❓ **Watchdog tuning** — prevent false reconnects in multi-device mode
 
 ---
 
-## 8. Quick Test Commands
+## 9. Quick Test Commands
 
 ### Windows (verified working)
 ```bash
+cd apps/cli
+
 # Test single device (scan → connect → stream → stop)
-npx tsx src/index.ts --test-single
+npx tsx src/core/index.ts --test-single
 
 # Auto-collect with CSV output
-npx tsx src/index.ts --auto --duration 60
+npx tsx src/core/index.ts --auto --duration 60
 
 # Diagnose system
-npx tsx src/index.ts --diagnose
+npx tsx src/core/index.ts --diagnose
+
+# Check process status
+npx tsx src/core/index.ts --status
+
+# Kill stale processes
+npx tsx src/core/index.ts --kill-stale
+
+# Release for SDK handover
+npx tsx src/core/index.ts --release
 ```
 
 ### OrangePi
@@ -200,15 +261,15 @@ npx tsx src/index.ts --diagnose
 python3 /tmp/test_status.py
 
 # HotSwap status
-python hotswap.py status
+python apps/cli/src/tools/hotswap/hotswap.py status
 
 # Switch device to Windows
-python hotswap.py switch -d FC:E3:27:DF:34:61 -a windows_usb -o "cli_test"
+python apps/cli/src/tools/hotswap/hotswap.py switch -d FC:E3:27:DF:34:61 -a windows_usb -o "cli_test"
 ```
 
 ---
 
-## 9. Test Results
+## 10. Test Results
 
 ```
 Windows CLI test (2026-04-23):
@@ -225,3 +286,8 @@ Windows CLI test (2026-04-23):
   Note: Values are "noise" (~±200000 µV) because device is on table,
   not on head. Real EEG will show ±50-100 µV when electrodes contact skin.
 ```
+
+---
+
+*Report version: 2026-04-25*
+*Project: neiry-hyperscan-webapp @ restructure/monorepo*

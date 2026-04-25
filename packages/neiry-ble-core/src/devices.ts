@@ -1,0 +1,68 @@
+// Neiry BLE Core — Device registry (single source of truth)
+// AGENT-NOTE: При добавлении нового устройства обновляйте ТОЛЬКО этот файл.
+// .kimi/DEVICES.db.md и docs/ синхронизируются вручную.
+
+/** Full device entry with metadata. */
+export interface DeviceEntry {
+  /** Factory serial number (e.g. '822058'). */
+  serial: string;
+  /** Human-readable name. */
+  name: string;
+  /** Physical color or label for lab inventory. */
+  color: string;
+  /** Lifecycle status. */
+  status: 'active' | 'validated' | 'unpaired' | 'failed';
+  /** Free-form lab notes. */
+  notes?: string;
+}
+
+/** Canonical registry of all known Headband Pro devices. */
+export const DEVICE_REGISTRY: Record<string, DeviceEntry> = {
+  'fc:e3:27:df:34:61': {
+    serial: '822058',
+    name: 'Headband Pro',
+    color: 'white',
+    status: 'active',
+    notes: 'Primary test device; little-endian EEG confirmed',
+  },
+  'c0:33:3e:e4:e5:1c': {
+    serial: '821654',
+    name: 'Headband Pro',
+    color: 'black',
+    status: 'validated',
+  },
+  'c1:ce:e2:e5:3b:a8': {
+    serial: '822204',
+    name: 'Headband Pro',
+    color: 'new',
+    status: 'validated',
+  },
+  'c3:d3:02:0e:6a:a8': {
+    serial: '820976',
+    name: 'Headband Pro',
+    color: 'onboarded',
+    status: 'active',
+    notes: 'Saturated values, check scaling',
+  },
+};
+
+/** Quick MAC → serial lookup (useful for OSC/LSL labels). */
+export const DEVICE_SERIALS: Record<string, string> = Object.fromEntries(
+  Object.entries(DEVICE_REGISTRY).map(([mac, entry]) => [mac, entry.serial])
+);
+
+/** Set of known MAC addresses for membership tests during scan. */
+export const KNOWN_DEVICE_MACS = new Set(Object.keys(DEVICE_REGISTRY));
+
+/** Lookup by BLE MAC (case-insensitive). */
+export function getDeviceByMac(mac: string): DeviceEntry | undefined {
+  return DEVICE_REGISTRY[mac.toLowerCase()];
+}
+
+/** Lookup by factory serial number. */
+export function getDeviceBySerial(
+  serial: string
+): { mac: string; entry: DeviceEntry } | undefined {
+  const found = Object.entries(DEVICE_REGISTRY).find(([, e]) => e.serial === serial);
+  return found ? { mac: found[0], entry: found[1] } : undefined;
+}

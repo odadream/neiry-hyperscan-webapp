@@ -26,7 +26,8 @@ npx tsc           # dist/ created: 10 files
 
 #### 2. CLI --diagnose
 ```
-npx tsx src/index.ts --diagnose
+cd apps/cli
+npx tsx src/core/index.ts --diagnose
 ✅ Node.js Version: v22.17.0
 ✅ Platform: win32
 ✅ Bluetooth Adapters: 1 adapter(s)
@@ -36,13 +37,13 @@ npx tsx src/index.ts --diagnose
 
 #### 3. CLI --sdk-compare
 ```
-npx tsx src/index.ts --sdk-compare
+npx tsx src/core/index.ts --sdk-compare
 ✅ Headband (c0:33:3e:e4:e5:1c) — MATCHES SDK profile 822058
 ```
 
 #### 4. CLI --test-single
 ```
-npx tsx src/index.ts --test-single
+npx tsx src/core/index.ts --test-single
 ✅ Connected, Battery = 92%
 ✅ Validation: 3/3 chars OK
 ✅ EEG streaming started (10 sec)
@@ -51,7 +52,7 @@ npx tsx src/index.ts --test-single
 
 #### 5. CLI --auto (2 devices)
 ```
-npx tsx src/index.ts --auto --max-devices 2 --duration 30
+npx tsx src/core/index.ts --auto --max-devices 2 --duration 30
 Discovered: 2, Connected: 2, Streaming: 2, Failed: 0
 🟢 All devices connected successfully
 ```
@@ -59,7 +60,7 @@ Discovered: 2, Connected: 2, Streaming: 2, Failed: 0
 **CSV output:**
 - Device 1 (fc:e3:27:df:34:61): 1840 rows
 - Device 2 (c0:33:3e:e4:e5:1c): 1976 rows
-- Sample rate: ~250 Hz (4 channels × ~60 samples/sec per channel)
+- Sample rate: ~250 Hz
 
 #### 6. Dashboard build
 ```
@@ -72,103 +73,117 @@ dist/assets/...  # 8 JS chunks + index.html
 ### Issues Found
 - None. All systems operational.
 
-### Next Action
-Proceed to Phase 1: Python Gateway (bleak + pylsl)
+---
+
+## CP-1: Protocol Decode Complete
+
+**Date:** 2026-04-23
+**Status:** ✅ PASS
+
+### Criteria
+- [x] EEG packet format: 108 bytes, 8 frames, 4 ch, little-endian
+- [x] MEMS packet format: 100 bytes, 8 samples, accel+gyro
+- [x] Resistance format: 4× float32 LE
+- [x] Startup sequence documented and working
+- [x] All 4 devices validate with protocol
+
+### Evidence
+```
+# Parser test (packages/neiry-ble-core/src/parser.ts)
+parseEEGData() → EEGPoint[] with all 8 frames
+Counter: uint32 LE >> 3
+Channels: O1, T3, T4, O2 (in that order)
+Scaling: µV = raw × (2.4 / 8388607) × (1e6 / 6)
+```
 
 ---
 
-## CP-1: Gateway 4 Devices
+## CP-2: 3-Device Stress Test
 
-**Date:** TBD
-**Status:** ⏳ PENDING
+**Date:** 2026-04-23
+**Status:** 🟡 PARTIAL
 
 ### Criteria
-- [ ] Python gateway сканирует BLE устройства (bleak)
-- [ ] Подключает 4 устройства одновременно
-- [ ] Стабильный LSL stream 30+ мин
-- [ ] WebSocket telemetry работает
-- [ ] CSV/EDF export работает
+- [x] 3 devices connect simultaneously
+- [x] All stream EEG for >5 minutes
+- [ ] Stable 20 minutes without reconnects
+- [ ] All devices >80% uptime
 
 ### Evidence
-TBD
+| Device | Uptime | Reconnects | Notes |
+|--------|--------|------------|-------|
+| 822058 | 91% | 5x | Sync reconnects with 820976 |
+| 822204 | 33% | — | Died at 7 min (4% battery) |
+| 820976 | 91% | 5x | Sync reconnects with 822058 |
+
+**Key finding:** Reconnects synchronous (~23s interval) → Windows BLE stack or watchdog issue, not device failure.
+
+**Action:** Increased `watchdogTimeout` from 10s to 60s in `config.ts`.
 
 ---
 
-## CP-2: Scale to 12 Devices
+## CP-3: Audit Fixes Applied
 
-**Date:** TBD
-**Status:** ⏳ PENDING
+**Date:** 2026-04-24
+**Status:** ✅ PASS
 
 ### Criteria
-- [ ] 12 устройств одновременно
-- [ ] Распределение по BT-радио (dongles)
-- [ ] Все потоки в едином LSL
-- [ ] Dashboard показывает 12 панелей
+- [x] All OSC on port 7002
+- [x] Bridge listens on 0.0.0.0
+- [x] Device mapping fixed (explicit DEVICE_MAP)
+- [x] Demo data doesn't overwrite WS data
+- [x] LSL retry with backoff
 
 ### Evidence
-TBD
+```bash
+# Port check
+python apps/cli/src/legacy/lsl-bandpower-osc.py --osc-port 7002
+python apps/cli/src/legacy/lsl-intersync-osc.py --osc-port 7002
+python apps/visualizer/src/osc-bridge.py --osc-port 7002 --ws-port 8080
+
+# All connect to same port
+```
 
 ---
 
-## CP-3: Hot Failover
+## CP-4: Documentation Sync
 
-**Date:** TBD
-**Status:** ⏳ PENDING
+**Date:** 2026-04-25
+**Status:** ✅ PASS
 
 ### Criteria
-- [ ] Disconnect → reconnect < 3s
-- [ ] Gateway restart < 10s
-- [ ] Zero data loss в LSL buffer
-- [ ] Alert system работает
+- [x] All docs reflect `apps/cli/src/{core,tools,legacy}/` structure
+- [x] Device registry has all 4 devices
+- [x] Protocol docs reference `packages/neiry-ble-core/`
+- [x] Legacy scripts marked as deprecated
+- [x] `.kimi/` files under size budget (<2000 lines total)
 
 ### Evidence
-TBD
+| File | Lines | Status |
+|------|-------|--------|
+| AGENTS.md | ~400 | ✅ Core context |
+| CONTEXT.md | ~150 | ✅ Quick ref |
+| DECISIONS.md | ~100 | ✅ ADRs |
+| PLAN.md | ~60 | ✅ Roadmap |
+| DEVICES.db.md | ~100 | ✅ 4 devices + router + opi |
+| HISTORY.log.md | ~50 | ✅ Events |
+| CHECKPOINTS.md | ~180 | ✅ Validation |
+| INDEX.md | ~50 | ✅ Navigation |
+| **Total** | **~1090** | **✅ Under budget** |
 
 ---
 
-## CP-4: Dashboard v1
+## Pending Checkpoints
 
-**Date:** TBD
-**Status:** ⏳ PENDING
-
-### Criteria
-- [ ] 12 панелей устройств
-- [ ] Real-time update < 100ms
-- [ ] EEG charts per device
-- [ ] Alert log
-- [ ] Show control (start/stop/pause)
-
-### Evidence
-TBD
+| ID | Name | Blocker |
+|----|------|---------|
+| CP-5 | Gateway 4 Devices | Python gateway not started |
+| CP-6 | Scale to 12 Devices | Need more BT adapters |
+| CP-7 | Hot Failover (<3s reconnect) | Need test framework |
+| CP-8 | Dashboard v1 | Frontend not prioritized |
+| CP-9 | LSL → Media Integration | TD setup pending |
+| CP-10 | Full Show Rehearsal | All above + venue |
 
 ---
 
-## CP-5: LSL → Media Integration
-
-**Date:** TBD
-**Status:** ⏳ PENDING
-
-### Criteria
-- [ ] TouchDesigner читает LSL
-- [ ] Реакция на alpha power
-- [ ] Latency < 50ms
-- [ ] Pre-built mappings работают
-
-### Evidence
-TBD
-
----
-
-## CP-6: Full Show Rehearsal
-
-**Date:** TBD
-**Status:** ⏳ PENDING
-
-### Criteria
-- [ ] 12 устройств, 60м²
-- [ ] RF noise environment
-- [ ] Полный прогон без критических сбоев
-- [ ] Все fallback сработали
-
-### Evidence
-TBD
+*Updated: 2026-04-25*

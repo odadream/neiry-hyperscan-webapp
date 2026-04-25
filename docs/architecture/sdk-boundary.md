@@ -16,5 +16,13 @@ Do not copy the full SDK tree into this repo. Only keep:
 2. Keep transport and reconnection logic in `services/gateway/`.
 3. Expose stable internal APIs and version them (`/api/v1`, `/api/v2`).
 
+## Known Limitations
+
+- **SDK .NET interface**: `CapsuleClient.dll` is a .NET assembly, not a native DLL. `ctypes` approach does not work. Use `pythonnet` or COM for automation if needed.
+- **SDK LED activation**: `clCCardio_Create() + start()` activates PPG LED. This mechanism is not yet reproducible via CLI/webbluetooth.
+
 Broader repository layout (multi-domain): [monorepo-layout.md](monorepo-layout.md).
 
+---
+
+*Updated: 2026-04-25*

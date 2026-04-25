@@ -1,15 +1,15 @@
 # EEG Validation Report — Neiry Headband Pro
 
-> **Date:** 2026-04-23  
-> **Devices Tested:** 822058, 821654, 822204  
-> **CLI Version:** v3.0  
+> **Date:** 2026-04-23 (Updated 2026-04-25)
+> **Devices Tested:** 822058, 821654, 822204, 820976
+> **CLI Version:** v1.1.0
 > **SDK Reference:** Capsule SDK v2.0.40-3810ba818
 
 ---
 
 ## Executive Summary
 
-All 3 Neiry Headband Pro devices have been validated against the official SDK profile. EEG streaming works correctly at 250 Hz with 4 bipolar channels (O1-T3, O2-T4). Data format uses little-endian 24-bit signed samples.
+All 4 Neiry Headband Pro devices have been validated against the official SDK profile. EEG streaming works correctly at 250 Hz with 4 bipolar channels (O1, T3, T4, O2). Data format uses little-endian 24-bit signed samples.
 
 ---
 
@@ -22,7 +22,7 @@ All 3 Neiry Headband Pro devices have been validated against the official SDK pr
 | BLE Services | 3/3 | ✅ |
 | SDK Profile Match | Exact | ✅ |
 | EEG Rate | 250 Hz | ✅ |
-| Channels | O1, O2, T3, T4 | ✅ |
+| Channels | O1, T3, T4, O2 | ✅ |
 | Battery | ~40% | ✅ |
 
 ### Device 821654 (Black)
@@ -32,7 +32,7 @@ All 3 Neiry Headband Pro devices have been validated against the official SDK pr
 | BLE Services | 3/3 | ✅ |
 | SDK Profile Match | Exact | ✅ |
 | EEG Rate | 250 Hz | ✅ |
-| Channels | O1, O2, T3, T4 | ✅ |
+| Channels | O1, T3, T4, O2 | ✅ |
 
 ### Device 822204 (New)
 | Parameter | Value | Status |
@@ -41,9 +41,19 @@ All 3 Neiry Headband Pro devices have been validated against the official SDK pr
 | BLE Services | 3/3 | ✅ |
 | SDK Profile Match | Exact (822058 profile) | ✅ |
 | EEG Rate | 250 Hz | ✅ |
-| Channels | O1, O2, T3, T4 | ✅ |
+| Channels | O1, T3, T4, O2 | ✅ |
 | Battery | 38-40% | ✅ |
 | Health Score | 100/100 | ✅ |
+
+### Device 820976 (Onboarded)
+| Parameter | Value | Status |
+|-----------|-------|--------|
+| MAC | C3:D3:02:0E:6A:A8 | ✅ |
+| BLE Services | 3/3 | ✅ |
+| SDK Profile Match | Exact | ✅ |
+| EEG Rate | 250 Hz | ✅ |
+| Channels | O1, T3, T4, O2 | ✅ |
+| Battery | 19% (needs charging) | ⚠️ |
 
 ---
 
@@ -70,6 +80,8 @@ Scaling: µV = raw × (2.4 / 8388607) × (1e6 / 6)
 Effective LSB: ~0.0477 µV
 ```
 
+**⚠️ Critical finding:** Both counter and samples use **little-endian**, contradicting official documentation which states big-endian for Headband Pro.
+
 ---
 
 ## Data Quality (Device 822204, Run 2)
@@ -87,14 +99,25 @@ Effective LSB: ~0.0477 µV
 
 ## Known Limitations
 
-1. **PPG/MEMS not in stream:** Current BLE protocol only transmits EEG data. PPG and IMU may require separate GATT characteristics (not reverse engineered).
-2. **Windows pairing required:** First connection to a new Windows adapter requires manual pairing via Settings UI.
-3. **Realtek adapters:** 2 of 4 USB adapters show driver errors (rtl54, asus).
+1. **PPG LED not activatable via CLI:** SDK (`clCCardio_Create() + start()`) turns on LED, but all CLI command formats tested do not. ETW capture analysis in progress.
+2. **MEMS data decoded but not integrated:** IMU format confirmed (100 bytes, 8× accel+gyro samples), but not yet routed to LSL/OSC.
+3. **Windows pairing required:** First connection to a new Windows adapter requires manual pairing via Settings UI.
+4. **Realtek adapters:** 2 of 4 USB adapters show driver errors (rtl54, asus).
+5. **Multi-device stability:** 3-device sessions show synchronous reconnects on single adapter. 2 devices max recommended for production.
 
 ---
 
 ## Conclusion
 
-✅ **All 3 devices fully validated and operational.**
+✅ **All 4 devices fully validated and operational.**
 
-The custom CLI correctly parses EEG data at 250 Hz with 4 channels. SDK cross-reference confirms exact protocol compatibility. Devices can be reliably swapped between Windows and OrangePi using the HotSwap v3 protocol.
+The custom CLI correctly parses EEG data at 250 Hz with 4 channels. SDK cross-reference confirms exact protocol compatibility. Devices can be reliably swapped between Windows and OrangePi using the HotSwap v2 protocol.
+
+**Code locations:**
+- Protocol constants: `packages/neiry-ble-core/src/protocol.ts`
+- Packet parser: `packages/neiry-ble-core/src/parser.ts`
+- CLI entry: `apps/cli/src/core/index.ts`
+
+---
+
+*Report version: 2026-04-25*

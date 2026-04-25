@@ -1,9 +1,9 @@
 # Neiry Headband Pro — Device Profile
 
-> **Version:** 1.0  
-> **Date:** 2026-04-21  
-> **Source:** Instruction manual (PDF) + Official website + Reverse engineering  
-> **Devices in lab:** S/N 821654, S/N 822058, S/N 822204
+> **Version:** 1.1
+> **Date:** 2026-04-25
+> **Source:** Instruction manual (PDF) + Official website + Reverse engineering
+> **Devices in lab:** S/N 821654, S/N 822058, S/N 822204, S/N 820976
 
 ---
 
@@ -49,10 +49,12 @@ The headband uses **4 dry EEG electrodes** positioned according to the 10-20 sys
 
 | Channel | Position | Location on headband |
 |---------|----------|---------------------|
-| Ch1 | **T3** (or T5/A1 variant) | Left temporal |
-| Ch2 | **T4** (or T6/A2 variant) | Right temporal |
-| Ch3 | **O1** | Left occipital |
+| Ch1 | **O1** | Left occipital |
+| Ch2 | **T3** | Left temporal |
+| Ch3 | **T4** | Right temporal |
 | Ch4 | **O2** | Right occipital |
+
+**Note:** Channel order in BLE packets is: O1, T3, T4, O2 (confirmed via reverse engineering).
 
 ### Electrode Details
 - **Type:** Dry spring-loaded pogo pins (25 pins per electrode)
@@ -107,15 +109,17 @@ Structure:
 
 Each frame:
   [0]     Marker: 0x00
-  [1-3]   Channel 1: signed 24-bit, little-endian
-  [4-6]   Channel 2: signed 24-bit, little-endian
-  [7-9]   Channel 3: signed 24-bit, little-endian
-  [10-12] Channel 4: signed 24-bit, little-endian
+  [1-3]   Channel 1 (O1): signed 24-bit, little-endian
+  [4-6]   Channel 2 (T3): signed 24-bit, little-endian
+  [7-9]   Channel 3 (T4): signed 24-bit, little-endian
+  [10-12] Channel 4 (O2): signed 24-bit, little-endian
 
 Samples per packet: 8 frames × 4 channels = 32 samples
 Packet rate: ~31 packets/second
 Effective throughput: ~32 × 31 = ~992 samples/sec = ~250 Hz per channel
 ```
+
+**⚠️ Critical:** Both counter and samples use **little-endian** format on device 822058, contradicting official documentation which states big-endian.
 
 ---
 
@@ -125,20 +129,27 @@ Effective throughput: ~32 × 31 = ~992 samples/sec = ~250 Hz per channel
 |-----------|-------|
 | **Bluetooth version** | 5.0 LE (Low Energy) |
 | **Profile** | GATT (Generic Attribute Profile) |
-| **Advertising name** | "Neiry Headband" or similar |
+| **Advertising name** | "Headband" or similar |
 | **Pairing** | Required on first connection (Windows: Settings → Bluetooth) |
 | **Range** | ~10 meters (typical BLE) |
 | **Services** | Custom GATT service (UUID varies by firmware) |
 | **Characteristics** | Write (commands), Notify (EEG data) |
 
-### BLE Service Structure (Observed)
+### BLE Service Structure (Confirmed)
 
 ```
-Service UUID: 6e400001-b5a3-f393-e0a9-e50e24dcca9e (Nordic UART-like)
-  Characteristic 1 (Write): 6e400002-b5a3-f393-e0a9-e50e24dcca9e
+Service UUID: 7e400001-b534-f393-68a9-e50e24dcca95
+  Characteristic 0x0018 (Battery/Status): 7e400002 — read, notify
+    - Returns 4-byte status packets (battery level, etc.)
+  Characteristic 0x001D (Commands): 7e400003 — write
     - Send startup commands (PowerDown, Idle, Settings, StartSignal)
-  Characteristic 2 (Notify): 6e400003-b5a3-f393-e0a9-e50e24dcca9e
-    - Receive EEG data packets (108 bytes)
+  Characteristic 0x001F (EEG Data): 7e400004 — notify
+    - Receive EEG data packets (108 bytes, 8 frames)
+  Characteristic 0x0023 (MEMS): 7e400005 — notify
+    - IMU data (100 bytes, 8 samples of accel + gyro)
+  Characteristic 0x0027 (Unknown): 7e400007 — notify
+  Characteristic 0x002B (Unknown): 7e400008 — notify
+  Characteristic 0x0030 (Nordic DFU): 8ec90003 — write, indicate
 ```
 
 ---
@@ -169,13 +180,18 @@ Service UUID: 6e400001-b5a3-f393-e0a9-e50e24dcca9e (Nordic UART-like)
 The following command sequence must be sent to start EEG streaming:
 
 ```
-1. PowerDown  → 0x02 0x00 0x01 0x00 0x00
-2. Idle       → 0x02 0x00 0x02 0x00 0x00
-3. Settings   → 0x02 0x00 0x03 0x00 0x00
-4. StartSignal→ 0x02 0x00 0x04 0x00 0x00
+1. PowerDown  → 0x01
+2. Idle       → 0x02
+3. Settings   → 0x08 0x01 0x03 0x01 0x03 0x01 0x03 0x01 0x03 0x01 0x01 0x01 0x01 0x01
+4. StartSignal→ 0x03
 ```
 
-Each command is a 5-byte packet sent to the write characteristic.
+Each command is sent as a single byte (or byte array for Settings) to the write characteristic (handle 0x001D).
+
+**Timing:**
+- PowerDown → Idle: 1200 ms
+- Idle → Settings: 50 ms
+- Settings → StartSignal: 50 ms
 
 ---
 
@@ -185,12 +201,17 @@ Each command is a 5-byte packet sent to the write characteristic.
 - **Purpose:** Heart rate / pulse oximetry
 - **Location:** Forehead area (near reference electrode)
 - **LEDs:** Red + IR (infrared) — observed during reverse engineering
-- **Status:** Protocol not fully reverse engineered
+- **Status:** LED activation works via SDK (`clCCardio_Create() + start()`), but **not yet reproducible via CLI/webbluetooth**
+- **Data characteristic:** Handle 0x001F (UUID 7e400004) — notify
 
 ### IMU (Inertial Measurement Unit)
 - **Purpose:** Head movement / position tracking
 - **Components:** 3-axis accelerometer + 3-axis gyroscope
-- **Status:** Data may be embedded in EEG packets or separate stream
+- **Status:** ✅ Data format decoded
+- **Data characteristic:** Handle 0x0023 (UUID 7e400005) — notify
+- **Packet format:** 100 bytes = 4-byte LE counter + 8×12-byte samples
+- **Sample structure:** 3× int16 LE (accel X/Y/Z) + 3× int16 LE (gyro X/Y/Z)
+- **Sample rate:** 250 Hz (8 samples per packet = ~31.25 packets/sec)
 
 ---
 
@@ -208,7 +229,7 @@ Each command is a 5-byte packet sent to the write characteristic.
 | Tool | Platform | Purpose |
 |------|----------|---------|
 | **neiry-hyperscan-cli** | Node.js (Windows/Linux) | Low-level BLE EEG acquisition |
-| **hotswap.py** | Python (OrangePi) | Multi-device BLE manager |
+| **hotswap.py** | Python (OrangePi + Windows) | Multi-adapter BLE device manager |
 | **bleak** | Python (cross-platform) | BLE scanning and connection |
 
 ---
@@ -217,9 +238,10 @@ Each command is a 5-byte packet sent to the write characteristic.
 
 | S/N | MAC Address | Color | Status | Location |
 |-----|-------------|-------|--------|----------|
-| 821654 | C0:33:3E:E4:E5:1C | Black | Available | Lab |
-| 822058 | FC:E3:27:DF:34:61 | White | Active | OrangePi Zero 3 |
-| 822204 | C1:CE:E2:E5:3B:A8 | New | Registered, unpaired | Lab |
+| 820976 | C3:D3:02:0E:6A:A8 | — | ✅ Validated | Lab |
+| 821654 | C0:33:3E:E4:E5:1C | Black | ✅ Validated | Lab |
+| 822058 | FC:E3:27:DF:34:61 | White | ✅ Validated | Lab |
+| 822204 | C1:CE:E2:E5:3B:A8 | — | ✅ Validated | Lab |
 
 ---
 
@@ -228,12 +250,13 @@ Each command is a 5-byte packet sent to the write characteristic.
 | Symptom | Cause | Solution |
 |---------|-------|----------|
 | Device not found in scan | Not in pairing mode | Hold power button 5s until green blinks rapidly |
-| 0 services after connect | Not paired with Windows | Pair via Settings → Bluetooth → Add device |
+| 0 services after connect | Not paired with Windows / paired elsewhere | Pair via Settings → Bluetooth → Add device; or remove old bonding |
 | No EEG data | Wrong startup sequence | Send PowerDown → Idle → Settings → StartSignal |
-| Garbled data | Wrong endianness | Use little-endian for counter and samples |
+| Garbled data | Wrong endianness | Use **little-endian** for counter and samples |
 | Connection drops | Low battery | Charge device (red LED = charging) |
 | Poor signal quality | Bad electrode contact | Adjust headband, ensure hair doesn't block electrodes |
 | Missing electrode pads | Worn out | Replace foam pads (included in package) |
+| Synchronous reconnects (multi-device) | BLE stack conflict / aggressive watchdog | Increase watchdog timeout; use separate adapters |
 
 ---
 
@@ -271,7 +294,10 @@ Each command is a 5-byte packet sent to the write characteristic.
 4. Mind Tracker App: https://neiry.ru/mt-for-neiry-ai
 5. BioRxiv Preprint — Resting-state EEG with Neiry Headband (2023)
 6. Reverse engineering notes — `neiry-hyperscan-webapp` project
+7. Protocol constants: `packages/neiry-ble-core/src/protocol.ts`
+8. Packet parser: `packages/neiry-ble-core/src/parser.ts`
 
 ---
 
-*Document generated from manual pages, official sources, and reverse engineering observations. Specifications marked as "estimated" or "not specified" were not available in official documentation and are based on lab measurements or typical values for similar devices.*
+*Document version: 1.1 (2026-04-25)*
+*Protocol package: packages/neiry-ble-core/src/*

@@ -5,23 +5,27 @@ import { getAdapters, BluetoothRemoteGATTService } from 'webbluetooth';
 import { DeviceManager } from './device-manager.js';
 import { Logger } from './logger.js';
 
+// AGENT-NOTE: Device serial → MAC mapping lives in neiry-ble-core/devices.ts.
+
 // Known device profiles from SDK validation (capsule_sdk_diagnose.py)
-// These are reference values for validating discovered devices
+// These are reference values for validating discovered devices.
+// AGENT-NOTE: MAC → serial mapping lives in neiry-ble-core/devices.ts.
+const _822058_PROFILE: DeviceSdkProfile = {
+  serial: '822058',
+  name: 'Headband',
+  type: 'Band',
+  typeCode: 0,
+  eegSampleRate: 250,
+  memsSampleRate: 250,
+  ppgSampleRate: 100,
+  channelsBipolar: ['O1-T3', 'O2-T4'],
+  supportsSignalAndResist: true,
+  validatedAt: '2026-04-21T15:28:43+03:00',
+  sdkVersion: 'v2.0.40-3810ba818',
+};
+
 export const KNOWN_DEVICE_PROFILES: Record<string, DeviceSdkProfile> = {
-  // S/N 822058 — validated via Capsule SDK v2.0.40 on 2026-04-21
-  '822058': {
-    serial: '822058',
-    name: 'Headband',
-    type: 'Band',
-    typeCode: 0,
-    eegSampleRate: 250,
-    memsSampleRate: 250,
-    ppgSampleRate: 100,
-    channelsBipolar: ['O1-T3', 'O2-T4'],
-    supportsSignalAndResist: true,
-    validatedAt: '2026-04-21T15:28:43+03:00',
-    sdkVersion: 'v2.0.40-3810ba818',
-  },
+  [_822058_PROFILE.serial]: _822058_PROFILE,
 };
 
 export interface DeviceSdkProfile {

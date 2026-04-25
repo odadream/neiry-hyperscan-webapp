@@ -243,6 +243,27 @@ Select-String -Path capture.csv -Pattern "0x0B20|0x0C20|0x0E04|0xF0FC" | Select-
 - `apps/cli/src/tools/opi-sniffer/` — тестовые скрипты для OrangePi
 - `apps/cli/src/tools/opi-sniffer/test_headband_commands.py` — основной тест команд
 - `apps/cli/src/tools/opi-sniffer/capture_and_test.py` — btmon capture + тест
-- `apps/cli/src/tools/opi-sniffer/reboot_device.py` — перезагрузка через Nordic DFU
 - `apps/cli/src/tools/hotswap/hotswap.py` — HotSwap Protocol v2
 - `apps/cli/src/tools/hotswap/HOTSWAP_PROTOCOL.md` — документация HotSwap
+
+---
+
+## Code Location Reference
+
+Protocol constants and parsers are maintained in the shared package:
+
+| File | Path | Purpose |
+|------|------|---------|
+| `protocol.ts` | `packages/neiry-ble-core/src/` | UUIDs, commands (`COMMANDS`, `SETTINGS_PACKET`, `EEG_PARAMS`) |
+| `parser.ts` | `packages/neiry-ble-core/src/` | `parseEEGData()`, `parseImpedanceData()`, `parseBatteryData()` |
+| `types.ts` | `packages/neiry-ble-core/src/` | TypeScript interfaces (`EEGPoint`, `DeviceSettings`, etc.) |
+| `config.ts` | `packages/neiry-ble-core/src/` | `DEFAULT_CONFIG`, `mergeConfig()` |
+
+CLI-specific usage:
+- `apps/cli/src/core/device-manager.ts` — GATT operations using protocol constants
+- `apps/cli/src/core/eeg-collector.ts` — Calls `parseEEGData()` from `neiry-ble-core`
+
+---
+
+*Document version: 2026-04-25*
+*Protocol package: packages/neiry-ble-core/src/*

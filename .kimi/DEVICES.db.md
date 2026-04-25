@@ -1,6 +1,9 @@
 # Device Database
 # Format: compact table per device. Link SDK↔BLE records by serial/MAC.
-# Updated: 2026-04-21
+# Updated: 2026-04-25
+#
+# AGENT-NOTE: Единый источник правды для кода — packages/neiry-ble-core/src/devices.ts.
+# Этот файл — человекочитаемая копия. При изменениях синхронизируйте ОБА.
 
 ## D1: Headband S/N 822058
 | Field | Value |
@@ -10,22 +13,21 @@
 | type | Band (0) |
 | sdk_ver | v2.0.40-3810ba818 |
 | validated | 2026-04-21 |
-| ble_macs | fc:e3:27:df:34:61, c0:33:3e:e4:e5:1c |
+| ble_mac | fc:e3:27:df:34:61 |
 | eeg_hz | 250 |
 | mems_hz | 250 |
 | ppg_hz | 100 |
-| ch_bipolar | O1-T3, O2-T4 |
-| ch_mono | O1, O2, T3, T4 |
+| ch_mono | O1, T3, T4, O2 |
 | modes | Signal(1), Resist(0), Signal+Resist(2) |
-| battery_pct | 65→64 |
-| neiry_uuid | 7e400001-b5a3-f393-e0a9-e50e24dcca95 |
+| battery_pct | 65→1 (varies) |
+| neiry_uuid | 7e400001-b534-f393-68a9-e50e24dcca95 |
 | has_dis | NO |
 | sdk_status | PASS |
-| ble_status | INTERMITTENT |
-| health_score | 70 |
-| notes | 0-services issue on c0:33 MAC. Powercycle fixes. |
+| ble_status | PASS |
+| health_score | 85 |
+| notes | White. Most tested device. Stable baseline. |
 
-## D2: Headband S/N 821654 (VALIDATED)
+## D2: Headband S/N 821654
 | Field | Value |
 |-------|-------|
 | serial | 821654 |
@@ -33,45 +35,65 @@
 | type | Band (0) |
 | sdk_ver | v2.0.40-3810ba818 |
 | validated | 2026-04-21 |
-| ble_macs | c0:33:3e:e4:e5:1c |
+| ble_mac | c0:33:3e:e4:e5:1c |
 | eeg_hz | 250 |
 | mems_hz | 250 |
 | ppg_hz | 100 |
-| ch_bipolar | O1-T3, O2-T4 |
-| ch_mono | O1, O2, T3, T4 (inferred) |
+| ch_mono | O1, T3, T4, O2 |
 | modes | Signal(1), Resist(0), Signal+Resist(2) |
-| battery_pct | 95% → 95% |
-| neiry_uuid | 7e400001-b5a3-f393-e0a9-e50e24dcca95 |
+| battery_pct | 95% |
+| neiry_uuid | 7e400001-b534-f393-68a9-e50e24dcca95 |
 | has_dis | NO |
 | sdk_status | PASS |
-| ble_status | PASS (3 services, streaming OK) |
-| health_score | 95 (new device, high battery) |
-| notes | Requires long-press button for pairing mode. Then standard SDK connect. 1025 samples/5s. |
+| ble_status | PASS |
+| health_score | 95 |
+| notes | Black. High battery. Requires pairing mode for first connect. |
 
-## D3: (placeholder for BrainBit)
+## D3: Headband S/N 822204
 | Field | Value |
 |-------|-------|
-| serial | ? |
-| name | BrainBit |
-| type | BrainBit (6) |
-| sdk_ver | ? |
-| validated | ? |
-| ble_macs | ? |
-| eeg_hz | ? |
-| mems_hz | ? |
-| ppg_hz | ? |
-| ch_bipolar | ? |
-| ch_mono | ? |
-| modes | ? |
-| battery_pct | ? |
-| neiry_uuid | 6e400001-b5a3-f393-e0a9-e50e24dcca9e |
-| has_dis | ? |
-| sdk_status | ? |
-| ble_status | ? |
-| health_score | ? |
-| notes | Need device for validation. UUID diff from Neiry. |
+| serial | 822204 |
+| name | Headband |
+| type | Band (0) |
+| sdk_ver | v2.0.40-3810ba818 |
+| validated | 2026-04-23 |
+| ble_mac | c1:ce:e2:e5:3b:a8 |
+| eeg_hz | 250 |
+| mems_hz | 250 |
+| ppg_hz | 100 |
+| ch_mono | O1, T3, T4, O2 |
+| modes | Signal(1), Resist(0), Signal+Resist(2) |
+| battery_pct | 38-40% |
+| neiry_uuid | 7e400001-b534-f393-68a9-e50e24dcca95 |
+| has_dis | NO |
+| sdk_status | PASS |
+| ble_status | PASS |
+| health_score | 90 |
+| notes | New device. Health score 100/100. Failed 20-min test at 7 min due to 4% battery. |
 
-## D4: RouterBOARD 941-2nD (hAP lite)
+## D4: Headband S/N 820976
+| Field | Value |
+|-------|-------|
+| serial | 820976 |
+| name | Headband |
+| type | Band (0) |
+| sdk_ver | v2.0.40-3810ba818 |
+| validated | 2026-04-23 |
+| ble_mac | c3:d3:02:0e:6a:a8 |
+| eeg_hz | 250 |
+| mems_hz | 250 |
+| ppg_hz | 100 |
+| ch_mono | O1, T3, T4, O2 |
+| modes | Signal(1), Resist(0), Signal+Resist(2) |
+| battery_pct | 19% (needs charging) |
+| neiry_uuid | 7e400001-b534-f393-68a9-e50e24dcca95 |
+| has_dis | NO |
+| sdk_status | PASS |
+| ble_status | PASS |
+| health_score | 80 |
+| notes | Onboarded 2026-04-23. Fresh bonding. Saturated values on table (expected). |
+
+## D5: RouterBOARD 941-2nD (hAP lite)
 | Field | Value |
 |-------|-------|
 | serial | 6616054A6D07 |
@@ -85,13 +107,26 @@
 | wifi_mac | E4:8D:8C:9A:9E:B1 |
 | ethernet_mac | E4:8D:8C:9A:9E:AE |
 | wifi_mode | station (connected to Hotel_ZuL) |
-| wan_ssid | Hotel_ZuL |
-| wan_bssid | 26:A4:3C:DF:04:53 |
 | wan_signal | -61 dBm |
 | cpu_load | 19% idle (optimized) |
 | free_memory | ~6 MiB / 32 MiB |
 | ssh_key | RSA 2048 (id_rsa_mikrotik) |
-| ssh_algo | +ssh-rsa legacy required |
 | services | SSH (22), Winbox (8291) enabled; Telnet/FTP/HTTP disabled |
 | health_score | 75 |
-| notes | Reconfigured after reset 2026-04-23. Station mode, SSH key auth, optimized services. CPU 19-42% idle. Password: omni56kpro. Config backup: post-config.rsc. See NETWORK.md for full details. |
+| notes | Lab network backbone. See NETWORK.md for full details. |
+
+## D6: OrangePi Zero 3
+| Field | Value |
+|-------|-------|
+| name | OrangePi Zero 3 |
+| lan_ip | 192.168.88.20 |
+| mac | 02:00:BB:C9:D7:1D |
+| role | BLE sniffer / Linux host |
+| ble_stack | bleak 3.0.1 |
+| ssh | paramiko from Windows |
+| status | ✅ Connected |
+| notes | Static DHCP from MikroTik. Used for hotswap + btmon capture. |
+
+---
+
+*Updated: 2026-04-25*

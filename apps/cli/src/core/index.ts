@@ -17,13 +17,7 @@ import { join } from 'path';
 import { batterySender } from './osc-battery.js';
 import { processManager } from './process-manager.js';
 
-// Device serial numbers from HotSwap registry
-const DEVICE_SERIALS: Record<string, string> = {
-  'fc:e3:27:df:34:61': '822058',
-  'c0:33:3e:e4:e5:1c': '821654',
-  'c1:ce:e2:e5:3b:a8': '822204',
-  'c3:d3:02:0e:6a:a8': '820976',  // onboarded
-};
+import { DEVICE_SERIALS } from 'neiry-ble-core';
 
 const HELP = `
 Neiry CLI — Multi-device EEG collector
