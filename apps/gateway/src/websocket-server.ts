@@ -16,6 +16,16 @@ export class GatewayWebSocketServer {
 
   start(): void {
     this.wss = new WebSocketServer({ port: this.port });
+    this.wss.on('error', (err) => {
+      if ((err as NodeJS.ErrnoException).code === 'EADDRINUSE') {
+        console.error(`[WS] ERROR: Port ${this.port} is already in use.`);
+        console.error(`[WS] Another gateway instance may be running. Kill it first:`);
+        console.error(`       Get-NetTCPConnection -LocalPort ${this.port} | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }`);
+      } else {
+        console.error('[WS] Server error:', err);
+      }
+      process.exit(1);
+    });
     this.wss.on('connection', (ws: WebSocket) => {
       console.log('[WS] Client connected');
       this.clients.add(ws);
