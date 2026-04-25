@@ -21,8 +21,8 @@ const stateColors: Record<string, string> = {
 };
 
 export function Sidebar({ connected }: Props) {
+  const deviceIds = useDeviceStore((s) => s.deviceIds);
   const devices = useDeviceStore((s) => s.devices);
-  const deviceIds = useDeviceStore((s) => s.getDeviceIds());
   const system = useSystemStore();
   const { send } = useGateway();
 

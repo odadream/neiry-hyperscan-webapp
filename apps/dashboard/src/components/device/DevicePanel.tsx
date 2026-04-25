@@ -1,8 +1,7 @@
 import { useState, memo } from 'react';
-import type { DeviceUIState } from '@/lib/protocol';
+import { useDeviceStore } from '@/stores/deviceStore';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-
 import { Button } from '@/components/ui/button';
 import { EEGCanvas } from '@/components/charts/EEGCanvas';
 import {
@@ -10,7 +9,7 @@ import {
 } from 'lucide-react';
 
 interface Props {
-  device: DeviceUIState;
+  deviceId: string;
   onCheckImpedance: (deviceId: string) => void;
 }
 
@@ -26,8 +25,12 @@ const channelModeLabels: Record<string, string> = {
   bipolar: 'Bipolar (O1-T3, O2-T4)',
 };
 
-function DevicePanelInner({ device, onCheckImpedance }: Props) {
+function DevicePanelInner({ deviceId, onCheckImpedance }: Props) {
+  const device = useDeviceStore((s) => s.getDevice(deviceId));
   const [showImpedance, setShowImpedance] = useState(false);
+
+  if (!device) return null;
+
   const cfg = stateConfig[device.connectionState] || stateConfig.disconnected;
 
   return (
@@ -72,7 +75,7 @@ function DevicePanelInner({ device, onCheckImpedance }: Props) {
 
       <CardContent className="px-3 pb-3 space-y-3">
         {/* EEG Chart */}
-        <EEGCanvas device={device} />
+        <EEGCanvas deviceId={deviceId} />
 
         {/* Stats Row */}
         <div className="grid grid-cols-4 gap-2">
@@ -154,7 +157,7 @@ function DevicePanelInner({ device, onCheckImpedance }: Props) {
             size="sm"
             variant="outline"
             className="h-6 text-[10px] gap-1"
-            onClick={() => { setShowImpedance(!showImpedance); onCheckImpedance(device.deviceId); }}
+            onClick={() => { setShowImpedance(!showImpedance); onCheckImpedance(deviceId); }}
           >
             <ScanLine className="w-3 h-3" /> Impedance
           </Button>
@@ -163,7 +166,7 @@ function DevicePanelInner({ device, onCheckImpedance }: Props) {
         {/* Impedance Results */}
         {showImpedance && device.impedance && (
           <div className="bg-slate-50 rounded p-2 border border-slate-100">
-            <div className="text-[9px] text-slate-500 font-medium mb-1">Impedance (kΩ)</div>
+            <div className="text-[9px] text-slate-500 font-medium mb-1">Impedance (kOhm)</div>
             <div className="grid grid-cols-4 gap-2">
               {Object.entries(device.impedance).map(([ch, val]) => (
                 <div key={ch} className="text-center">
@@ -181,20 +184,4 @@ function DevicePanelInner({ device, onCheckImpedance }: Props) {
   );
 }
 
-export default memo(DevicePanelInner, (prev, next) => {
-  const d1 = prev.device;
-  const d2 = next.device;
-  return (
-    d1.deviceId === d2.deviceId &&
-    d1.connectionState === d2.connectionState &&
-    d1.battery === d2.battery &&
-    d1.stats.packetsReceived === d2.stats.packetsReceived &&
-    d1.stats.packetLossPercent === d2.stats.packetLossPercent &&
-    d1.bandpower?.theta === d2.bandpower?.theta &&
-    d1.bandpower?.alpha === d2.bandpower?.alpha &&
-    d1.bandpower?.beta === d2.bandpower?.beta &&
-    d1.bandpower?.gamma === d2.bandpower?.gamma &&
-    d1.impedance === d2.impedance &&
-    Object.keys(d1.eegBuffers).length === Object.keys(d2.eegBuffers).length
-  );
-});
+export default memo(DevicePanelInner);

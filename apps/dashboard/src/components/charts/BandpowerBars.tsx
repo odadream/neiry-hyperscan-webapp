@@ -11,7 +11,7 @@ const BAND_COLORS: Record<string, string> = {
 
 export const BandpowerBars = memo(function BandpowerBars() {
   const devices = useDeviceStore((s) => s.devices);
-  const deviceIds = useDeviceStore((s) => s.getDeviceIds());
+  const deviceIds = useDeviceStore((s) => s.deviceIds);
 
   if (deviceIds.length === 0) {
     return (
@@ -25,7 +25,7 @@ export const BandpowerBars = memo(function BandpowerBars() {
     <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3">
       <h3 className="text-xs font-semibold text-slate-700 mb-3">Bandpower (θ α β γ)</h3>
       <div className="space-y-3">
-        {deviceIds.map((id) => {
+        {deviceIds.map((id: string) => {
           const dev = devices.get(id)!;
           const bp = dev.bandpower;
           if (!bp) return null;

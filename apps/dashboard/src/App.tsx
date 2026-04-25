@@ -11,21 +11,28 @@ import { Badge } from '@/components/ui/badge';
 import { Activity, Bluetooth } from 'lucide-react';
 
 export default function App() {
-  const deviceIds = useDeviceStore((s) => s.getDeviceIds());
-  const devices = useDeviceStore((s) => s.devices);
+  const deviceIds = useDeviceStore((s) => s.deviceIds);
+  const deviceCount = useDeviceStore((s) => s.deviceCount);
   const { connected } = useGateway();
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
   const [impedanceOpen, setImpedanceOpen] = useState(false);
 
   const handleCheckImpedance = useCallback((deviceId: string) => {
-    const dev = devices.get(deviceId);
+    const dev = useDeviceStore.getState().getDevice(deviceId);
     if (!dev) return;
     setImpedanceDevice(dev);
     setImpedanceOpen(true);
-  }, [devices]);
+  }, []);
 
-  const streamingCount = Array.from(devices.values()).filter((d) => d.connectionState === 'streaming').length;
+  const streamingCount = useDeviceStore((s) => {
+    let count = 0;
+    for (const id of s.deviceIds) {
+      const d = s.devices.get(id);
+      if (d?.connectionState === 'streaming') count++;
+    }
+    return count;
+  });
 
   return (
     <AppShell>
@@ -39,7 +46,7 @@ export default function App() {
           </Badge>
         </div>
         <div className="flex items-center gap-2 text-sm text-slate-500">
-          <span>{deviceIds.length} devices</span>
+          <span>{deviceCount} devices</span>
           <span className="text-slate-300">|</span>
           <span>{streamingCount} streaming</span>
         </div>
@@ -69,7 +76,7 @@ export default function App() {
             {deviceIds.map((id) => (
               <DevicePanel
                 key={id}
-                device={devices.get(id)!}
+                deviceId={id}
                 onCheckImpedance={handleCheckImpedance}
               />
             ))}

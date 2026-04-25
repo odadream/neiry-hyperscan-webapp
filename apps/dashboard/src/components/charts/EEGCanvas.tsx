@@ -1,8 +1,8 @@
 import { useRef, useEffect, memo } from 'react';
-import type { DeviceUIState } from '@/lib/protocol';
+import { useDeviceStore } from '@/stores/deviceStore';
 
 interface Props {
-  device: DeviceUIState;
+  deviceId: string;
 }
 
 const COLORS: Record<string, string> = {
@@ -18,9 +18,10 @@ const COLORS: Record<string, string> = {
 
 const CANVAS_HEIGHT = 200;
 
-export const EEGCanvas = memo(function EEGCanvas({ device }: Props) {
+export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number>(0);
+  const device = useDeviceStore((s) => s.getDevice(deviceId));
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -32,7 +33,7 @@ export const EEGCanvas = memo(function EEGCanvas({ device }: Props) {
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       const width = rect.width;
-      const channels = Object.keys(device.eegBuffers).sort();
+      const channels = device ? Object.keys(device.eegBuffers).sort() : [];
       const height = Math.max(CANVAS_HEIGHT, channels.length * 50 + 20);
 
       if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
@@ -66,7 +67,7 @@ export const EEGCanvas = memo(function EEGCanvas({ device }: Props) {
       const chHeight = (height - 25) / channels.length;
 
       channels.forEach((ch, i) => {
-        const buf = device.eegBuffers[ch];
+        const buf = device!.eegBuffers[ch];
         if (!buf || buf.length < 2) return;
 
         const yBase = i * chHeight + chHeight / 2 + 22;
@@ -112,7 +113,7 @@ export const EEGCanvas = memo(function EEGCanvas({ device }: Props) {
         ctx.fillStyle = color;
         ctx.font = '9px monospace';
         ctx.textAlign = 'right';
-        ctx.fillText(`${last.toFixed(1)} µV`, width - 5, yBase - chHeight / 2 + 10);
+        ctx.fillText(`${last.toFixed(1)} uV`, width - 5, yBase - chHeight / 2 + 10);
       });
 
       rafRef.current = requestAnimationFrame(draw);
@@ -122,7 +123,7 @@ export const EEGCanvas = memo(function EEGCanvas({ device }: Props) {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [device.deviceId, device.eegBuffers]);
+  }, [deviceId, device?.eegBuffers]);
 
   return (
     <div className="w-full rounded-lg overflow-hidden border border-slate-200 bg-slate-50 shadow-sm">

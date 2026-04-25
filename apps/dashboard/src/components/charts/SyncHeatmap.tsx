@@ -16,7 +16,7 @@ const bandColors: Record<string, string> = {
 export const SyncHeatmap = memo(function SyncHeatmap({ metric = 'plv', band = 'alpha' }: Props) {
   const syncPairs = useDeviceStore((s) => s.syncPairs);
   const devices = useDeviceStore((s) => s.devices);
-  const deviceIds = useDeviceStore((s) => s.getDeviceIds());
+  const deviceIds = useDeviceStore((s) => s.deviceIds);
 
   if (syncPairs.length === 0 || deviceIds.length < 2) {
     return (
