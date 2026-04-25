@@ -170,18 +170,49 @@ export function Sidebar({ connected }: Props) {
       <div className="p-3 border-t border-slate-200 space-y-2">
         <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider">Controls</h2>
         <div className="grid grid-cols-2 gap-1.5">
-          <Button size="sm" className="h-7 text-[10px] gap-1 bg-green-600 hover:bg-green-700" onClick={() => send({ type: 'command', action: 'start_all' })} disabled={!connected}>
+          <Button
+            size="sm"
+            className="h-7 text-[10px] gap-1 bg-green-600 hover:bg-green-700"
+            onClick={() => send({ type: 'command', action: 'start_all' })}
+            disabled={!connected || deviceIds.length === 0}
+            title="Start EEG streaming on all connected devices"
+          >
             <Play className="w-3 h-3" /> Start All
           </Button>
-          <Button size="sm" variant="destructive" className="h-7 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'stop_all' })} disabled={!connected}>
+          <Button
+            size="sm"
+            variant="destructive"
+            className="h-7 text-[10px] gap-1"
+            onClick={() => send({ type: 'command', action: 'stop_all' })}
+            disabled={!connected || streamingCount === 0}
+            title="Stop EEG streaming on all devices"
+          >
             <Square className="w-3 h-3" /> Stop All
           </Button>
-          <Button size="sm" variant="outline" className="h-7 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'release' })} disabled={!connected}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[10px] gap-1"
+            onClick={() => send({ type: 'command', action: 'release' })}
+            disabled={!connected || deviceIds.length === 0}
+            title="Disconnect all devices and free BLE adapter"
+          >
             <CircleOff className="w-3 h-3" /> Release
           </Button>
-          <Button size="sm" variant="outline" className="h-7 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'pair_mode' })} disabled={!connected}>
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-7 text-[10px] gap-1"
+            onClick={() => send({ type: 'command', action: 'pair_mode' })}
+            disabled={!connected}
+            title="Put devices in Bluetooth pairing mode"
+          >
             <Cable className="w-3 h-3" /> Pair
           </Button>
+        </div>
+        <div className="text-[9px] text-slate-400 leading-tight">
+          Start/Stop controls streaming (sending EEG data).
+          Release disconnects devices. Pair prepares new devices for first connection.
         </div>
         <div className="flex items-center justify-between text-[10px] text-slate-500">
           <span>{connectedCount} connected</span>
