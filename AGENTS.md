@@ -222,6 +222,11 @@ export const FEATURES = {
 - **Multi-device** max tested: 3 simultaneous headbands.
 - **Per-device connect** requires the device to have been discovered in the current CLI session. If CLI was restarted, run **Scan / Restart** first.
 
+## Gateway WebSocket API
+
+Full protocol documentation for third-party clients (visualizers, TD, custom agents):  
+**`docs/protocols/gateway-websocket-api.md`**
+
 ## Recent Fixes (2026-04-26)
 
 ### Multi-device scan race condition
