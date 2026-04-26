@@ -17,7 +17,7 @@ function LoadingScreen() {
           animation: 'spin 0.8s linear infinite', margin: '0 auto 12px'
         }} />
         <style>{`@keyframes spin { to { transform: rotate(360deg); } }`}</style>
-        <div>Loading Neiry BT Diagnostics...</div>
+        <div>Loading Neiry Hyperscan Dashboard...</div>
       </div>
     </div>
   )

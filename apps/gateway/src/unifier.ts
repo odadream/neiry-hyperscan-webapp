@@ -98,7 +98,6 @@ export class Unifier {
   onOSCMessage(msg: OSCMessage): void {
     const addr = msg.address;
     const args = msg.args;
-
     // Battery: /neiry/status/<id>/battery
     const batteryMatch = addr.match(/^\/neiry\/status\/([^/]+)\/battery$/);
     if (batteryMatch && typeof args[0] === 'number') {
@@ -117,6 +116,34 @@ export class Unifier {
       const state = args[0] > 0.5 ? 'streaming' : 'connected';
       this.updateDevice(deviceId, { connectionState: state });
       this.wss.broadcast({ type: 'device.state', deviceId, state, rssi: null });
+      return;
+    }
+
+    // Stats: /neiry/status/<id>/packets_received, /packet_loss_percent, /sample_rate
+    const packetsMatch = addr.match(/^\/neiry\/status\/([^/]+)\/packets_received$/);
+    if (packetsMatch && typeof args[0] === 'number') {
+
+      const shortId = packetsMatch[1];
+      const deviceId = this.resolveShortId(shortId);
+      this.updateDeviceStats(deviceId, 'packetsReceived', args[0]);
+      return;
+    }
+
+    const lossMatch = addr.match(/^\/neiry\/status\/([^/]+)\/packet_loss_percent$/);
+    if (lossMatch && typeof args[0] === 'number') {
+
+      const shortId = lossMatch[1];
+      const deviceId = this.resolveShortId(shortId);
+      this.updateDeviceStats(deviceId, 'packetLossPercent', args[0]);
+      return;
+    }
+
+    const rateMatch = addr.match(/^\/neiry\/status\/([^/]+)\/sample_rate$/);
+    if (rateMatch && typeof args[0] === 'number') {
+
+      const shortId = rateMatch[1];
+      const deviceId = this.resolveShortId(shortId);
+      this.updateDeviceStats(deviceId, 'effectiveSampleRate', args[0]);
       return;
     }
 
@@ -235,6 +262,22 @@ export class Unifier {
       if (normalized.endsWith(shortId.toLowerCase())) return mac;
     }
     return shortId; // fallback
+  }
+
+  private updateDeviceStats(
+    deviceId: string,
+    field: 'packetsReceived' | 'packetsLost' | 'packetLossPercent' | 'effectiveSampleRate',
+    value: number,
+  ): void {
+
+    let dev = this.devices.get(deviceId);
+    if (!dev) {
+      dev = this.createDeviceState(deviceId);
+      this.devices.set(deviceId, dev);
+      this.broadcastDeviceInfo(dev);
+    }
+    dev.stats = { ...dev.stats, [field]: value };
+    this.wss.broadcast({ type: 'device.stats', deviceId, ...dev.stats });
   }
 
   private broadcastDeviceInfo(dev: DeviceState): void {

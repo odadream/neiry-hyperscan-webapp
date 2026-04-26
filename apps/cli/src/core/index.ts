@@ -217,6 +217,7 @@ async function main() {
   let watchdogForShutdown: ConnectionWatchdog | null = null;
   let adapterMonitorForShutdown: AdapterMonitor | null = null;
   let collectorForShutdown: EEGCollector | null = null;
+  let statsIntervalForShutdown: NodeJS.Timeout | null = null;
 
   async function gracefulShutdown(signal: string) {
     if (shutdownInProgress) return;
@@ -224,6 +225,7 @@ async function main() {
     console.log(`\n🛑 ${signal} received. Graceful shutdown in progress...`);
 
     try {
+      if (statsIntervalForShutdown) clearInterval(statsIntervalForShutdown);
       watchdogForShutdown?.stop();
       adapterMonitorForShutdown?.stop();
       if (orchestratorForShutdown) {
@@ -713,6 +715,70 @@ async function main() {
     // Start adapter monitoring
     adapterMonitor.start();
 
+    // IPC control channel for per-device commands from gateway
+    process.on('message', async (msg: unknown) => {
+      if (!msg || typeof msg !== 'object') return;
+      const { id, action, deviceId } = msg as { id?: string; action?: string; deviceId?: string };
+      if (!action || !deviceId) return;
+
+      let success = false;
+      let message = '';
+
+      try {
+        switch (action) {
+          case 'connect': {
+            const device = manager.getDevice(deviceId);
+            if (!device) {
+              message = `Device ${deviceId} not found. Run scan first.`;
+              break;
+            }
+            if (device.state === 'connected') {
+              success = true;
+              message = device.isStreaming ? 'Already connected and streaming' : 'Already connected';
+              break;
+            }
+            const result = await orchestrator.connectAndValidate(device);
+            success = result.connected;
+            message = result.connected ? 'Connected' : (result.error || 'Connection failed');
+            break;
+          }
+          case 'disconnect': {
+            const device = manager.getDevice(deviceId);
+            if (!device) { message = 'Device not found'; break; }
+            await manager.disconnect(deviceId);
+            success = true;
+            message = 'Disconnected';
+            break;
+          }
+          case 'start': {
+            const device = manager.getDevice(deviceId);
+            if (!device) { message = 'Device not found'; break; }
+            if (device.isStreaming) { success = true; message = 'Already streaming'; break; }
+            const ok = await manager.startSignal(deviceId);
+            success = ok;
+            message = ok ? 'Streaming started' : 'Failed to start streaming';
+            break;
+          }
+          case 'stop': {
+            const device = manager.getDevice(deviceId);
+            if (!device) { message = 'Device not found'; break; }
+            const ok = await manager.stopSignal(deviceId);
+            success = ok;
+            message = ok ? 'Streaming stopped' : 'Failed to stop streaming';
+            break;
+          }
+          default:
+            message = `Unknown per-device action: ${action}`;
+        }
+      } catch (e) {
+        message = e instanceof Error ? e.message : String(e);
+      }
+
+      if (process.send) {
+        process.send({ type: 'ack', id, action, deviceId, success, message });
+      }
+    });
+
     // Start collection
     await collector.start();
 
@@ -739,6 +805,18 @@ async function main() {
     }
     watchdog.start();
 
+    // Start periodic stats reporting (every 5s)
+    const statsInterval = setInterval(() => {
+      for (const device of manager.getDevices()) {
+        if (device.isStreaming) {
+          const serial = DEVICE_SERIALS[device.id.toLowerCase()] || device.id;
+          const s = device.stats;
+          batterySender.sendStats(device.id, serial, s.packetsReceived, s.packetLossPercent, s.effectiveSampleRate);
+        }
+      }
+    }, 5000);
+    statsIntervalForShutdown = statsInterval;
+
     // Collect data for specified duration (0 = infinite)
     if (duration > 0) {
       logger.info('streaming', `Collecting EEG data for ${duration} seconds...`);
@@ -746,6 +824,7 @@ async function main() {
       await new Promise((resolve) => setTimeout(resolve, duration * 1000));
 
       // Shutdown
+      clearInterval(statsInterval);
       watchdog.stop();
       adapterMonitor.stop();
       await orchestrator.shutdown();

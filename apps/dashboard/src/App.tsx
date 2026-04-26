@@ -13,7 +13,7 @@ import { Bluetooth, Activity } from 'lucide-react';
 
 export default function App() {
   const deviceIds = useDeviceStore((s) => s.deviceIds);
-  const { connected } = useGateway();
+  const { connected, send } = useGateway();
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
   const [impedanceOpen, setImpedanceOpen] = useState(false);
@@ -64,6 +64,7 @@ export default function App() {
                 key={id}
                 deviceId={id}
                 onCheckImpedance={handleCheckImpedance}
+                send={send}
               />
             ))}
           </div>

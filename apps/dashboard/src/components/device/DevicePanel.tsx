@@ -11,6 +11,7 @@ import {
 interface Props {
   deviceId: string;
   onCheckImpedance: (deviceId: string) => void;
+  send: (msg: object) => void;
 }
 
 const stateConfig: Record<string, { label: string; color: string; bg: string }> = {
@@ -25,7 +26,7 @@ const channelModeLabels: Record<string, string> = {
   bipolar: 'Bipolar (O1-T3, O2-T4)',
 };
 
-function DevicePanelInner({ deviceId, onCheckImpedance }: Props) {
+function DevicePanelInner({ deviceId, onCheckImpedance, send }: Props) {
   const device = useDeviceStore((s) => s.getDevice(deviceId));
   const [showImpedance, setShowImpedance] = useState(false);
 
@@ -134,22 +135,22 @@ function DevicePanelInner({ deviceId, onCheckImpedance }: Props) {
         {/* Controls */}
         <div className="flex flex-wrap gap-1.5">
           {device.connectionState === 'disconnected' && (
-            <Button size="sm" className="h-6 text-[10px] gap-1">
+            <Button size="sm" className="h-6 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'connect', deviceId })}>
               <Zap className="w-3 h-3" /> Connect
             </Button>
           )}
           {(device.connectionState === 'connected' || device.connectionState === 'streaming') && (
-            <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1">
+            <Button size="sm" variant="outline" className="h-6 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'disconnect', deviceId })}>
               <CircleOff className="w-3 h-3" /> Disconnect
             </Button>
           )}
           {device.connectionState === 'connected' && (
-            <Button size="sm" className="h-6 text-[10px] gap-1 bg-green-600 hover:bg-green-700">
+            <Button size="sm" className="h-6 text-[10px] gap-1 bg-green-600 hover:bg-green-700" onClick={() => send({ type: 'command', action: 'start', deviceId })}>
               <Play className="w-3 h-3" /> Start
             </Button>
           )}
           {device.connectionState === 'streaming' && (
-            <Button size="sm" variant="destructive" className="h-6 text-[10px] gap-1">
+            <Button size="sm" variant="destructive" className="h-6 text-[10px] gap-1" onClick={() => send({ type: 'command', action: 'stop', deviceId })}>
               <Square className="w-3 h-3" /> Stop
             </Button>
           )}

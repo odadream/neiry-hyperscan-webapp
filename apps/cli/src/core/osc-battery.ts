@@ -81,6 +81,22 @@ class OSCBatterySender {
     console.log(`[OSC Battery] ${shortId} connected: ${connected}`);
   }
 
+  sendStats(deviceId: string, serial: string, packetsReceived: number, packetLossPercent: number, effectiveSampleRate: number): void {
+    if (!this.socket || !this.isReady) return;
+
+    const shortId = this.getShortId(deviceId);
+
+    const msg1 = encodeOSC(`/neiry/status/${shortId}/packets_received`, packetsReceived);
+    const msg2 = encodeOSC(`/neiry/status/${shortId}/packet_loss_percent`, packetLossPercent);
+    const msg3 = encodeOSC(`/neiry/status/${shortId}/sample_rate`, effectiveSampleRate);
+
+    this.socket.send(msg1, OSC_PORT, OSC_HOST);
+    this.socket.send(msg2, OSC_PORT, OSC_HOST);
+    this.socket.send(msg3, OSC_PORT, OSC_HOST);
+
+    console.log(`[OSC Stats] ${shortId} pkts=${packetsReceived} loss=${packetLossPercent.toFixed(2)}% rate=${effectiveSampleRate.toFixed(1)}Hz`);
+  }
+
   destroy(): void {
     if (this.socket) {
       this.socket.close();
