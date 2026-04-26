@@ -4,6 +4,7 @@ import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { EEGCanvas } from '@/components/charts/EEGCanvas';
+import { FEATURES } from '@/lib/features';
 import {
   Battery, Wifi, Zap, Play, Square, CircleOff, ScanLine
 } from 'lucide-react';
@@ -154,18 +155,20 @@ function DevicePanelInner({ deviceId, onCheckImpedance, send }: Props) {
               <Square className="w-3 h-3" /> Stop
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-6 text-[10px] gap-1"
-            onClick={() => { setShowImpedance(!showImpedance); onCheckImpedance(deviceId); }}
-          >
-            <ScanLine className="w-3 h-3" /> Impedance
-          </Button>
+          {FEATURES.impedanceUI && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-6 text-[10px] gap-1"
+              onClick={() => { setShowImpedance(!showImpedance); onCheckImpedance(deviceId); }}
+            >
+              <ScanLine className="w-3 h-3" /> Impedance
+            </Button>
+          )}
         </div>
 
         {/* Impedance Results */}
-        {showImpedance && device.impedance && (
+        {FEATURES.impedanceUI && showImpedance && device.impedance && (
           <div className="bg-slate-50 rounded p-2 border border-slate-100">
             <div className="text-[9px] text-slate-500 font-medium mb-1">Impedance (kOhm)</div>
             <div className="grid grid-cols-4 gap-2">

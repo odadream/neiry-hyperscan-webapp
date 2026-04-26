@@ -7,6 +7,7 @@ import { BandpowerBars } from '@/components/charts/BandpowerBars';
 import { ImpedanceModal } from '@/components/impedance/ImpedanceModal';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useGateway } from '@/hooks/useGateway';
+import { FEATURES } from '@/lib/features';
 import type { DeviceUIState } from '@/lib/protocol';
 import { Badge } from '@/components/ui/badge';
 import { Bluetooth, Activity } from 'lucide-react';
@@ -77,11 +78,13 @@ export default function App() {
         </>
       )}
 
-      <ImpedanceModal
-        device={impedanceDevice}
-        open={impedanceOpen}
-        onOpenChange={setImpedanceOpen}
-      />
+      {FEATURES.impedanceUI && (
+        <ImpedanceModal
+          device={impedanceDevice}
+          open={impedanceOpen}
+          onOpenChange={setImpedanceOpen}
+        />
+      )}
       <Toaster position="bottom-right" richColors />
     </AppShell>
   );
