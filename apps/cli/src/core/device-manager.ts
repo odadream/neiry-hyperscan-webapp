@@ -91,39 +91,30 @@ export class DeviceManager {
   async scan(): Promise<NeiryDevice[]> {
     this.logger.info('discovery', `=== Scanning for devices (scanTime=${this.config.scanTime}s) ===`);
 
-    const services = [
-      getServiceUUID('Headband').toLowerCase(),
-      getServiceUUID('Headphone').toLowerCase(),
-      '00001800-0000-1000-8000-00805f9b34fb',
-      '00001801-0000-1000-8000-00805f9b34fb',
-      '0000180f-0000-1000-8000-00805f9b34fb',
-    ];
-    const filters = this.config.namePrefixes.map((p) => ({ namePrefix: p }));
-
-    this.logger.debug('discovery', `Filters: ${JSON.stringify(filters)}`);
-
     try {
-      const btDevice = await this.bluetooth.requestDevice({
-        filters,
-        optionalServices: services,
-      });
+      // Use getDevices with allowAllDevices to collect ALL advertising devices during scanTime.
+      // requestDevice() only returns the first match, which causes race conditions when
+      // multiple headsets are advertising with different intervals.
+      const bt = new Bluetooth({ scanTime: this.config.scanTime, allowAllDevices: true });
+      const btDevices = await bt.getDevices();
 
-      if (!btDevice) {
-        this.logger.warn('discovery', 'No device selected');
-        return [];
+      const result: NeiryDevice[] = [];
+      for (const btDevice of btDevices) {
+        const name = btDevice.name || '';
+        const match = this.config.namePrefixes.some((p) => name.startsWith(p));
+        if (match) {
+          const device = this.addDevice(btDevice);
+          this.history.logScan(device.id, device.name, device.id, 'multi-scan');
+          this.callbacks.onDeviceDiscovered?.(device);
+          result.push(device);
+        }
       }
 
-      const device = this.addDevice(btDevice);
-      this.history.logScan(device.id, device.name, device.id, 'single scan');
-      this.callbacks.onDeviceDiscovered?.(device);
-      return [device];
+      this.logger.info('discovery', `Discovered ${result.length} matching device(s) out of ${btDevices.length} total`, { matched: result.length, total: btDevices.length });
+      return result;
     } catch (e) {
       const m = e instanceof Error ? e.message : String(e);
-      if (m.includes('cancelled') || m.includes('User')) {
-        this.logger.warn('discovery', 'User cancelled scan');
-      } else {
-        this.logger.error('discovery', `Scan failed: ${m}`, undefined, 'SCAN_FAILED');
-      }
+      this.logger.error('discovery', `Scan failed: ${m}`, undefined, 'SCAN_FAILED');
       return [];
     }
   }

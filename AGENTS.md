@@ -149,6 +149,22 @@ neiry-hyperscan-webapp/
 
 ## Commands
 
+### Unified Launcher (Recommended)
+```powershell
+# Start all services in separate windows (independent process trees)
+.\scripts\start-services.ps1
+
+# Start with cleanup (kill stale node, free port 8081, remove lock)
+.\scripts\start-services.ps1 -KillStale
+
+# Stop all services gracefully
+.\scripts\stop-services.ps1
+
+# Force-kill any remaining processes
+.\scripts\stop-services.ps1 -Force
+```
+
+### Manual Development
 ```bash
 # Development
 cd apps/cli
@@ -205,6 +221,24 @@ export const FEATURES = {
 - **Windows BLE** disconnect may throw non-fatal errors — caught and logged as warnings.
 - **Multi-device** max tested: 3 simultaneous headbands.
 - **Per-device connect** requires the device to have been discovered in the current CLI session. If CLI was restarted, run **Scan / Restart** first.
+
+## Recent Fixes (2026-04-26)
+
+### Multi-device scan race condition
+`device-manager.ts` previously used `requestDevice()` which returns only the **first** matching device. When multiple headsets advertise with different intervals, this caused non-deterministic discovery (e.g. device 2 replacing device 3).
+
+**Fix:** `scan()` now uses `Bluetooth.getDevices({ allowAllDevices: true })` to collect **all** advertising devices during `scanTime`, then filters by name prefix. This ensures stable discovery of all 3 headsets in a single scan pass.
+
+### Device labels changed to numbers
+Lab inventory colors (`white`, `new`, `onboarded`) replaced with user-assigned numbers:
+| MAC | Serial | Label |
+|-----|--------|-------|
+| `c3:d3:02:0e:6a:a8` | 820976 | **1** |
+| `fc:e3:27:df:34:61` | 822058 | **2** |
+| `c1:ce:e2:e5:3b:a8` | 822204 | **3** |
+| `c0:33:3e:e4:e5:1c` | 821654 | **4** |
+
+Updated in: `packages/neiry-ble-core/src/devices.ts`, `apps/cli/src/tools/hotswap/lib/state.py`.
 
 ## Version
 

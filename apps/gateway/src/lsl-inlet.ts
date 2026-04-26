@@ -8,6 +8,9 @@ import { Downsampler, type EEGSample } from './downsampler.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const BRIDGE_PATH = join(__dirname, '..', 'src', 'lsl-bridge.py');
 
+/** Minimum milliseconds before restarting a stream that crashed. */
+const RESTART_BACKOFF_MS = 10_000;
+
 export interface LSLStreamMeta {
   source_id: string;
   name: string;
@@ -16,8 +19,15 @@ export interface LSLStreamMeta {
 
 export type EEGSampleCallback = (deviceId: string, sample: EEGSample) => void;
 
+interface StreamEntry {
+  meta: LSLStreamMeta;
+  proc: ChildProcess;
+  downsampler: Downsampler;
+}
+
 export class LSLInletManager {
-  private streams = new Map<string, { meta: LSLStreamMeta; proc: ChildProcess; downsampler: Downsampler }>();
+  private streams = new Map<string, StreamEntry>();
+  private lastExit = new Map<string, number>(); // deviceId -> timestamp
   private running = false;
   private intervalId?: ReturnType<typeof setInterval>;
   private discoverProc?: ChildProcess;
@@ -34,11 +44,22 @@ export class LSLInletManager {
     this.running = false;
     if (this.intervalId) clearInterval(this.intervalId);
     for (const s of this.streams.values()) {
-      s.proc.kill('SIGTERM');
+      this.safeKill(s.proc);
     }
     this.streams.clear();
+    this.lastExit.clear();
     if (this.discoverProc) {
-      this.discoverProc.kill('SIGTERM');
+      this.safeKill(this.discoverProc);
+    }
+  }
+
+  private safeKill(proc: ChildProcess): void {
+    if (!proc.killed && proc.exitCode === null) {
+      try {
+        proc.kill('SIGTERM');
+      } catch {
+        // ignore
+      }
     }
   }
 
@@ -50,13 +71,23 @@ export class LSLInletManager {
       });
       this.discoverProc = proc;
       let stdout = '';
-      proc.stdout?.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
+      proc.stdout?.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
       proc.on('close', () => {
         try {
           const lines = stdout.trim().split('\n').filter(Boolean);
-          const result = lines.map((l) => JSON.parse(l)).find((m) => m.type === 'discover');
+          const result = lines
+            .map((l) => JSON.parse(l))
+            .find((m) => m.type === 'discover');
           if (result?.streams) {
-            this.handleDiscovery(result.streams as Array<{ source_id: string; name: string; channel_count: number }>);
+            this.handleDiscovery(
+              result.streams as Array<{
+                source_id: string;
+                name: string;
+                channel_count: number;
+              }>,
+            );
           }
         } catch (err) {
           console.error('[LSL] Discovery parse error:', err);
@@ -66,29 +97,47 @@ export class LSLInletManager {
     });
   }
 
-  private handleDiscovery(found: Array<{ source_id: string; name: string; channel_count: number }>): void {
+  private handleDiscovery(
+    found: Array<{ source_id: string; name: string; channel_count: number }>,
+  ): void {
     const activeIds = new Set<string>();
+    const now = Date.now();
+
     for (const info of found) {
       const deviceId = this.normalizeDeviceId(info.source_id);
       activeIds.add(deviceId);
+
       if (this.streams.has(deviceId)) continue;
+
+      // Backoff: don't restart too quickly after a crash
+      const lastExit = this.lastExit.get(deviceId);
+      if (lastExit && now - lastExit < RESTART_BACKOFF_MS) {
+        continue;
+      }
+
+      this.lastExit.delete(deviceId);
       this.startStream(deviceId, info);
     }
+
     // Remove stale
     for (const [id, s] of this.streams) {
       if (!activeIds.has(id)) {
-        s.proc.kill('SIGTERM');
+        this.safeKill(s.proc);
         this.streams.delete(id);
+        this.lastExit.delete(id);
       }
     }
   }
 
-  private startStream(deviceId: string, info: { source_id: string; name: string }): void {
+  private startStream(
+    deviceId: string,
+    info: { source_id: string; name: string },
+  ): void {
     const proc = spawn('python', [BRIDGE_PATH, 'stream', JSON.stringify(info)], {
       cwd: process.cwd(),
     });
 
-    const streamData = {
+    const streamData: StreamEntry = {
       meta: { source_id: info.source_id, name: info.name, channels: [] as string[] },
       proc,
       downsampler: new Downsampler(250, 50),
@@ -99,7 +148,13 @@ export class LSLInletManager {
       const lines = chunk.toString().split('\n').filter(Boolean);
       for (const line of lines) {
         try {
-          const msg = JSON.parse(line) as { type: string; source_id: string; timestamp: number; data: Record<string, number>; channels?: string[] };
+          const msg = JSON.parse(line) as {
+            type: string;
+            source_id: string;
+            timestamp: number;
+            data: Record<string, number>;
+            channels?: string[];
+          };
           if (msg.type === 'stream.meta' && msg.channels) {
             streamData.meta.channels = msg.channels;
           } else if (msg.type === 'sample') {
@@ -122,9 +177,17 @@ export class LSLInletManager {
       console.error(`[LSL ${deviceId}]`, chunk.toString().trim());
     });
 
-    proc.on('exit', (code) => {
-      console.log(`[LSL ${deviceId}] Stream exited with code ${code}`);
+    proc.on('error', (err) => {
+      console.error(`[LSL ${deviceId}] Spawn error:`, err.message);
       this.streams.delete(deviceId);
+      this.lastExit.set(deviceId, Date.now());
+    });
+
+    proc.on('exit', (code, signal) => {
+      const reason = signal ? `signal ${signal}` : `code ${code}`;
+      console.log(`[LSL ${deviceId}] Stream exited with ${reason}`);
+      this.streams.delete(deviceId);
+      this.lastExit.set(deviceId, Date.now());
     });
   }
 

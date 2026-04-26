@@ -15,17 +15,17 @@ from typing import Any, Dict, Optional
 
 DEVICE_REGISTRY = {
     "FC:E3:27:DF:34:61": {
-        "serial": "822058", "name": "Headband Pro", "color": "white", "paired_adapters": [],
+        "serial": "822058", "name": "Headband Pro", "color": "2", "paired_adapters": [],
     },
     "C0:33:3E:E4:E5:1C": {
-        "serial": "821654", "name": "Headband Pro", "color": "black", "paired_adapters": [],
+        "serial": "821654", "name": "Headband Pro", "color": "4", "paired_adapters": [],
     },
     "C1:CE:E2:E5:3B:A8": {
-        "serial": "822204", "name": "Headband Pro", "color": "new",
+        "serial": "822204", "name": "Headband Pro", "color": "3",
         "paired_adapters": [], "profile_version": "1.0", "date_added": "2026-04-21",
     },
     "C3:D3:02:0E:6A:A8": {
-        "serial": "820976", "name": "Headband", "color": "unknown", "paired_adapters": [],
+        "serial": "820976", "name": "Headband", "color": "1", "paired_adapters": [],
     },
 }
 
