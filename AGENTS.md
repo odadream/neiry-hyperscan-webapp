@@ -171,12 +171,41 @@ npm run lint
 npm run format:fix
 ```
 
+## Dashboard v2.1 Changes
+
+### Per-Device Commands (Dashboard → Gateway → CLI)
+The dashboard can now send per-device control commands via WebSocket → Gateway IPC → running CLI process.
+
+| Action | Dashboard | Gateway | CLI Handler |
+|--------|-----------|---------|-------------|
+| Connect | `send({type:'command', action:'connect', deviceId})` | `CommandExecutor.sendDeviceCommand()` | `orchestrator.connectAndValidate(device)` |
+| Disconnect | `send({type:'command', action:'disconnect', deviceId})` | IPC `manager.disconnect(deviceId)` | `manager.disconnect(deviceId)` |
+| Start | `send({type:'command', action:'start', deviceId})` | IPC `manager.startSignal(deviceId)` | `manager.startSignal(deviceId)` |
+| Stop | `send({type:'command', action:'stop', deviceId})` | IPC `manager.stopSignal(deviceId)` | `manager.stopSignal(deviceId)` |
+
+**IPC mechanism:** Gateway spawns CLI via `node node_modules/tsx/dist/cli.mjs src/core/index.ts --auto` with `stdio: [..., 'ipc']`. `tsx` proxies messages between Gateway and CLI.
+
+### Feature Flags
+Dashboard features are controlled via `apps/dashboard/src/lib/features.ts`:
+
+```typescript
+export const FEATURES = {
+  impedanceUI: false,  // Hide impedance button/modal until pipeline emits real data
+} as const;
+```
+
+### Removed / Cleaned
+- `react-router-dom` dependency (was unused)
+- `SystemControls.tsx` duplicate component (functionality already in Sidebar)
+- `SystemStatusCard.tsx` orphaned component (functionality already in Sidebar)
+
 ## Known Limitations
 
 - **Abrupt kill** (`kill -9`, power loss) leaves device in streaming mode. Recovery requires `--release` or power-cycle headset.
 - **Windows BLE** disconnect may throw non-fatal errors — caught and logged as warnings.
 - **Multi-device** max tested: 3 simultaneous headbands.
+- **Per-device connect** requires the device to have been discovered in the current CLI session. If CLI was restarted, run **Scan / Restart** first.
 
 ## Version
 
-Current: `@neiry/cli v1.1.0`
+Current: `@neiry/cli v1.1.0`, `@neiry/dashboard v2.1.0`
