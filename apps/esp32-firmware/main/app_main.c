@@ -2,13 +2,16 @@
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
+#include <stdarg.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "led_strip.h"
+#include "cJSON.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
+#include "freertos/semphr.h"
 #include "nvs_flash.h"
 
 #include "nimble/nimble_port.h"
@@ -21,6 +24,7 @@
 #include "services/gatt/ble_svc_gatt.h"
 
 static const char *TAG = "neiry_bridge_fw";
+static const uint8_t LED_BRIGHTNESS_SCALE_PERCENT = 25;
 static const uint8_t CMD_POWER_DOWN = 0x01;
 static const uint8_t CMD_GO_IDLE = 0x02;
 static const uint8_t CMD_START_SIGNAL = 0x03;
@@ -68,6 +72,11 @@ static bool stream_enabled = false;
 static bool services_ready = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static ble_addr_t pending_connect_addr = {0};
+static ble_addr_t last_scan_addr = {0};
+static char last_scan_mac[18] = {0};
+static bool has_last_scan_addr = false;
+/** When non-empty, wait for a matching Headband adv (fresh random addr) then enqueue CMD_DEVICE_CONNECT. */
+static char connect_after_scan_target[32] = {0};
 static uint16_t write_handle = 0;
 static uint16_t notify_handle = 0;
 static uint16_t notify_cccd_handle = 0;
@@ -76,7 +85,10 @@ static uint64_t last_packet_us = 0;
 static uint32_t reconnect_attempts = 0;
 static uint32_t alerts_count = 0;
 static uint32_t recoveries_count = 0;
+static bool reconnect_pending = false;
+static uint64_t reconnect_due_us = 0;
 static led_strip_handle_t led_strip = NULL;
+static SemaphoreHandle_t serial_log_mutex = NULL;
 static led_state_t led_state = LED_WAITING;
 static uint64_t led_state_since_us = 0;
 
@@ -94,48 +106,65 @@ static bool is_known_mac(const char *mac) {
     return false;
 }
 
-static void emit_ready_event(void) { printf("{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); fflush(stdout); }
-static void emit_pong_event(void) { printf("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); fflush(stdout); }
-static void emit_device_connected(const char *mac) { printf("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); fflush(stdout); }
-static void emit_device_disconnected(const char *mac) { printf("{\"type\":\"device.disconnected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); fflush(stdout); }
+static void emit_serial_json(const char *fmt, ...) {
+    if (serial_log_mutex != NULL) {
+        (void)xSemaphoreTake(serial_log_mutex, portMAX_DELAY);
+    }
+    va_list args;
+    va_start(args, fmt);
+    (void)vprintf(fmt, args);
+    va_end(args);
+    fflush(stdout);
+    if (serial_log_mutex != NULL) {
+        (void)xSemaphoreGive(serial_log_mutex);
+    }
+}
+
+static void emit_ready_event(void) { emit_serial_json("{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
+static void emit_pong_event(void) { emit_serial_json("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
+static void emit_device_connected(const char *mac) { emit_serial_json("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
+static void emit_device_disconnected(const char *mac) { emit_serial_json("{\"type\":\"device.disconnected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
 
 static void emit_error(const char *code, const char *message) {
-    printf("{\"type\":\"error\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":true}}\n", esp_timer_get_time(), code, message);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"error\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":true}}\n", esp_timer_get_time(), code, message);
 }
 
 static void emit_diag_alert(const char *code, const char *message) {
     alerts_count++;
-    printf("{\"type\":\"diag.alert\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\"}}\n", esp_timer_get_time(), code, message);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"diag.alert\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\"}}\n", esp_timer_get_time(), code, message);
+}
+
+static void emit_diag_alert_rc(const char *code, int rc, const char *stage) {
+    char msg[96];
+    (void)snprintf(msg, sizeof(msg), "%s rc=%d", stage, rc);
+    emit_diag_alert(code, msg);
 }
 
 static void emit_diag_recovery(const char *action, const char *reason) {
     recoveries_count++;
-    printf("{\"type\":\"diag.recovery\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"action\":\"%s\",\"reason\":\"%s\",\"count\":%" PRIu32 "}}\n", esp_timer_get_time(), action, reason, recoveries_count);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"diag.recovery\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"action\":\"%s\",\"reason\":\"%s\",\"count\":%" PRIu32 "}}\n", esp_timer_get_time(), action, reason, recoveries_count);
 }
 
 static void emit_diag_tick(void) {
     uint64_t now = esp_timer_get_time();
     uint64_t silence_ms = last_packet_us == 0 ? 0 : (now - last_packet_us) / 1000;
-    printf("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n", now, reconnect_attempts, alerts_count, recoveries_count, silence_ms, services_ready ? "true" : "false");
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n", now, reconnect_attempts, alerts_count, recoveries_count, silence_ms, services_ready ? "true" : "false");
 }
 
 static void emit_diag_state(const char *state, const char *reason) {
-    printf("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"%s\",\"reason\":\"%s\"}}\n", esp_timer_get_time(), state, reason);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"%s\",\"reason\":\"%s\"}}\n", esp_timer_get_time(), state, reason);
 }
 
 static void emit_diag_command(const char *command, const char *device_mac) {
-    printf("{\"type\":\"diag.command\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"command\":\"%s\",\"deviceMac\":\"%s\"}}\n", esp_timer_get_time(), command, device_mac == NULL ? "" : device_mac);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"diag.command\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"command\":\"%s\",\"deviceMac\":\"%s\"}}\n", esp_timer_get_time(), command, device_mac == NULL ? "" : device_mac);
 }
 
 static void led_apply_rgb(uint8_t r, uint8_t g, uint8_t b) {
     if (led_strip == NULL) return;
-    (void)led_strip_set_pixel(led_strip, 0, r, g, b);
+    uint8_t rs = (uint8_t)((r * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    uint8_t gs = (uint8_t)((g * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    uint8_t bs = (uint8_t)((b * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    (void)led_strip_set_pixel(led_strip, 0, rs, gs, bs);
     (void)led_strip_refresh(led_strip);
 }
 
@@ -158,10 +187,10 @@ static void update_led_pattern(void) {
     uint64_t elapsed_ms = (now - led_state_since_us) / 1000;
     switch (led_state) {
         case LED_WAITING:
-            led_apply_rgb(0, 0, 20);
+            led_apply_rgb(0, 0, 16);
             break;
         case LED_SCANNING:
-            if ((elapsed_ms / 250) % 2 == 0) led_apply_rgb(20, 12, 0);
+            if ((elapsed_ms / 250) % 2 == 0) led_apply_rgb(24, 12, 0);
             else led_apply_rgb(0, 0, 0);
             break;
         case LED_FOUND:
@@ -193,21 +222,24 @@ static void emit_scan_result_adv(const ble_addr_t *addr, int rssi, const char *n
     char mac[18] = {0};
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
     if (name == NULL || name[0] == '\0') name = "Unknown";
-    printf("{\"type\":\"scan.result\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"mac\":\"%s\",\"name\":\"%s\",\"rssi\":%d}}\n", esp_timer_get_time(), mac, name, rssi);
-    fflush(stdout);
+    emit_serial_json("{\"type\":\"scan.result\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"mac\":\"%s\",\"name\":\"%s\",\"rssi\":%d,\"addrType\":%u}}\n", esp_timer_get_time(), mac, name, rssi, (unsigned)addr->type);
 }
 
-static bool parse_mac_string(const char *mac_str, ble_addr_t *out_addr) {
-    unsigned int b[6];
-    if (sscanf(mac_str, "%02x:%02x:%02x:%02x:%02x:%02x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) return false;
-    out_addr->type = BLE_ADDR_PUBLIC;
-    out_addr->val[0] = (uint8_t)b[5];
-    out_addr->val[1] = (uint8_t)b[4];
-    out_addr->val[2] = (uint8_t)b[3];
-    out_addr->val[3] = (uint8_t)b[2];
-    out_addr->val[4] = (uint8_t)b[1];
-    out_addr->val[5] = (uint8_t)b[0];
-    return true;
+static void format_mac_from_ble_addr(const ble_addr_t *addr, char *out, size_t out_len) {
+    snprintf(out, out_len, "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
+}
+
+static bool enqueue_device_connect(const char *mac) {
+    bridge_message_t m = {.type = CMD_DEVICE_CONNECT};
+    strncpy(m.device_mac, mac, sizeof(m.device_mac) - 1);
+    m.device_mac[sizeof(m.device_mac) - 1] = '\0';
+    return xQueueSend(command_queue, &m, pdMS_TO_TICKS(20)) == pdTRUE;
+}
+
+static void invalidate_scan_addr_cache(void) {
+    has_last_scan_addr = false;
+    last_scan_mac[0] = '\0';
+    memset(&last_scan_addr, 0, sizeof(last_scan_addr));
 }
 
 static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg) {
@@ -242,6 +274,7 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
     if (error->status == BLE_HS_EDONE) {
         services_ready = (write_handle != 0 && notify_handle != 0 && notify_cccd_handle != 0);
         if (!services_ready) return 0;
+        emit_diag_state("services-ready", "gatt-ready");
         uint8_t cccd[2] = {0x01, 0x00};
         int rc = ble_gattc_write_flat(current_conn_handle, notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
         if (rc != 0) emit_diag_alert("CCCD_WRITE_FAILED", "failed to enable notify");
@@ -280,7 +313,19 @@ static int svc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
     return 0;
 }
 
-static bridge_cmd_t parse_command_type(const char *line) {
+static bridge_cmd_t parse_command_type_text(const char *type) {
+    if (strcmp(type, "scan.start") == 0) return CMD_SCAN_START;
+    if (strcmp(type, "scan.stop") == 0) return CMD_SCAN_STOP;
+    if (strcmp(type, "device.connect") == 0) return CMD_DEVICE_CONNECT;
+    if (strcmp(type, "device.disconnect") == 0) return CMD_DEVICE_DISCONNECT;
+    if (strcmp(type, "stream.start") == 0) return CMD_STREAM_START;
+    if (strcmp(type, "stream.stop") == 0) return CMD_STREAM_STOP;
+    if (strcmp(type, "ping") == 0) return CMD_PING;
+    if (strcmp(type, "diag.snapshot") == 0) return CMD_DIAG_SNAPSHOT;
+    return CMD_UNKNOWN;
+}
+
+static bridge_cmd_t parse_command_type_fallback(const char *line) {
     if (strstr(line, "\"type\":\"scan.start\"") != NULL) return CMD_SCAN_START;
     if (strstr(line, "\"type\":\"scan.stop\"") != NULL) return CMD_SCAN_STOP;
     if (strstr(line, "\"type\":\"device.connect\"") != NULL) return CMD_DEVICE_CONNECT;
@@ -292,17 +337,69 @@ static bridge_cmd_t parse_command_type(const char *line) {
     return CMD_UNKNOWN;
 }
 
-static void extract_device_mac(const char *line, char *output, size_t output_size) {
-    const char *needle = "\"deviceMac\":\"";
-    const char *start = strstr(line, needle);
+static void extract_device_mac_fallback(const char *line, char *output, size_t output_size) {
+    const char *key = strstr(line, "\"deviceMac\"");
+    if (key == NULL) { output[0] = '\0'; return; }
+    const char *colon = strchr(key, ':');
+    if (colon == NULL) { output[0] = '\0'; return; }
+    const char *start = strchr(colon, '"');
     if (start == NULL) { output[0] = '\0'; return; }
-    start += strlen(needle);
+    start += 1;
     const char *end = strchr(start, '"');
-    if (end == NULL) { output[0] = '\0'; return; }
+    if (end == NULL || end <= start) { output[0] = '\0'; return; }
     size_t len = (size_t)(end - start);
     if (len >= output_size) len = output_size - 1;
     memcpy(output, start, len);
     output[len] = '\0';
+}
+
+static bool extract_any_mac_pattern(const char *line, char *output, size_t output_size) {
+    if (output_size < 18) return false;
+    unsigned int b0, b1, b2, b3, b4, b5;
+    int matched = sscanf(
+        line,
+        "%*[^0-9A-Fa-f]%2x:%2x:%2x:%2x:%2x:%2x",
+        &b0,
+        &b1,
+        &b2,
+        &b3,
+        &b4,
+        &b5
+    );
+    if (matched != 6) return false;
+    snprintf(output, output_size, "%02x:%02x:%02x:%02x:%02x:%02x", b0, b1, b2, b3, b4, b5);
+    return true;
+}
+
+static void parse_json_command(const char *line, bridge_message_t *msg) {
+    cJSON *root = cJSON_Parse(line);
+    if (root == NULL) {
+        msg->type = parse_command_type_fallback(line);
+        extract_device_mac_fallback(line, msg->device_mac, sizeof(msg->device_mac));
+        return;
+    }
+
+    const cJSON *type_item = cJSON_GetObjectItemCaseSensitive(root, "type");
+    if (cJSON_IsString(type_item) && type_item->valuestring != NULL) {
+        msg->type = parse_command_type_text(type_item->valuestring);
+    } else {
+        msg->type = parse_command_type_fallback(line);
+    }
+
+    msg->device_mac[0] = '\0';
+    const cJSON *mac_item = cJSON_GetObjectItemCaseSensitive(root, "deviceMac");
+    if (cJSON_IsString(mac_item) && mac_item->valuestring != NULL) {
+        strncpy(msg->device_mac, mac_item->valuestring, sizeof(msg->device_mac) - 1);
+        msg->device_mac[sizeof(msg->device_mac) - 1] = '\0';
+    } else if (msg->type == CMD_DEVICE_CONNECT || msg->type == CMD_DEVICE_DISCONNECT ||
+               msg->type == CMD_STREAM_START || msg->type == CMD_STREAM_STOP) {
+        extract_device_mac_fallback(line, msg->device_mac, sizeof(msg->device_mac));
+        if (msg->device_mac[0] == '\0') {
+            (void)extract_any_mac_pattern(line, msg->device_mac, sizeof(msg->device_mac));
+        }
+    }
+
+    cJSON_Delete(root);
 }
 
 static void stop_scan(void) {
@@ -313,6 +410,12 @@ static void stop_scan(void) {
 }
 
 static void start_connect(const char *mac);
+
+static void schedule_reconnect(uint32_t delay_ms, const char *reason) {
+    reconnect_pending = true;
+    reconnect_due_us = esp_timer_get_time() + ((uint64_t)delay_ms * 1000ULL);
+    emit_diag_recovery("schedule-reconnect", reason);
+}
 
 static int gap_event_handler(struct ble_gap_event *event, void *arg) {
     (void)arg;
@@ -329,7 +432,23 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             }
             if (name[0] != '\0' && strstr(name, "Headband") != NULL) {
                 emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
+                format_mac_from_ble_addr(&event->disc.addr, last_scan_mac, sizeof(last_scan_mac));
+                last_scan_addr = event->disc.addr;
+                has_last_scan_addr = true;
                 set_led_state(LED_FOUND, "scan-result");
+                if (connect_after_scan_target[0] != '\0' && strcmp(last_scan_mac, connect_after_scan_target) == 0) {
+                    char mac_copy[32];
+                    strncpy(mac_copy, connect_after_scan_target, sizeof(mac_copy) - 1);
+                    mac_copy[sizeof(mac_copy) - 1] = '\0';
+                    connect_after_scan_target[0] = '\0';
+                    if (!enqueue_device_connect(mac_copy)) {
+                        strncpy(connect_after_scan_target, mac_copy, sizeof(connect_after_scan_target) - 1);
+                        connect_after_scan_target[sizeof(connect_after_scan_target) - 1] = '\0';
+                        emit_diag_alert("QUEUE_FULL", "defer connect after scan");
+                    } else {
+                        emit_diag_recovery("scan-hit-connect", "fresh-ble-addr");
+                    }
+                }
             }
             return 0;
         }
@@ -340,6 +459,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             if (event->connect.status == 0) {
                 current_conn_handle = event->connect.conn_handle;
                 reconnect_attempts = 0;
+                reconnect_pending = false;
+                connect_after_scan_target[0] = '\0';
                 write_handle = 0; notify_handle = 0; notify_cccd_handle = 0; services_ready = false;
                 emit_device_connected(active_mac);
                 set_led_state(LED_CONNECTED, "ble-connected");
@@ -347,19 +468,23 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
             } else {
                 reconnect_attempts++;
-                emit_diag_alert("CONNECT_FAILED", "connect failed");
+                invalidate_scan_addr_cache();
+                emit_diag_alert_rc("CONNECT_FAILED", event->connect.status, "gap connect");
                 emit_error("CONNECT_FAILED", "BLE connect failed");
                 set_led_state(LED_ERROR, "connect-failed");
+                schedule_reconnect(1200, "connect-failed");
             }
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
+            emit_diag_alert_rc("DISCONNECT_REASON", (int)event->disconnect.reason, "gap disconnect");
             current_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             stream_enabled = false;
             services_ready = false;
+            invalidate_scan_addr_cache();
             emit_device_disconnected(active_mac);
             emit_diag_recovery("auto-reconnect", "disconnect");
             set_led_state(LED_WAITING, "disconnected");
-            if (active_mac[0] != '\0') start_connect(active_mac);
+            if (active_mac[0] != '\0') schedule_reconnect(800, "disconnect");
             return 0;
         case BLE_GAP_EVENT_NOTIFY_RX: {
             if (!stream_enabled || event->notify_rx.om == NULL) return 0;
@@ -373,8 +498,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             int32_t c2 = ((int32_t)raw[6] << 16) | ((int32_t)raw[7] << 8) | raw[8];
             int32_t c3 = ((int32_t)raw[9] << 16) | ((int32_t)raw[10] << 8) | raw[11];
             last_packet_us = esp_timer_get_time();
-            printf("{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"channels\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]}}\n", last_packet_us, active_mac, sequence++, c0, c1, c2, c3);
-            fflush(stdout);
+            emit_serial_json("{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"channels\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]}}\n", last_packet_us, active_mac, sequence++, c0, c1, c2, c3);
             return 0;
         }
         default:
@@ -384,6 +508,11 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
 
 static void start_scan(void) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
+    int cancel_rc = ble_gap_conn_cancel();
+    if (cancel_rc != 0 && cancel_rc != BLE_HS_EALREADY) {
+        emit_diag_alert_rc("CONNECT_CANCEL_FAILED", cancel_rc, "ble_gap_conn_cancel");
+    }
+    reconnect_pending = false;
     if (scanning) (void)ble_gap_disc_cancel();
     struct ble_gap_disc_params params = {0};
     params.passive = 0;
@@ -399,14 +528,27 @@ static void start_scan(void) {
 static void start_connect(const char *mac) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
     if (!is_known_mac(mac)) { emit_error("UNKNOWN_DEVICE", "device MAC is not in known lab registry"); return; }
-    stop_scan();
-    if (!parse_mac_string(mac, &pending_connect_addr)) { emit_error("BAD_MAC_FORMAT", "invalid MAC format"); return; }
     strncpy(active_mac, mac, sizeof(active_mac) - 1);
-    int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, NULL);
-    if (rc != 0) {
-        emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
-        set_led_state(LED_ERROR, "connect-start-failed");
+    active_mac[sizeof(active_mac) - 1] = '\0';
+    stop_scan();
+    reconnect_pending = false;
+    if (has_last_scan_addr && strcmp(last_scan_mac, mac) == 0) {
+        connect_after_scan_target[0] = '\0';
+        pending_connect_addr = last_scan_addr;
+        emit_diag_alert_rc("CONNECT_ATTEMPT_ADDR_TYPE", pending_connect_addr.type, "connect addrType");
+        int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, NULL);
+        if (rc != 0) {
+            emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
+            emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
+            set_led_state(LED_ERROR, "connect-start-failed");
+        }
+        return;
     }
+    strncpy(connect_after_scan_target, mac, sizeof(connect_after_scan_target) - 1);
+    connect_after_scan_target[sizeof(connect_after_scan_target) - 1] = '\0';
+    emit_diag_state("scanning", "await-adv-for-connect");
+    start_scan();
+    schedule_reconnect(5000, "await-adv-retry");
 }
 
 static void disconnect_current(void) {
@@ -417,15 +559,31 @@ static void disconnect_current(void) {
 
 static void command_rx_task(void *arg) {
     (void)arg;
-    char line[256];
+    char line[512];
+    size_t line_len = 0;
     while (true) {
-        if (fgets(line, sizeof(line), stdin) == NULL) {
+        int ch = fgetc(stdin);
+        if (ch == EOF) {
             vTaskDelay(pdMS_TO_TICKS(20));
             continue;
         }
+        if (ch == '\r') continue;
+        if (ch != '\n') {
+            if (line_len < sizeof(line) - 1) {
+                line[line_len++] = (char)ch;
+            } else {
+                // Drop oversized partial line and wait for next full command.
+                line_len = 0;
+            }
+            continue;
+        }
+        line[line_len] = '\0';
+        line_len = 0;
+        // Ignore firmware-emitted events looped back over serial.
+        if (strstr(line, "\"id\"") == NULL) continue;
         bridge_message_t msg = {0};
-        msg.type = parse_command_type(line);
-        extract_device_mac(line, msg.device_mac, sizeof(msg.device_mac));
+        parse_json_command(line, &msg);
+        if (msg.type == CMD_UNKNOWN) continue;
         if (xQueueSend(command_queue, &msg, pdMS_TO_TICKS(20)) != pdTRUE) ESP_LOGW(TAG, "command queue overflow");
     }
 }
@@ -448,7 +606,13 @@ static void bridge_logic_task(void *arg) {
             }
             switch (msg.type) {
                 case CMD_SCAN_START: start_scan(); break;
-                case CMD_SCAN_STOP: stop_scan(); break;
+                case CMD_SCAN_STOP:
+                    stop_scan();
+                    if (connect_after_scan_target[0] != '\0') {
+                        emit_error("CONNECT_DEFERRED_ABORTED", "scan stopped before connect");
+                        connect_after_scan_target[0] = '\0';
+                    }
+                    break;
                 case CMD_DEVICE_CONNECT: start_connect(msg.device_mac); break;
                 case CMD_DEVICE_DISCONNECT: stream_enabled = false; disconnect_current(); set_led_state(LED_WAITING, "device-disconnect"); break;
                 case CMD_STREAM_START:
@@ -470,6 +634,14 @@ static void bridge_logic_task(void *arg) {
                 case CMD_PING: emit_pong_event(); break;
                 case CMD_DIAG_SNAPSHOT: emit_diag_tick(); break;
                 default: emit_error("UNKNOWN_COMMAND", "unsupported command"); break;
+            }
+        }
+
+        if (reconnect_pending && current_conn_handle == BLE_HS_CONN_HANDLE_NONE && active_mac[0] != '\0') {
+            uint64_t now = esp_timer_get_time();
+            if (now >= reconnect_due_us) {
+                reconnect_pending = false;
+                start_connect(active_mac);
             }
         }
 
@@ -511,12 +683,15 @@ void app_main(void) {
     }
 
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
+    serial_log_mutex = xSemaphoreCreateMutex();
     if (command_queue == NULL) {
         ESP_LOGE(TAG, "Failed to create command queue");
         return;
     }
 
     ESP_ERROR_CHECK(nimble_port_init());
+    // Keep serial transport JSONL clean: NimBLE info logs break line-delimited JSON parsing.
+    esp_log_level_set("NimBLE", ESP_LOG_WARN);
     ble_hs_cfg.sync_cb = on_sync;
     ble_svc_gap_init();
     ble_svc_gatt_init();
