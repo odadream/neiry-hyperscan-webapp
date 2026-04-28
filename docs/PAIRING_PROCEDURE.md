@@ -94,6 +94,12 @@ The script automatically:
 | 822058 | fc:e3:27:df:34:61 | ✅ Validated | Battery 65%. Works via SDK + BLE. |
 | 822204 | c1:ce:e2:e5:3b:a8 | ✅ Validated | New device, registered |
 
+### Bridge Controller Registry
+
+| Controller | Revision | Port | Status | Notes |
+|------------|----------|------|--------|-------|
+| ESP32-C5-DevKitC-1 | v1.2 | COM4 | ✅ Registered | See `docs/device-profile-esp32-c5-devkitc-1-v1.2.md` |
+
 ## Technical Details
 
 - **Pairing mode duration:** ~30-60 seconds (LED blinking rapidly)
