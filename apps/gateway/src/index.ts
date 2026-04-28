@@ -29,6 +29,9 @@ async function main() {
   const unifier = new Unifier(wss, executor);
   unifier.start();
 
+  // Send current state to new dashboard clients
+  wss.onConnect = (ws) => unifier.sendSnapshot(ws);
+
   // Forward commands from dashboard
   wss.onCommand = (msg) => unifier.onCommand(msg);
 

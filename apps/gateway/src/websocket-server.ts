@@ -8,9 +8,15 @@ export interface WSMessage {
   [key: string]: unknown;
 }
 
+const MAX_BUFFERED_AMOUNT = 100 * 1024 * 1024; // 100 MB — give Dashboard time to startup
+const HEARTBEAT_INTERVAL_MS = 30000;
+const HEARTBEAT_TIMEOUT_MS = 60000; // 60s — don't kill slow-starting clients
+
 export class GatewayWebSocketServer {
   private wss?: WebSocketServer;
   private clients = new Set<WebSocket>();
+  private lastPong = new Map<WebSocket, number>();
+  private heartbeatInterval?: ReturnType<typeof setInterval>;
 
   constructor(private port: number) {}
 
@@ -29,14 +35,23 @@ export class GatewayWebSocketServer {
     this.wss.on('connection', (ws: WebSocket) => {
       console.log('[WS] Client connected');
       this.clients.add(ws);
+      this.lastPong.set(ws, Date.now());
+      this.onConnect?.(ws);
+
+      ws.on('pong', () => {
+        this.lastPong.set(ws, Date.now());
+      });
+
       ws.on('close', () => {
-        this.clients.delete(ws);
+        this.removeClient(ws);
         console.log('[WS] Client disconnected');
       });
+
       ws.on('error', (err) => {
         console.error('[WS] Client error:', err);
-        this.clients.delete(ws);
+        this.removeClient(ws);
       });
+
       // Handle incoming commands from dashboard
       ws.on('message', (data: Buffer) => {
         try {
@@ -47,12 +62,32 @@ export class GatewayWebSocketServer {
         }
       });
     });
+
+    // Heartbeat: ping clients and terminate stale ones
+    this.heartbeatInterval = setInterval(() => {
+      const now = Date.now();
+      for (const ws of this.clients) {
+        if (ws.readyState === WebSocket.OPEN) {
+          const lastPong = this.lastPong.get(ws) || 0;
+          if (now - lastPong > HEARTBEAT_INTERVAL_MS + HEARTBEAT_TIMEOUT_MS) {
+            console.warn('[WS] Client heartbeat timeout, terminating');
+            ws.terminate();
+            this.removeClient(ws);
+            continue;
+          }
+          ws.ping();
+        }
+      }
+    }, HEARTBEAT_INTERVAL_MS);
+
     console.log(`[WS] Server listening on ws://localhost:${this.port}`);
   }
 
   stop(): void {
-    for (const ws of this.clients) ws.close();
+    if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+    for (const ws of this.clients) ws.terminate();
     this.clients.clear();
+    this.lastPong.clear();
     this.wss?.close();
   }
 
@@ -60,6 +95,12 @@ export class GatewayWebSocketServer {
     const payload = JSON.stringify(msg);
     for (const ws of this.clients) {
       if (ws.readyState === WebSocket.OPEN) {
+        if (ws.bufferedAmount > MAX_BUFFERED_AMOUNT) {
+          console.warn(`[WS] Client buffer overflow (${ws.bufferedAmount} bytes), terminating`);
+          ws.terminate();
+          this.removeClient(ws);
+          continue;
+        }
         ws.send(payload);
       }
     }
@@ -67,8 +108,19 @@ export class GatewayWebSocketServer {
 
   sendTo(ws: WebSocket, msg: WSMessage): void {
     if (ws.readyState === WebSocket.OPEN) {
+      if (ws.bufferedAmount > MAX_BUFFERED_AMOUNT) {
+        console.warn(`[WS] Client buffer overflow (${ws.bufferedAmount} bytes), terminating`);
+        ws.terminate();
+        this.removeClient(ws);
+        return;
+      }
       ws.send(JSON.stringify(msg));
     }
+  }
+
+  private removeClient(ws: WebSocket): void {
+    this.clients.delete(ws);
+    this.lastPong.delete(ws);
   }
 
   private async handleCommand(msg: WSMessage, ws: WebSocket): Promise<void> {
@@ -79,5 +131,6 @@ export class GatewayWebSocketServer {
     }
   }
 
+  onConnect?: (ws: WebSocket) => void;
   onCommand?: (msg: WSMessage) => void | Promise<void>;
 }

@@ -44,7 +44,7 @@ export class LSLInletManager {
     this.running = false;
     if (this.intervalId) clearInterval(this.intervalId);
     for (const s of this.streams.values()) {
-      this.safeKill(s.proc);
+      this.killStream(s.proc);
     }
     this.streams.clear();
     this.lastExit.clear();
@@ -56,7 +56,27 @@ export class LSLInletManager {
   private safeKill(proc: ChildProcess): void {
     if (!proc.killed && proc.exitCode === null) {
       try {
-        proc.kill('SIGTERM');
+        proc.kill();
+      } catch {
+        // ignore
+      }
+    }
+  }
+
+  private killStream(proc: ChildProcess): void {
+    if (!proc.killed && proc.exitCode === null) {
+      try {
+        proc.kill();
+        // Force-kill fallback after 5s (Windows may ignore graceful signals)
+        setTimeout(() => {
+          if (!proc.killed && proc.exitCode === null) {
+            try {
+              proc.kill('SIGKILL');
+            } catch {
+              // ignore
+            }
+          }
+        }, 5000);
       } catch {
         // ignore
       }
@@ -71,10 +91,12 @@ export class LSLInletManager {
       });
       this.discoverProc = proc;
       let stdout = '';
-      proc.stdout?.on('data', (chunk: Buffer) => {
+
+      const onData = (chunk: Buffer) => {
         stdout += chunk.toString();
-      });
-      proc.on('close', () => {
+      };
+
+      const onClose = () => {
         try {
           const lines = stdout.trim().split('\n').filter(Boolean);
           const result = lines
@@ -92,8 +114,13 @@ export class LSLInletManager {
         } catch (err) {
           console.error('[LSL] Discovery parse error:', err);
         }
+        proc.stdout?.off('data', onData);
+        proc.off('close', onClose);
         resolve();
-      });
+      };
+
+      proc.stdout?.on('data', onData);
+      proc.on('close', onClose);
     });
   }
 
@@ -122,7 +149,7 @@ export class LSLInletManager {
     // Remove stale
     for (const [id, s] of this.streams) {
       if (!activeIds.has(id)) {
-        this.safeKill(s.proc);
+        this.killStream(s.proc);
         this.streams.delete(id);
         this.lastExit.delete(id);
       }
@@ -144,7 +171,7 @@ export class LSLInletManager {
     };
     this.streams.set(deviceId, streamData);
 
-    proc.stdout?.on('data', (chunk: Buffer) => {
+    const onData = (chunk: Buffer) => {
       const lines = chunk.toString().split('\n').filter(Boolean);
       for (const line of lines) {
         try {
@@ -171,24 +198,38 @@ export class LSLInletManager {
           // ignore parse errors
         }
       }
-    });
+    };
 
-    proc.stderr?.on('data', (chunk: Buffer) => {
+    const onStderr = (chunk: Buffer) => {
       console.error(`[LSL ${deviceId}]`, chunk.toString().trim());
-    });
+    };
 
-    proc.on('error', (err) => {
+    const onError = (err: Error) => {
       console.error(`[LSL ${deviceId}] Spawn error:`, err.message);
+      cleanup();
       this.streams.delete(deviceId);
       this.lastExit.set(deviceId, Date.now());
-    });
+    };
 
-    proc.on('exit', (code, signal) => {
+    const onExit = (code: number | null, signal: string | null) => {
       const reason = signal ? `signal ${signal}` : `code ${code}`;
       console.log(`[LSL ${deviceId}] Stream exited with ${reason}`);
+      cleanup();
       this.streams.delete(deviceId);
       this.lastExit.set(deviceId, Date.now());
-    });
+    };
+
+    const cleanup = () => {
+      proc.stdout?.off('data', onData);
+      proc.stderr?.off('data', onStderr);
+      proc.off('error', onError);
+      proc.off('exit', onExit);
+    };
+
+    proc.stdout?.on('data', onData);
+    proc.stderr?.on('data', onStderr);
+    proc.on('error', onError);
+    proc.on('exit', onExit);
   }
 
   private normalizeDeviceId(sourceId: string): string {

@@ -4,6 +4,7 @@ import type { EEGSample } from './downsampler.js';
 import type { OSCMessage } from './osc-listener.js';
 import type { SystemStatus } from './system-monitor.js';
 import type { GatewayWebSocketServer, WSMessage } from './websocket-server.js';
+import type { WebSocket } from 'ws';
 import { CommandExecutor } from './command-executor.js';
 import { DEVICE_REGISTRY, DEVICE_SERIALS } from 'neiry-ble-core';
 
@@ -50,8 +51,8 @@ export class Unifier {
   constructor(private wss: GatewayWebSocketServer, private executor: CommandExecutor) {}
 
   start(): void {
-    // Flush EEG buffers every 100ms (50 Hz batches)
-    this.eegFlushInterval = setInterval(() => this.flushEEG(), 100);
+    // Flush EEG buffers every 200ms (~5 Hz WebSocket updates)
+    this.eegFlushInterval = setInterval(() => this.flushEEG(), 200);
   }
 
   stop(): void {
@@ -76,7 +77,12 @@ export class Unifier {
   private flushEEG(): void {
     for (const dev of this.devices.values()) {
       if (dev.eegBuffer.length === 0) continue;
-      // Send a batched chunk (all new samples since last flush)
+      // Sliding buffer: if client is lagging, drop old samples and keep only
+      // the freshest. Never send more than 1 second of data at once.
+      const maxBatch = 50; // 1 sec @ 50 Hz
+      if (dev.eegBuffer.length > maxBatch) {
+        dev.eegBuffer.splice(0, dev.eegBuffer.length - maxBatch);
+      }
       const samples = dev.eegBuffer.splice(0, dev.eegBuffer.length);
       const channels: Record<string, number[]> = {};
       for (const s of samples) {
@@ -172,6 +178,43 @@ export class Unifier {
   onSystemStatus(status: SystemStatus): void {
     this.systemStatus = status;
     this.wss.broadcast({ type: 'system.status', ...status });
+  }
+
+  // --- Send full state snapshot to a single client (called on connect) ---
+  sendSnapshot(ws: WebSocket): void {
+    // Send device.info, state, battery, stats, bandpower for all known devices
+    for (const dev of this.devices.values()) {
+      this.wss.sendTo(ws, {
+        type: 'device.info',
+        deviceId: dev.deviceId,
+        serial: dev.serial,
+        macShort: dev.macShort,
+        name: dev.name,
+        color: dev.color,
+        status: dev.status,
+      });
+      this.wss.sendTo(ws, {
+        type: 'device.state',
+        deviceId: dev.deviceId,
+        state: dev.connectionState,
+        rssi: dev.rssi,
+      });
+      if (dev.battery !== null) {
+        this.wss.sendTo(ws, { type: 'device.battery', deviceId: dev.deviceId, level: dev.battery });
+      }
+      this.wss.sendTo(ws, { type: 'device.stats', deviceId: dev.deviceId, ...dev.stats });
+      if (dev.bandpower) {
+        this.wss.sendTo(ws, { type: 'dsp.bandpower', deviceId: dev.deviceId, ...dev.bandpower });
+      }
+    }
+    // Send sync pairs if any
+    if (this.syncPairs.length > 0) {
+      this.wss.sendTo(ws, { type: 'sync.matrix', pairs: this.syncPairs });
+    }
+    // Send system status if available
+    if (this.systemStatus) {
+      this.wss.sendTo(ws, { type: 'system.status', ...this.systemStatus });
+    }
   }
 
   // --- Commands from dashboard ---
