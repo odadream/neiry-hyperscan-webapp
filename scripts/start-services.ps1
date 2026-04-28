@@ -1,15 +1,47 @@
-# Neiry Service Launcher - Independent Process Trees
-# Each service runs in its own cmd window with its own process tree
-# This avoids job-object conflicts and 300s background task timeouts
+# Neiry Service Launcher — starts Gateway, Dashboard, CLI in separate windows
+# Optional: OSC splitter for TouchDesigner
 
 param(
-    [switch]$KillStale
+    [switch]$KillStale,
+    [switch]$TouchDesigner,
+    [switch]$Help
 )
 
 $root = "D:\YandexDisk\_ODA2\Software\LAB Neiry\neiry-hyperscan-webapp"
 
-Write-Host "=== Neiry Service Launcher ===" -ForegroundColor Cyan
-Write-Host "Root: $root" -ForegroundColor DarkGray
+# ── Help ───────────────────────────────────────────────────────────
+if ($Help) {
+    Write-Host @"
+
+Neiry Service Launcher
+======================
+
+Usage:
+    .\start-services.ps1 [options]
+
+Options:
+    -KillStale        Kill stale node processes and free ports before starting
+    -TouchDesigner    Enable OSC splitter for TouchDesigner (port 7003)
+                      Gateway listens on 7000, splitter fans out 7002 -> 7000 + 7003
+    -Help             Show this help message
+
+Examples:
+    .\start-services.ps1                          # default
+    .\start-services.ps1 -KillStale               # with cleanup
+    .\start-services.ps1 -TouchDesigner           # + TouchDesigner feed
+    .\start-services.ps1 -KillStale -TouchDesigner # cleanup + TD
+
+Per-service restart (if one crashes):
+    Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; npx tsx src/index.ts
+    Dashboard: cd apps\dashboard; npx vite
+    CLI:       cd apps\cli      ; npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999
+
+With TouchDesigner mode, Gateway needs a different OSC port:
+    Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; `$env:GATEWAY_OSC_PORT='7000'; npx tsx src/index.ts
+
+"@ -ForegroundColor Cyan
+    exit 0
+}
 
 # ── Kill stale processes ───────────────────────────────────────────
 if ($KillStale) {
@@ -35,7 +67,36 @@ if ($portConn) {
     Start-Sleep 1
 }
 
-# ── Helper to start a service in its own cmd window ────────────────
+# ── TouchDesigner: start OSC splitter ──────────────────────────────
+if ($TouchDesigner) {
+    Write-Host "`n[TD] Enabling TouchDesigner OSC feed..." -ForegroundColor Cyan
+    $splitterCmd = "title Neiry OSC Splitter && cd /d `"$root`" && python apps/cli/src/tools/development/osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003"
+    Start-Process cmd.exe -ArgumentList "/k", $splitterCmd
+    Write-Host "[TD] OSC Splitter listening on 7002 -> 7000 (Gateway) + 7003 (TouchDesigner)" -ForegroundColor Green
+    Start-Sleep 2
+}
+
+# ── Service definitions ────────────────────────────────────────────
+$services = @(
+    @{ Name = "Gateway";  Dir = "$root\apps\gateway";  Cmd = "set NODE_OPTIONS=--max-old-space-size=4096 && npx tsx src/index.ts" },
+    @{ Name = "Dashboard"; Dir = "$root\apps\dashboard"; Cmd = "npx vite" },
+    @{ Name = "CLI";      Dir = "$root\apps\cli";      Cmd = "npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999" }
+)
+
+# Set env var for Gateway if TouchDesigner mode is active
+# (Setting it in PowerShell ensures child cmd.exe processes inherit it)
+if ($TouchDesigner) {
+    $env:GATEWAY_OSC_PORT = "7000"
+}
+
+# ── Launch services in separate windows ────────────────────────────
+Write-Host "=== Neiry Service Launcher ===" -ForegroundColor Cyan
+Write-Host "Root: $root" -ForegroundColor DarkGray
+if ($TouchDesigner) {
+    Write-Host "TouchDesigner: OSC on port 7003 (via splitter on 7002)" -ForegroundColor Magenta
+}
+
+# Helper to start a service in its own cmd window
 function Start-NeiryService {
     param(
         [string]$Name,
@@ -44,21 +105,35 @@ function Start-NeiryService {
     )
     Write-Host "Starting $Name..." -ForegroundColor Green
     $title = "Neiry $Name"
-    # Use cmd /k to keep window open so errors are visible
     $fullCmd = "title $title && cd /d `"$WorkingDir`" && $Command"
     Start-Process cmd.exe -ArgumentList "/k", $fullCmd
 }
 
-# ── Launch services ────────────────────────────────────────────────
 Start-Sleep -Milliseconds 500
-Start-NeiryService -Name "Gateway" -WorkingDir "$root\apps\gateway" -Command "npm run dev"
+Start-NeiryService -Name $services[0].Name -WorkingDir $services[0].Dir -Command $services[0].Cmd
 
 Start-Sleep 3
-Start-NeiryService -Name "Dashboard" -WorkingDir "$root\apps\dashboard" -Command "npm run dev"
+Start-NeiryService -Name $services[1].Name -WorkingDir $services[1].Dir -Command $services[1].Cmd
 
 Start-Sleep 2
-Start-NeiryService -Name "CLI" -WorkingDir "$root\apps\cli" -Command "npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999"
+Start-NeiryService -Name $services[2].Name -WorkingDir $services[2].Dir -Command $services[2].Cmd
 
 Write-Host "`nAll services launched in separate windows." -ForegroundColor Green
-Write-Host "Close individual windows to stop services." -ForegroundColor DarkGray
-Write-Host "To restart with cleanup: .\scripts\start-services.ps1 -KillStale" -ForegroundColor Cyan
+
+# ── Post-launch info ───────────────────────────────────────────────
+Write-Host "`n──────────────────────────────────────────────" -ForegroundColor DarkGray
+Write-Host "Per-service restart commands (if one crashes):" -ForegroundColor Yellow
+if ($TouchDesigner) {
+    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; `$env:GATEWAY_OSC_PORT='7000'; npx tsx src/index.ts" -ForegroundColor Gray
+} else {
+    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; npx tsx src/index.ts" -ForegroundColor Gray
+}
+Write-Host "  Dashboard: cd apps\dashboard; npx vite" -ForegroundColor Gray
+Write-Host "  CLI:       cd apps\cli      ; npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999" -ForegroundColor Gray
+if ($TouchDesigner) {
+    Write-Host "  Splitter:  python apps\cli\src\tools\development\osc-splitter.py --listen-port 7002 --forward 127.0.0.1:7000 127.0.0.1:7003" -ForegroundColor Gray
+    Write-Host "`nTouchDesigner: OSC In CHOP -> Network Port = 7003" -ForegroundColor Magenta
+}
+Write-Host "──────────────────────────────────────────────" -ForegroundColor DarkGray
+Write-Host "Stop all: .\scripts\stop-services.ps1" -ForegroundColor Cyan
+Write-Host "Help:     .\scripts\start-services.ps1 -Help" -ForegroundColor Cyan

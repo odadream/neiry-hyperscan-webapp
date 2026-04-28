@@ -45,7 +45,7 @@ if (Test-Path $pidFile) {
       Stop-Process -Id ([int]$pidText) -ErrorAction Stop
       Write-Warning "Graceful shutdown timed out; process $pidText stopped."
     } catch {
-      Write-Warning "Failed to stop PID $pidText: $($_.Exception.Message)"
+      Write-Warning "Failed to stop PID ${pidText}: $($_.Exception.Message)"
     }
   }
   Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
