@@ -441,7 +441,8 @@ python apps/visualizer/src/osc-bridge.py --osc-port 7000 --ws-port 8080
 | `osc-splitter.py` | `apps/cli/src/tools/development/` | UDP OSC 1→N forwarder |
 | `osc-bridge.py` | `apps/visualizer/src/` | OSC → WebSocket |
 | `lsl-simulator.py` | `apps/visualizer/src/` | Fake EEG for testing |
-| `pipeline-launcher.py` | `scripts/` | Unified launcher |
+| `start-services.ps1` | `scripts/` | Start Gateway + Dashboard + CLI |
+| `stop-services.ps1` | `scripts/` | Graceful shutdown |
 
 ---
 

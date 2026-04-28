@@ -37,8 +37,9 @@ neiry-hyperscan-webapp/
 │   └── neiry-ble-core/         # Shared BLE protocol library
 │
 ├── scripts/                    # Automation scripts
-│   ├── start-real.ps1          # Single-command launcher
-│   └── pipeline-launcher.py    # HTTP API launcher
+│   ├── start-services.ps1      # Start Gateway + Dashboard + CLI
+│   ├── stop-services.ps1       # Graceful shutdown
+│   └── legacy/                 # Deprecated scripts (see README)
 │
 ├── docs/                       # Documentation (ONLY here)
 │   ├── architecture/           # System design docs
