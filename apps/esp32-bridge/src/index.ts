@@ -1,6 +1,6 @@
 import { loadConfig } from './config.js';
 import { Logger } from './logger.js';
-import type { BridgeEvent } from './protocol.js';
+import type { BridgeEvent, BridgeCommand } from './protocol.js';
 import { AutoRunner } from './services/auto-runner.js';
 import { DiagnosticsReporter } from './services/diagnostics-reporter.js';
 import { HealthMonitor } from './services/health-monitor.js';
@@ -115,6 +115,22 @@ async function main(): Promise<void> {
       res.statusCode = 200;
       res.setHeader('content-type', 'application/json');
       res.end(JSON.stringify({ ok: true, status }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/command') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const cmd = JSON.parse(body) as BridgeCommand;
+          await serial.send(cmd);
+          res.statusCode = 202;
+          res.end('accepted');
+        } catch (err) {
+          res.statusCode = 400;
+          res.end('invalid command');
+        }
+      });
       return;
     }
     res.statusCode = 404;

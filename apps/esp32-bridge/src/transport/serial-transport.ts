@@ -45,6 +45,14 @@ export class SerialTransport {
     this.port.on('error', (error: Error) => {
       this.emitter.emit('error', error);
     });
+
+    this.port.on('close', () => {
+      this.emitter.emit('error', new Error('Serial port closed unexpectedly'));
+    });
+
+    this.port.on('disconnect', (error: Error | null) => {
+      this.emitter.emit('error', error ?? new Error('Serial port disconnected'));
+    });
   }
 
   async close(): Promise<void> {

@@ -46,6 +46,7 @@ typedef enum {
     CMD_STREAM_STOP,
     CMD_PING,
     CMD_DIAG_SNAPSHOT,
+    CMD_BOND_CLEAR,
     CMD_UNKNOWN
 } bridge_cmd_t;
 
@@ -272,6 +273,29 @@ static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *er
     return 0;
 }
 
+static int mtu_exchange_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t mtu, void *arg) {
+    (void)conn_handle; (void)mtu; (void)arg;
+    if (error->status == 0) {
+        emit_diag_state("mtu-exchanged", "gatt-mtu-ready");
+    } else {
+        emit_diag_alert_rc("MTU_EXCHANGE_FAILED", error->status, "mtu exchange");
+    }
+    return 0;
+}
+
+static void update_connection_params(uint16_t conn_handle) {
+    struct ble_gap_upd_params params = {
+        .itvl_min = 6,
+        .itvl_max = 12,
+        .latency = 0,
+        .supervision_timeout = 100,
+        .min_ce_len = 0,
+        .max_ce_len = 0
+    };
+    int rc = ble_gap_update_params(conn_handle, &params);
+    if (rc != 0) emit_diag_alert_rc("CONN_PARAMS_UPDATE_FAILED", rc, "ble_gap_update_params");
+}
+
 static int run_startup_sequence(void) {
     if (!services_ready || write_handle == 0) return -1;
     int rc = ble_gattc_write_flat(current_conn_handle, write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, NULL);
@@ -299,6 +323,9 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
         services_ready = (write_handle != 0 && notify_handle != 0 && notify_cccd_handle != 0);
         if (!services_ready) return 0;
         emit_diag_state("services-ready", "gatt-ready");
+        update_connection_params(current_conn_handle);
+        int rc_mtu = ble_gattc_exchange_mtu(current_conn_handle, mtu_exchange_cb, NULL);
+        if (rc_mtu != 0) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
         uint8_t cccd[2] = {0x01, 0x00};
         int rc = ble_gattc_write_flat(current_conn_handle, notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
         if (rc != 0) emit_diag_alert("CCCD_WRITE_FAILED", "failed to enable notify");
@@ -346,6 +373,7 @@ static bridge_cmd_t parse_command_type_text(const char *type) {
     if (strcmp(type, "stream.stop") == 0) return CMD_STREAM_STOP;
     if (strcmp(type, "ping") == 0) return CMD_PING;
     if (strcmp(type, "diag.snapshot") == 0) return CMD_DIAG_SNAPSHOT;
+    if (strcmp(type, "bond.clear") == 0) return CMD_BOND_CLEAR;
     return CMD_UNKNOWN;
 }
 
@@ -358,6 +386,7 @@ static bridge_cmd_t parse_command_type_fallback(const char *line) {
     if (strstr(line, "\"type\":\"stream.stop\"") != NULL) return CMD_STREAM_STOP;
     if (strstr(line, "\"type\":\"ping\"") != NULL) return CMD_PING;
     if (strstr(line, "\"type\":\"diag.snapshot\"") != NULL) return CMD_DIAG_SNAPSHOT;
+    if (strstr(line, "\"type\":\"bond.clear\"") != NULL) return CMD_BOND_CLEAR;
     return CMD_UNKNOWN;
 }
 
@@ -512,6 +541,13 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             set_led_state(LED_WAITING, "disconnected");
             if (active_mac[0] != '\0') schedule_reconnect(800, "disconnect");
             return 0;
+        case BLE_GAP_EVENT_CONN_UPDATE:
+            if (event->conn_update.status == 0) {
+                emit_diag_state("conn-updated", "connection-params-updated");
+            } else {
+                emit_diag_alert_rc("CONN_UPDATE_FAILED", event->conn_update.status, "gap conn update");
+            }
+            return 0;
         case BLE_GAP_EVENT_ENC_CHANGE:
             if (event->enc_change.status == 0) {
                 emit_diag_state("encrypted", "security-established");
@@ -646,6 +682,7 @@ static void bridge_logic_task(void *arg) {
                 case CMD_STREAM_STOP: emit_diag_command("stream.stop", msg.device_mac); break;
                 case CMD_PING: emit_diag_command("ping", msg.device_mac); break;
                 case CMD_DIAG_SNAPSHOT: emit_diag_command("diag.snapshot", msg.device_mac); break;
+                case CMD_BOND_CLEAR: emit_diag_command("bond.clear", msg.device_mac); break;
                 default: break;
             }
             switch (msg.type) {
@@ -677,6 +714,18 @@ static void bridge_logic_task(void *arg) {
                 case CMD_STREAM_STOP: stream_enabled = false; set_led_state(LED_CONNECTED, "stream-stopped"); break;
                 case CMD_PING: emit_pong_event(); break;
                 case CMD_DIAG_SNAPSHOT: emit_diag_tick(); break;
+                case CMD_BOND_CLEAR:
+                    disconnect_current();
+                    vTaskDelay(pdMS_TO_TICKS(200));
+                    {
+                        int rc_unpair = ble_store_util_delete_all_peers();
+                        if (rc_unpair != 0) {
+                            emit_diag_alert_rc("BOND_CLEAR_FAILED", rc_unpair, "ble_store_util_delete_all_peers");
+                        } else {
+                            emit_diag_recovery("bond-cleared", "all peers removed");
+                        }
+                    }
+                    break;
                 default: emit_error("UNKNOWN_COMMAND", "unsupported command"); break;
             }
         }

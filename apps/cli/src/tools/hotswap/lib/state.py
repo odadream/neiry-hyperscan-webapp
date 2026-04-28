@@ -54,6 +54,10 @@ ADAPTER_REGISTRY = {
         "type": "USB", "chip": "Realtek BT5.0 (ASUS)", "host": "localhost",
         "hci": None, "platform": "windows", "mac": None,
     },
+    "esp32_c5": {
+        "type": "Bridge", "chip": "ESP32-C5 NimBLE", "host": "localhost",
+        "hci": None, "platform": "esp32", "mac": None,
+    },
 }
 
 # LED state → what it means for the operator

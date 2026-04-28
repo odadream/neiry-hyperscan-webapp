@@ -6,7 +6,8 @@ export type BridgeCommandType =
   | 'stream.start'
   | 'stream.stop'
   | 'ping'
-  | 'diag.snapshot';
+  | 'diag.snapshot'
+  | 'bond.clear';
 
 export interface BridgeCommand {
   id: string;
