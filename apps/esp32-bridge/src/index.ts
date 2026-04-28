@@ -5,10 +5,14 @@ import { AutoRunner } from './services/auto-runner.js';
 import { DiagnosticsReporter } from './services/diagnostics-reporter.js';
 import { HealthMonitor } from './services/health-monitor.js';
 import { HeadbandSessionManager } from './services/headband-session-manager.js';
+import { LSLExporter } from './services/lsl-exporter.js';
 import { GatewayClient } from './transport/gateway-client.js';
 import { SerialTransport } from './transport/serial-transport.js';
 import { join } from 'node:path';
 import { createServer } from 'node:http';
+
+const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
+const EEG_SAMPLE_RATE = 250;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -28,6 +32,8 @@ async function main(): Promise<void> {
   );
   await reporter.init();
 
+  const lslExporter = new LSLExporter();
+
   const autoRunner = new AutoRunner({
     firmwareDir: join(process.cwd(), config.espFirmwareDir),
     bridgeDir: process.cwd(),
@@ -43,7 +49,7 @@ async function main(): Promise<void> {
   gateway.connect();
 
   serial.on('event', (event) => {
-    handleEvent(event, manager, monitor, gateway, serial, logger, reporter).catch((error: unknown) => {
+    handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       logger.error('event handler failed', { message });
     });
@@ -90,6 +96,7 @@ async function main(): Promise<void> {
     await softStopBridge(serial, manager, logger);
     gateway.close();
     autoRunner.stop();
+    lslExporter.destroyAll();
     await serial.close();
     const files = await reporter.finalize();
     logger.info('diagnostics-finalized', files);
@@ -171,11 +178,46 @@ async function handleEvent(
   serial: SerialTransport,
   logger: Logger,
   reporter: DiagnosticsReporter,
+  lslExporter: LSLExporter,
 ): Promise<void> {
   gateway.sendEvent(event);
   await reporter.onEvent(event);
   if (event.type === 'stream.packet') {
     monitor.onPacket();
+    const payload = event.payload;
+    if (payload && Array.isArray(payload.frames)) {
+      const deviceMac = event.deviceMac ?? 'unknown';
+      const baseSeq = typeof payload.sequence === 'number' ? payload.sequence : 0;
+      const frames = payload.frames as number[][];
+      const dt = 1.0 / EEG_SAMPLE_RATE;
+      const now = Date.now() / 1000;
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
+        if (!Array.isArray(frame) || frame.length < 4) continue;
+        const sample: Record<string, number> = {
+          [EEG_CHANNELS[0]]: frame[0],
+          [EEG_CHANNELS[1]]: frame[1],
+          [EEG_CHANNELS[2]]: frame[2],
+          [EEG_CHANNELS[3]]: frame[3],
+        };
+        lslExporter.pushSample(deviceMac, sample, now + i * dt);
+      }
+    }
+  }
+
+  if (event.type === 'device.connected' && event.deviceMac) {
+    const mac = event.deviceMac;
+    logger.info('Creating LSL outlet for device', { mac });
+    await lslExporter.createOutlet({
+      deviceId: mac,
+      deviceName: `Neiry-${mac.slice(-5).replace(/:/g, '')}`,
+      channels: EEG_CHANNELS,
+      sampleRate: EEG_SAMPLE_RATE,
+    });
+  }
+
+  if (event.type === 'device.disconnected' && event.deviceMac) {
+    lslExporter.destroyOutlet(event.deviceMac);
   }
 
   const commands = manager.handleEvent(event);

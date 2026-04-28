@@ -48,3 +48,10 @@ export interface EegFrame {
   channels: number[];
   battery?: number;
 }
+
+export interface EegPacket {
+  sequence: number;
+  sampleRate: number;
+  frames: number[][];
+  battery?: number;
+}

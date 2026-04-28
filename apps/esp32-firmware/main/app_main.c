@@ -218,6 +218,30 @@ static void update_led_pattern(void) {
     }
 }
 
+static int32_t parse_int24_le(const uint8_t *p) {
+    uint32_t val = (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16);
+    if (val & 0x800000) val |= 0xFF000000;
+    return (int32_t)val;
+}
+
+static void emit_stream_packet(uint32_t seq, const int32_t *frames, int frame_count) {
+    char buf[512];
+    char *p = buf;
+    int remaining = sizeof(buf);
+    int n = snprintf(p, remaining, "{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), active_mac, seq);
+    p += n; remaining -= n;
+    for (int i = 0; i < frame_count; i++) {
+        n = snprintf(p, remaining, "%s[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
+            i > 0 ? "," : "",
+            frames[i * 4 + 0], frames[i * 4 + 1], frames[i * 4 + 2], frames[i * 4 + 3]);
+        p += n; remaining -= n;
+    }
+    n = snprintf(p, remaining, "]}}\n");
+    p += n; remaining -= n;
+    (void)remaining;
+    emit_serial_json("%s", buf);
+}
+
 static void emit_scan_result_adv(const ble_addr_t *addr, int rssi, const char *name) {
     char mac[18] = {0};
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
@@ -466,6 +490,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 set_led_state(LED_CONNECTED, "ble-connected");
                 int rc = ble_gattc_disc_svc_by_uuid(current_conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
+                int rc_sec = ble_gap_security_initiate(current_conn_handle);
+                if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
             } else {
                 reconnect_attempts++;
                 invalidate_scan_addr_cache();
@@ -486,19 +512,37 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             set_led_state(LED_WAITING, "disconnected");
             if (active_mac[0] != '\0') schedule_reconnect(800, "disconnect");
             return 0;
+        case BLE_GAP_EVENT_ENC_CHANGE:
+            if (event->enc_change.status == 0) {
+                emit_diag_state("encrypted", "security-established");
+            } else {
+                emit_diag_alert_rc("ENCRYPTION_FAILED", event->enc_change.status, "gap enc change");
+            }
+            return 0;
         case BLE_GAP_EVENT_NOTIFY_RX: {
+            if (event->notify_rx.attr_handle != notify_handle) return 0;
             if (!stream_enabled || event->notify_rx.om == NULL) return 0;
             uint16_t bytes = OS_MBUF_PKTLEN(event->notify_rx.om);
-            if (bytes < 12) return 0;
-            uint8_t raw[32] = {0};
-            uint16_t to_copy = bytes < sizeof(raw) ? bytes : sizeof(raw);
-            if (os_mbuf_copydata(event->notify_rx.om, 0, to_copy, raw) != 0) return 0;
-            int32_t c0 = ((int32_t)raw[0] << 16) | ((int32_t)raw[1] << 8) | raw[2];
-            int32_t c1 = ((int32_t)raw[3] << 16) | ((int32_t)raw[4] << 8) | raw[5];
-            int32_t c2 = ((int32_t)raw[6] << 16) | ((int32_t)raw[7] << 8) | raw[8];
-            int32_t c3 = ((int32_t)raw[9] << 16) | ((int32_t)raw[10] << 8) | raw[11];
+            if (bytes < 17) return 0;
+            uint8_t pkt[128];
+            uint16_t len = bytes < sizeof(pkt) ? bytes : sizeof(pkt);
+            if (os_mbuf_copydata(event->notify_rx.om, 0, len, pkt) != 0) return 0;
+            uint32_t counter = pkt[0] | ((uint32_t)pkt[1] << 8) | ((uint32_t)pkt[2] << 16) | ((uint32_t)pkt[3] << 24);
+            counter >>= 3;
+            int frame_count = (int)(len - 4) / 13;
+            if (frame_count > 8) frame_count = 8;
+            if (frame_count < 1) return 0;
+            int32_t frames[32];
+            for (int i = 0; i < frame_count; i++) {
+                int base = 4 + i * 13 + 1;
+                frames[i * 4 + 0] = parse_int24_le(&pkt[base]);
+                frames[i * 4 + 1] = parse_int24_le(&pkt[base + 3]);
+                frames[i * 4 + 2] = parse_int24_le(&pkt[base + 6]);
+                frames[i * 4 + 3] = parse_int24_le(&pkt[base + 9]);
+            }
             last_packet_us = esp_timer_get_time();
-            emit_serial_json("{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"channels\":[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]}}\n", last_packet_us, active_mac, sequence++, c0, c1, c2, c3);
+            emit_stream_packet(counter, frames, frame_count);
+            sequence += frame_count;
             return 0;
         }
         default:
@@ -693,6 +737,12 @@ void app_main(void) {
     // Keep serial transport JSONL clean: NimBLE info logs break line-delimited JSON parsing.
     esp_log_level_set("NimBLE", ESP_LOG_WARN);
     ble_hs_cfg.sync_cb = on_sync;
+    ble_hs_cfg.sm_bonding = 1;
+    ble_hs_cfg.sm_mitm = 0;
+    ble_hs_cfg.sm_sc = 1;
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+    ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_svc_gap_init();
     ble_svc_gatt_init();
     nimble_port_freertos_init(host_task);
