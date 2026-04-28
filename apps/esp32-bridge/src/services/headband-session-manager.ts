@@ -11,6 +11,7 @@ export class HeadbandSessionManager {
   private readonly logger = new Logger('session-manager');
   private readonly discovered = new Map<string, HeadbandDescriptor>();
   private readonly connected = new Set<string>();
+  private readonly pendingStreamStart = new Set<string>();
   private readonly inflight = new Map<string, number>();
   private lastPongAt = 0;
   private bridgeReady = false;
@@ -35,6 +36,9 @@ export class HeadbandSessionManager {
   }
 
   handleEvent(event: BridgeEvent): BridgeCommand[] {
+    // #region agent log
+    fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H1',location:'headband-session-manager.ts:37',message:'handleEvent entry',data:{eventType:event.type,deviceMac:event.deviceMac ?? null},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     if (event.type === 'bridge.ready') {
       this.bridgeReady = true;
       return [];
@@ -51,11 +55,13 @@ export class HeadbandSessionManager {
     if (event.type === 'device.connected' && event.deviceMac) {
       this.connected.add(event.deviceMac);
       this.inflight.delete(event.deviceMac);
-      return [{ id: createCommandId(), type: 'stream.start', deviceMac: event.deviceMac }];
+      this.pendingStreamStart.add(event.deviceMac);
+      return [];
     }
 
     if (event.type === 'device.disconnected' && event.deviceMac) {
       this.connected.delete(event.deviceMac);
+      this.pendingStreamStart.delete(event.deviceMac);
       const attempt = (this.inflight.get(event.deviceMac) ?? 0) + 1;
       this.inflight.set(event.deviceMac, attempt);
       return [{ id: createCommandId(), type: 'device.connect', deviceMac: event.deviceMac, payload: { attempt } }];
@@ -63,6 +69,14 @@ export class HeadbandSessionManager {
 
     if (event.type === 'pong') {
       this.lastPongAt = Date.now();
+    }
+
+    if (event.type === 'diag.state' && event.payload?.state === 'services-ready') {
+      return this.buildStreamStartCommands();
+    }
+
+    if (event.type === 'diag.tick' && event.payload?.servicesReady === true) {
+      return this.buildStreamStartCommands();
     }
 
     if (event.type === 'error' && event.deviceMac) {
@@ -118,10 +132,23 @@ export class HeadbandSessionManager {
     }
 
     if (commands.length > 0) {
+      // #region agent log
+      fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H2',location:'headband-session-manager.ts:120',message:'connect commands prepared',data:{count:commands.length,targets:commands.map((x)=>x.deviceMac ?? '')},timestamp:Date.now()})}).catch(()=>{});
+      // #endregion
       this.logger.info('Prepared connect commands', {
         count: commands.length,
         targets: commands.map((x) => x.deviceMac ?? ''),
       });
+    }
+    return commands;
+  }
+
+  private buildStreamStartCommands(): BridgeCommand[] {
+    const commands: BridgeCommand[] = [];
+    for (const mac of this.connected) {
+      if (!this.pendingStreamStart.has(mac)) continue;
+      commands.push({ id: createCommandId(), type: 'stream.start', deviceMac: mac });
+      this.pendingStreamStart.delete(mac);
     }
     return commands;
   }

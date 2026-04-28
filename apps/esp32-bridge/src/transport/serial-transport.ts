@@ -61,6 +61,9 @@ export class SerialTransport {
   }
 
   async send(command: BridgeCommand): Promise<void> {
+    // #region agent log
+    fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H3',location:'serial-transport.ts:63',message:'tx command',data:{type:command.type,deviceMac:command.deviceMac ?? null,id:command.id},timestamp:Date.now()})}).catch(()=>{});
+    // #endregion
     const payload = `${JSON.stringify(command)}\n`;
     await new Promise<void>((resolve, reject) => {
       this.port.write(payload, (error: Error | null | undefined) => {
@@ -84,6 +87,9 @@ export class SerialTransport {
       this.emitter.emit('rawLine', trimmed);
       try {
         const event = JSON.parse(trimmed) as BridgeEvent;
+        // #region agent log
+        fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H4',location:'serial-transport.ts:87',message:'rx event',data:{type:event.type,deviceMac:event.deviceMac ?? null,payload:event.payload ?? null},timestamp:Date.now()})}).catch(()=>{});
+        // #endregion
         this.emitter.emit('event', event);
       } catch {
         this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
