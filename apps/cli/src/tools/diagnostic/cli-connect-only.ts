@@ -43,7 +43,7 @@ async function main() {
   await sleep(5000);
   
   console.log('\nDisconnecting...');
-  await gatt.disconnect();
+  gatt.disconnect();
   
   console.log('\n' + '='.repeat(60));
   console.log('TEST COMPLETE');

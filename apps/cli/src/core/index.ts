@@ -779,6 +779,15 @@ async function main() {
       }
     });
 
+    // Verify Bluetooth is enabled before scanning
+    const btCheck = new Bluetooth();
+    const available = await btCheck.getAvailability();
+    if (!available) {
+      logger.error('init', 'Bluetooth не запущен. Включите Bluetooth в Windows и повторите попытку.');
+      logger.finalize();
+      process.exit(1);
+    }
+
     // Start collection
     await collector.start();
 

@@ -96,6 +96,12 @@ export class DeviceManager {
       // requestDevice() only returns the first match, which causes race conditions when
       // multiple headsets are advertising with different intervals.
       const bt = new Bluetooth({ scanTime: this.config.scanTime, allowAllDevices: true });
+
+      const available = await bt.getAvailability();
+      if (!available) {
+        throw new Error('Bluetooth не запущен. Включите Bluetooth в Windows и повторите попытку.');
+      }
+
       const btDevices = await bt.getDevices();
 
       const result: NeiryDevice[] = [];

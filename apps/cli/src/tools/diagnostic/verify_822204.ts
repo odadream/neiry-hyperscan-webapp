@@ -43,7 +43,7 @@ async function verify() {
         console.error('✗ Error:', e instanceof Error ? e.message : String(e));
     }
     
-    await server.disconnect();
+    server.disconnect();
 }
 
 verify().catch(e => console.error('Fatal:', e.message));

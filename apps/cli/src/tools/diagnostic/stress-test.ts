@@ -3,7 +3,8 @@
 // Cycles: discover → connect → stream → disconnect → reconnect → abrupt kill → recovery
 
 import { execSync, spawn } from 'child_process';
-import { existsSync, mkdirSync, writeFileSync, appendFileSync } from 'fs';
+import { existsSync, mkdirSync, writeFileSync, appendFileSync, unlinkSync } from 'fs';
+import { tmpdir } from 'os';
 import { join } from 'path';
 
 // Resolve paths relative to this file's location (apps/cli/src/tools/)
@@ -38,9 +39,6 @@ function sleep(ms: number): Promise<void> {
 async function runCli(args: string[], timeoutSec: number = 30): Promise<{ stdout: string; stderr: string; exitCode: number }> {
   // Clear any stale lock before running
   try {
-    const { tmpdir } = require('os');
-    const { join } = require('path');
-    const { unlinkSync, existsSync } = require('fs');
     const pidFile = join(tmpdir(), 'neiry-cli.pid');
     if (existsSync(pidFile)) unlinkSync(pidFile);
   } catch { /* ignore */ }

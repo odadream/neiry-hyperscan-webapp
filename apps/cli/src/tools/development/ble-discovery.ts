@@ -67,7 +67,7 @@ async function main() {
     console.log('');
   }
   
-  await gatt.disconnect();
+  gatt.disconnect();
   console.log('🔌 Disconnected');
 }
 
