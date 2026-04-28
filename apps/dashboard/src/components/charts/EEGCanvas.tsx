@@ -22,6 +22,8 @@ export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rafRef = useRef<number>(0);
   const device = useDeviceStore((s) => s.getDevice(deviceId));
+  const eegBuffersRef = useRef(device?.eegBuffers);
+  eegBuffersRef.current = device?.eegBuffers;
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -30,10 +32,11 @@ export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
     if (!ctx) return;
 
     const draw = () => {
+      const buffers = eegBuffersRef.current;
       const dpr = window.devicePixelRatio || 1;
       const rect = canvas.getBoundingClientRect();
       const width = rect.width;
-      const channels = device ? Object.keys(device.eegBuffers).sort() : [];
+      const channels = buffers ? Object.keys(buffers).sort() : [];
       const height = Math.max(CANVAS_HEIGHT, channels.length * 50 + 20);
 
       if (canvas.width !== Math.floor(width * dpr) || canvas.height !== Math.floor(height * dpr)) {
@@ -67,7 +70,7 @@ export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
       const chHeight = (height - 25) / channels.length;
 
       channels.forEach((ch, i) => {
-        const buf = device!.eegBuffers[ch];
+        const buf = buffers![ch];
         if (!buf || buf.length < 2) return;
 
         const yBase = i * chHeight + chHeight / 2 + 22;
@@ -123,7 +126,7 @@ export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
     };
-  }, [deviceId, device?.eegBuffers]);
+  }, [deviceId]);
 
   return (
     <div className="w-full rounded-lg overflow-hidden border border-slate-200 bg-slate-50 shadow-sm">

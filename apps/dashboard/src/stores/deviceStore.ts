@@ -16,6 +16,7 @@ interface DeviceStore {
 }
 
 const MAX_EEG_POINTS = 500; // 10 sec @ 50 Hz
+const BATCH_MS = 100; // batch WS messages to reduce React re-renders
 
 function createDeviceState(deviceId: string): DeviceUIState {
   return {
@@ -36,6 +37,10 @@ function createDeviceState(deviceId: string): DeviceUIState {
   };
 }
 
+// Batch buffers (module-level to survive store re-creation during HMR)
+let pendingMessages: WSMessage[] = [];
+let batchTimeout: ReturnType<typeof setTimeout> | null = null;
+
 export const useDeviceStore = create<DeviceStore>((set, get) => ({
   devices: new Map(),
   deviceIds: [],
@@ -45,130 +50,149 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
   getDevice: (id) => get().devices.get(id),
 
   handleMessage: (msg) => {
-    if (msg.type === 'sync.matrix') {
-      set({ syncPairs: msg.pairs });
-      return;
-    }
-    set((state) => {
-      const next = new Map(state.devices);
-      let deviceChanged = false;
-      let keysChanged = false;
+    pendingMessages.push(msg);
+    if (batchTimeout) return;
 
-      const ensureDevice = (id: string): DeviceUIState => {
-        let dev = next.get(id);
-        if (!dev) {
-          dev = createDeviceState(id);
-          next.set(id, dev);
-          keysChanged = true;
-          deviceChanged = true;
-        }
-        return dev;
-      };
+    batchTimeout = setTimeout(() => {
+      const batch = pendingMessages;
+      pendingMessages = [];
+      batchTimeout = null;
 
-      const updateDevice = (id: string, patch: Partial<DeviceUIState>): void => {
-        const dev = ensureDevice(id);
-        const updated = { ...dev, ...patch };
-        next.set(id, updated);
-        deviceChanged = true;
-      };
+      set((state) => {
+        const next = new Map(state.devices);
+        let deviceChanged = false;
+        let keysChanged = false;
+        let syncPairsUpdate: typeof state.syncPairs | undefined;
 
-      switch (msg.type) {
-        case 'device.info': {
-          const dev = ensureDevice(msg.deviceId);
-          next.set(msg.deviceId, {
-            ...dev,
-            serial: msg.serial,
-            macShort: msg.macShort,
-            name: msg.name,
-            color: msg.color,
-            status: msg.status,
-          });
-          deviceChanged = true;
-          break;
-        }
-
-        case 'device.state': {
-          updateDevice(msg.deviceId, { connectionState: msg.state, rssi: msg.rssi });
-          break;
-        }
-
-        case 'device.eeg': {
-          const dev = ensureDevice(msg.deviceId);
-          const newBuffers: Record<string, EEGPoint[]> = {};
-          for (const [ch, existing] of Object.entries(dev.eegBuffers)) {
-            newBuffers[ch] = existing.slice();
+        const ensureDevice = (id: string): DeviceUIState => {
+          let dev = next.get(id);
+          if (!dev) {
+            dev = createDeviceState(id);
+            next.set(id, dev);
+            keysChanged = true;
+            deviceChanged = true;
           }
-          for (const [ch, values] of Object.entries(msg.samples)) {
-            if (!newBuffers[ch]) newBuffers[ch] = [];
-            for (let i = 0; i < values.length; i++) {
-              newBuffers[ch].push({ timestamp: msg.ts + i * 20, value: values[i] });
-            }
-            if (newBuffers[ch].length > MAX_EEG_POINTS) {
-              newBuffers[ch] = newBuffers[ch].slice(-MAX_EEG_POINTS);
-            }
-          }
-          next.set(msg.deviceId, { ...dev, eegBuffers: newBuffers });
-          deviceChanged = true;
-          break;
-        }
+          return dev;
+        };
 
-        case 'device.stats': {
-          updateDevice(msg.deviceId, {
-            stats: {
-              packetsReceived: msg.packetsReceived,
-              packetsLost: msg.packetsLost,
-              packetLossPercent: msg.packetLossPercent,
-              effectiveSampleRate: msg.effectiveSampleRate,
-            },
-          });
-          break;
-        }
-
-        case 'device.battery': {
-          updateDevice(msg.deviceId, { battery: msg.level });
-          break;
-        }
-
-        case 'device.impedance': {
-          updateDevice(msg.deviceId, { impedance: msg.channels });
-          break;
-        }
-
-        case 'dsp.bandpower': {
-          const id = msg.deviceId;
-          if (id === 'all') break;
+        const updateDevice = (id: string, patch: Partial<DeviceUIState>): void => {
           const dev = ensureDevice(id);
-          const prev = dev.bandpower ?? { theta: 0, alpha: 0, beta: 0, gamma: 0 };
-          next.set(id, {
-            ...dev,
-            bandpower: {
-              theta: msg.theta ?? prev.theta,
-              alpha: msg.alpha ?? prev.alpha,
-              beta: msg.beta ?? prev.beta,
-              gamma: msg.gamma ?? prev.gamma,
-            },
-          });
+          const updated = { ...dev, ...patch };
+          next.set(id, updated);
           deviceChanged = true;
-          break;
+        };
+
+        for (const m of batch) {
+          if (m.type === 'sync.matrix') {
+            syncPairsUpdate = m.pairs;
+            continue;
+          }
+
+          switch (m.type) {
+            case 'device.info': {
+              const dev = ensureDevice(m.deviceId);
+              next.set(m.deviceId, {
+                ...dev,
+                serial: m.serial,
+                macShort: m.macShort,
+                name: m.name,
+                color: m.color,
+                status: m.status,
+              });
+              deviceChanged = true;
+              break;
+            }
+
+            case 'device.state': {
+              updateDevice(m.deviceId, { connectionState: m.state, rssi: m.rssi });
+              break;
+            }
+
+            case 'device.eeg': {
+              const dev = ensureDevice(m.deviceId);
+              const updatedChannels: Record<string, EEGPoint[]> = {};
+              for (const [ch, values] of Object.entries(m.samples)) {
+                let buf = dev.eegBuffers[ch];
+                if (!buf) {
+                  buf = [];
+                } else {
+                  buf = buf.slice(); // shallow copy only the channel being updated
+                }
+                for (let i = 0; i < values.length; i++) {
+                  buf.push({ timestamp: m.ts + i * 20, value: values[i] });
+                }
+                if (buf.length > MAX_EEG_POINTS) {
+                  buf = buf.slice(-MAX_EEG_POINTS);
+                }
+                updatedChannels[ch] = buf;
+              }
+              next.set(m.deviceId, {
+                ...dev,
+                eegBuffers: { ...dev.eegBuffers, ...updatedChannels },
+              });
+              deviceChanged = true;
+              break;
+            }
+
+            case 'device.stats': {
+              updateDevice(m.deviceId, {
+                stats: {
+                  packetsReceived: m.packetsReceived,
+                  packetsLost: m.packetsLost,
+                  packetLossPercent: m.packetLossPercent,
+                  effectiveSampleRate: m.effectiveSampleRate,
+                },
+              });
+              break;
+            }
+
+            case 'device.battery': {
+              updateDevice(m.deviceId, { battery: m.level });
+              break;
+            }
+
+            case 'device.impedance': {
+              updateDevice(m.deviceId, { impedance: m.channels });
+              break;
+            }
+
+            case 'dsp.bandpower': {
+              const id = m.deviceId;
+              if (id === 'all') break;
+              const dev = ensureDevice(id);
+              const prev = dev.bandpower ?? { theta: 0, alpha: 0, beta: 0, gamma: 0 };
+              next.set(id, {
+                ...dev,
+                bandpower: {
+                  theta: m.theta ?? prev.theta,
+                  alpha: m.alpha ?? prev.alpha,
+                  beta: m.beta ?? prev.beta,
+                  gamma: m.gamma ?? prev.gamma,
+                },
+              });
+              deviceChanged = true;
+              break;
+            }
+
+            default:
+              break;
+          }
         }
 
-        default:
-          break;
-      }
+        const result: Partial<DeviceStore> = {};
+        if (deviceChanged || keysChanged) {
+          result.devices = next;
+          if (keysChanged) {
+            result.deviceIds = Array.from(next.keys());
+            result.deviceCount = next.size;
+          }
+        }
+        if (syncPairsUpdate) {
+          result.syncPairs = syncPairsUpdate;
+        }
 
-      if (!deviceChanged && !keysChanged) {
-        return state; // no change, prevent re-render
-      }
-
-      if (!keysChanged) {
-        return { devices: next };
-      }
-
-      return {
-        devices: next,
-        deviceIds: Array.from(next.keys()),
-        deviceCount: next.size,
-      };
-    });
+        return Object.keys(result).length ? result : state;
+      });
+    }, BATCH_MS);
   },
 }));
