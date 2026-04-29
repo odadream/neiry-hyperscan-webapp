@@ -14,6 +14,13 @@ import { createServer } from 'node:http';
 const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
 const EEG_SAMPLE_RATE = 250;
 
+// Scaling: µV = raw_int24 * (voltageRange / gain) * 1e6 / voltageRef
+// Matches neiry-ble-core parser.ts for headband_pro (little-endian, gain=16)
+const VOLTAGE_RANGE = 2.4;
+const GAIN = 16;
+const VOLTAGE_REF = 8388607;
+const UV_SCALE = (VOLTAGE_RANGE / GAIN) * 1e6 / VOLTAGE_REF;
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = new Logger('esp32-bridge');
@@ -74,6 +81,7 @@ async function main(): Promise<void> {
 
   const initialCommands = manager.buildInitialCommands();
   for (const command of initialCommands) {
+    manager.trackCommand(command);
     await serial.send(command);
   }
 
@@ -82,9 +90,18 @@ async function main(): Promise<void> {
     monitor.report(status.discovered, status.connected);
     const periodic = manager.buildPeriodicCommands();
     for (const command of periodic) {
+      manager.trackCommand(command);
       void serial.send(command);
     }
   }, config.scanIntervalMs).unref();
+
+  const timeoutCheckTimer = setInterval(() => {
+    const timeouts = manager.checkTimeouts();
+    for (const command of timeouts) {
+      manager.trackCommand(command);
+      void serial.send(command);
+    }
+  }, 1_000).unref();
 
   let shuttingDown = false;
   const shutdown = async (): Promise<void> => {
@@ -92,14 +109,19 @@ async function main(): Promise<void> {
     shuttingDown = true;
     logger.warn('Stopping bridge');
     clearInterval(periodicTimer);
+    clearInterval(timeoutCheckTimer);
     controlServer.close();
     await softStopBridge(serial, manager, logger);
     gateway.close();
     autoRunner.stop();
     lslExporter.destroyAll();
     await serial.close();
-    const files = await reporter.finalize();
-    logger.info('diagnostics-finalized', files);
+    const result = await reporter.finalize();
+    logger.info('diagnostics-finalized', {
+      jsonl: result.jsonl,
+      markdown: result.markdown,
+      pass: result.pass,
+    });
     process.exit(0);
   };
 
@@ -205,14 +227,20 @@ async function handleEvent(
       const deviceMac = event.deviceMac ?? 'unknown';
       const baseSeq = typeof payload.sequence === 'number' ? payload.sequence : 0;
       const frames = payload.frames as number[][];
+      // Skip stale packets from previous session (all frames saturated at 8388607)
+      const isStale = frames.length > 0 && frames.every((f) => Array.isArray(f) && f.length >= 4 && f.every((v) => v === 8388607));
+      if (isStale) {
+        logger.debug('Stale packet skipped', { sequence: baseSeq });
+        return;
+      }
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i];
         if (!Array.isArray(frame) || frame.length < 4) continue;
         const sample: Record<string, number> = {
-          [EEG_CHANNELS[0]]: frame[0],
-          [EEG_CHANNELS[1]]: frame[1],
-          [EEG_CHANNELS[2]]: frame[2],
-          [EEG_CHANNELS[3]]: frame[3],
+          [EEG_CHANNELS[0]]: frame[0] * UV_SCALE,
+          [EEG_CHANNELS[1]]: frame[1] * UV_SCALE,
+          [EEG_CHANNELS[2]]: frame[2] * UV_SCALE,
+          [EEG_CHANNELS[3]]: frame[3] * UV_SCALE,
         };
         lslExporter.pushSample(deviceMac, sample);
       }
@@ -243,6 +271,7 @@ async function handleEvent(
     commands: transportCommands,
   });
   for (const command of commands) {
+    manager.trackCommand(command);
     await serial.send(command);
   }
 }

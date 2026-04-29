@@ -7,12 +7,22 @@ interface SessionManagerOptions {
   targetMacs: string[];
 }
 
+interface InflightCommand {
+  id: string;
+  type: 'device.connect' | 'stream.start';
+  deviceMac?: string;
+  sentAt: number;
+  deadlineMs: number;
+  attempt: number;
+}
+
 export class HeadbandSessionManager {
   private readonly logger = new Logger('session-manager');
   private readonly discovered = new Map<string, HeadbandDescriptor>();
   private readonly connected = new Set<string>();
   private readonly pendingStreamStart = new Set<string>();
-  private readonly inflight = new Map<string, number>();
+  private readonly reconnectAttempts = new Map<string, number>();
+  private readonly inflightCommands = new Map<string, InflightCommand>();
   private lastPongAt = 0;
   private bridgeReady = false;
 
@@ -36,33 +46,6 @@ export class HeadbandSessionManager {
   }
 
   handleEvent(event: BridgeEvent): BridgeCommand[] {
-    if (
-      event.type === 'device.connected' ||
-      event.type === 'device.disconnected' ||
-      event.type === 'diag.state' ||
-      event.type === 'diag.tick'
-    ) {
-      // #region agent log
-      fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
-        body: JSON.stringify({
-          sessionId: '435fd0',
-          runId: 'connect-debug-pre',
-          hypothesisId: 'H2',
-          location: 'headband-session-manager.ts:handleEvent',
-          message: 'rx diag/conn state',
-          data: {
-            eventType: event.type,
-            deviceMac: event.deviceMac ?? null,
-            state: event.payload?.state ?? null,
-            servicesReady: event.payload?.servicesReady ?? null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
-    }
     if (event.type === 'bridge.ready') {
       this.bridgeReady = true;
       return [];
@@ -78,7 +61,8 @@ export class HeadbandSessionManager {
 
     if (event.type === 'device.connected' && event.deviceMac) {
       this.connected.add(event.deviceMac);
-      this.inflight.delete(event.deviceMac);
+      this.reconnectAttempts.delete(event.deviceMac);
+      this.ackInflight('device.connect', event.deviceMac);
       this.pendingStreamStart.add(event.deviceMac);
       return [];
     }
@@ -86,8 +70,8 @@ export class HeadbandSessionManager {
     if (event.type === 'device.disconnected' && event.deviceMac) {
       this.connected.delete(event.deviceMac);
       this.pendingStreamStart.delete(event.deviceMac);
-      const attempt = (this.inflight.get(event.deviceMac) ?? 0) + 1;
-      this.inflight.set(event.deviceMac, attempt);
+      const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
+      this.reconnectAttempts.set(event.deviceMac, attempt);
       return [{ id: createCommandId(), type: 'device.connect', deviceMac: event.deviceMac, payload: { attempt } }];
     }
 
@@ -95,18 +79,28 @@ export class HeadbandSessionManager {
       this.lastPongAt = Date.now();
     }
 
-    if (event.type === 'diag.state' && event.payload?.state === 'services-ready') {
+    // Avoid racing GATT setup: only start stream after MTU exchange succeeded.
+    // If MTU exchange fails, we keep the session idle to avoid conflicting GATT ops.
+    if (event.type === 'diag.state' && event.payload?.state === 'mtu-exchanged') {
       return this.buildStreamStartCommands();
     }
 
-    if (event.type === 'diag.tick' && event.payload?.servicesReady === true) {
-      return this.buildStreamStartCommands();
+    // Fallback: if MTU exchange failed but services are ready, start stream anyway.
+    // Default MTU (23 bytes) is sufficient for Headband Pro EEG notifications.
+    if (event.type === 'diag.tick' && event.deviceMac) {
+      if (event.payload?.servicesReady && this.pendingStreamStart.has(event.deviceMac)) {
+        return this.buildStreamStartCommands();
+      }
+    }
+
+    if (event.type === 'stream.packet' && event.deviceMac) {
+      this.ackInflight('stream.start', event.deviceMac);
     }
 
     if (event.type === 'error' && event.deviceMac) {
-      const attempt = (this.inflight.get(event.deviceMac) ?? 0) + 1;
+      const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
       if (attempt <= 5) {
-        this.inflight.set(event.deviceMac, attempt);
+        this.reconnectAttempts.set(event.deviceMac, attempt);
         return [
           {
             id: createCommandId(),
@@ -129,6 +123,48 @@ export class HeadbandSessionManager {
     return this.bridgeReady;
   }
 
+  trackCommand(cmd: BridgeCommand): void {
+    if (cmd.type !== 'device.connect' && cmd.type !== 'stream.start') return;
+    const deadline = cmd.type === 'device.connect' ? 15_000 : 5_000;
+    this.inflightCommands.set(cmd.id, {
+      id: cmd.id,
+      type: cmd.type,
+      deviceMac: cmd.deviceMac,
+      sentAt: Date.now(),
+      deadlineMs: Date.now() + deadline,
+      attempt: 1,
+    });
+  }
+
+  checkTimeouts(): BridgeCommand[] {
+    const now = Date.now();
+    const commands: BridgeCommand[] = [];
+    for (const [id, inflight] of this.inflightCommands) {
+      if (now < inflight.deadlineMs) continue;
+      this.inflightCommands.delete(id);
+      if (inflight.type === 'device.connect' && inflight.attempt <= 3) {
+        this.reconnectAttempts.set(
+          inflight.deviceMac ?? '',
+          (this.reconnectAttempts.get(inflight.deviceMac ?? '') ?? 0) + 1,
+        );
+        commands.push({
+          id: createCommandId(),
+          type: 'device.connect',
+          deviceMac: inflight.deviceMac,
+          payload: { attempt: inflight.attempt + 1, reason: 'timeout-retry' },
+        });
+      } else if (inflight.type === 'stream.start' && inflight.attempt <= 2) {
+        commands.push({
+          id: createCommandId(),
+          type: 'stream.start',
+          deviceMac: inflight.deviceMac,
+          payload: { attempt: inflight.attempt + 1, reason: 'timeout-retry' },
+        });
+      }
+    }
+    return commands;
+  }
+
   buildPeriodicCommands(): BridgeCommand[] {
     const commands: BridgeCommand[] = [{ id: createCommandId(), type: 'ping' }];
     const now = Date.now();
@@ -136,6 +172,15 @@ export class HeadbandSessionManager {
       commands.push({ id: createCommandId(), type: 'scan.start' });
     }
     return commands;
+  }
+
+  private ackInflight(type: 'device.connect' | 'stream.start', deviceMac?: string): void {
+    for (const [id, inflight] of this.inflightCommands) {
+      if (inflight.type === type && inflight.deviceMac === deviceMac) {
+        this.inflightCommands.delete(id);
+        break;
+      }
+    }
   }
 
   private buildConnectCommands(): BridgeCommand[] {
@@ -170,23 +215,6 @@ export class HeadbandSessionManager {
       if (!this.pendingStreamStart.has(mac)) continue;
       commands.push({ id: createCommandId(), type: 'stream.start', deviceMac: mac });
       this.pendingStreamStart.delete(mac);
-    }
-    if (commands.length > 0) {
-      // #region agent log
-      fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
-        body: JSON.stringify({
-          sessionId: '435fd0',
-          runId: 'connect-debug-pre',
-          hypothesisId: 'H4',
-          location: 'headband-session-manager.ts:buildStreamStartCommands',
-          message: 'emit stream.start after services-ready signal',
-          data: { targets: commands.map((c) => c.deviceMac ?? '') },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
     }
     return commands;
   }
