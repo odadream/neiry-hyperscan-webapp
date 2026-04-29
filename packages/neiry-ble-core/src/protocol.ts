@@ -76,6 +76,7 @@ export function getChannels(deviceType: import('./types.js').DeviceType): string
 export function getScalingParams(deviceType: import('./types.js').DeviceType) {
   switch (deviceType) {
     case 'headphone': return { voltageRange: 4.5, gain: 6 };
+    case 'headband_pro': return { voltageRange: 2.4, gain: 16 };
     default: return { voltageRange: 2.4, gain: 6 };
   }
 }
@@ -89,9 +90,9 @@ export function getDeviceSettings(deviceType: import('./types.js').DeviceType): 
   return {
     voltageRange, gain,
     counterSize: isLegacy ? 2 : 4,
-    // Pro devices: 24-bit EEG values are BIG-ENDIAN (MSB first)
+    // Pro devices (including 822058): 24-bit EEG values are LITTLE-ENDIAN
     // Legacy devices: 2-byte little-endian counter at bytes 0-1
-    littleEndian: isLegacy,
+    littleEndian: isLegacy || isPro,
     channels,
     needsSettingsPacket: isPro || deviceType === 'headphone' || deviceType === 'brainbit_flex',
     sampleRate: EEG_PARAMS.SAMPLE_RATE,
