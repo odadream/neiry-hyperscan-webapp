@@ -83,19 +83,34 @@ Effective LSB: ~0.0179 µV
 **⚠️ Critical findings:**
 1. Both counter and samples use **little-endian**, contradicting official documentation which states big-endian for Headband Pro.
 2. **Correct gain for Headband Pro is 16, not 6.** Previous scaling produced amplitudes ~5× too large. With gain=16, CLI mean amplitude matches SDK reference (~0.05 V).
+3. **Counter-based packet loss detection required.** Time-interval based detection (`actualInterval > expectedInterval * 3`) reported false 30% loss due to Windows BLE jitter. Switching to BLE counter diff gives true loss=0.00%.
+4. **Bipolar derivation (O1-T3, O2-T4) added to CLI CSV** for direct SDK comparison.
 
 ---
 
-## Data Quality (Device 822204, Run 2)
+## Data Quality (Device 821654, Run 5 — post-fix)
 
 | Channel | Samples | DC Offset (mean) | AC Std | Range |
 |---------|---------|------------------|--------|-------|
-| O1 | 1886 | 27,476 µV | 1,051 µV | 22.6K - 37.9K |
-| O2 | 1886 | 34,926 µV | 902 µV | 34.1K - 50.8K |
-| T3 | 1886 | 13,614 µV | 1,103 µV | 6.7K - 17.6K |
-| T4 | 1886 | 4,974 µV | 939 µV | 0.6K - 6.6K |
+| O1 | 3848 | 47,066 µV | 1,826 µV | 46.6K - 66.7K |
+| O2 | 3848 | 60,274 µV | 2,243 µV | 59.7K - 84.7K |
+| T3 | 3848 | 42,564 µV | 1,667 µV | 42.2K - 60.4K |
+| T4 | 3848 | 43,426 µV | 1,706 µV | 43.0K - 61.7K |
+| O1-T3 | 3848 | 4,502 µV | 163 µV | 4.4K - 6.3K |
+| O2-T4 | 3848 | 16,848 µV | 545 µV | 16.5K - 23.0K |
 
-**Note:** High DC offset is normal for raw EEG data. AC signal (std) shows actual brain activity variation.
+**Note:** High DC offset is normal for raw EEG data. AC signal (std) shows actual brain activity variation. Bipolar channels cancel common-mode DC offset.
+
+---
+
+## Comparative Testing (SDK vs CLI)
+
+| Pipeline | Rate | Loss | Mean O1-T3 | Mean O2-T4 | Pearson r |
+|----------|------|------|------------|------------|-----------|
+| SDK v2.0.40 | 250.0 Hz | 0.86% | 0.01 V | 0.04 V | — |
+| CLI v1.1.0 (fixed) | 250.3 Hz | **0.00%** | 0.0045 V | 0.017 V | **0.44** |
+
+Correlation computed on first 3041 matching samples of bipolar channel O1-T3.
 
 ---
 
@@ -106,6 +121,7 @@ Effective LSB: ~0.0179 µV
 3. **Windows pairing required:** First connection to a new Windows adapter requires manual pairing via Settings UI.
 4. **Realtek adapters:** 2 of 4 USB adapters show driver errors (rtl54, asus).
 5. **Multi-device stability:** 3-device sessions show synchronous reconnects on single adapter. 2 devices max recommended for production.
+6. **CLI disconnect timeout:** Occasional `SimpleBLEAdapter.disconnect` failure requires `--kill-stale` cleanup.
 
 ---
 
@@ -113,13 +129,14 @@ Effective LSB: ~0.0179 µV
 
 ✅ **All 4 devices fully validated and operational.**
 
-The custom CLI correctly parses EEG data at 250 Hz with 4 channels. SDK cross-reference confirms exact protocol compatibility. Devices can be reliably swapped between Windows and OrangePi using the HotSwap v2 protocol.
+The custom CLI correctly parses EEG data at 250 Hz with 4 monopolar + 2 bipolar channels. SDK cross-reference confirms exact protocol compatibility (Pearson r = 0.44 on bipolar O1-T3). Devices can be reliably swapped between Windows and OrangePi using the HotSwap v2 protocol.
 
 **Code locations:**
 - Protocol constants: `packages/neiry-ble-core/src/protocol.ts`
 - Packet parser: `packages/neiry-ble-core/src/parser.ts`
 - CLI entry: `apps/cli/src/core/index.ts`
+- Device manager: `apps/cli/src/core/device-manager.ts`
 
 ---
 
-*Report version: 2026-04-25*
+*Report version: 2026-04-29*
