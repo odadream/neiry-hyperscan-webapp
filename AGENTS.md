@@ -223,6 +223,39 @@ export const FEATURES = {
 - `SystemControls.tsx` duplicate component (functionality already in Sidebar)
 - `SystemStatusCard.tsx` orphaned component (functionality already in Sidebar)
 
+## ESP32 Flash, Update & Debug Protocol
+
+**All agents MUST follow this protocol when flashing, updating, or debugging ESP32 firmware.**
+
+Full runbook: **`docs/ops/esp-flash-and-debug-protocol.md`**
+
+### Golden Rules
+1. **Never flash while bridge holds COM port** — always stop bridge first.
+2. **Never `erase-flash` without explicit approval** — it destroys all bonding keys.
+3. **Always audit bonding state BEFORE flash** — use `hotswap.py status`.
+4. **If unsure → clean build** — incremental artifacts cause Heisenbugs.
+5. **Smoke test every flash** — mandatory LSL validation after each flash.
+
+### Agent Decision Tree (Flash Requests)
+```
+User asks to flash/update ESP
+│
+├─ PRE-FLASH: stop bridge, audit bonding, check COM port
+├─ BUILD: determine clean vs incremental, compile
+├─ FLASH: standard flash (preserve NVS/bonding)
+├─ POST-FLASH: wait for bridge.ready → connect → stream → LSL validate
+│   └─ FAIL? → DEBUG: monitor, bonding recovery, or firmware fix
+└─ Document results
+```
+
+### Critical ESP32 Context
+- **Console:** USB Serial/JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`). Bridge `serialPath` must match the USB CDC port (e.g. `COM5`).
+- **DTR/RTS requirement (Windows):** USB CDC on Windows requires `DTR=true` for the host-to-device (TX) path to flow. The bridge now asserts `port.set({ dtr: true, rts: true })` immediately after open. If writing custom serial tools, do the same or commands will be silently ignored by the firmware.
+- **Baud rate:** Bridge opens at 921600. USB Serial/JTAG ignores baud, but external UART dongles must match.
+- **NVS & bonding:** Standard `idf.py flash` preserves NVS. `erase-flash` destroys it. If bonding is lost after flash, it's usually because the headband was bonded elsewhere, not because of the flash itself.
+- **Serial corruption:** If JSONL lines appear concatenated/broken (e.g. `{"type":"diag.state"...{"type":"diag.tick"...}}`), this is a firmware-level `vprintf`/`fflush` race under rapid `emit_serial_json()` calls. Fix requires firmware change + reflash.
+- **Bridge ready timeout:** Bridge waits 10s for `bridge.ready`, then falls back to ping. If both fail, use `idf.py monitor` to see boot log.
+
 ## Known Limitations
 
 - **Abrupt kill** (`kill -9`, power loss) leaves device in streaming mode. Recovery requires `--release` or power-cycle headset.
