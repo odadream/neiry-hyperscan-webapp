@@ -36,6 +36,33 @@ export class HeadbandSessionManager {
   }
 
   handleEvent(event: BridgeEvent): BridgeCommand[] {
+    if (
+      event.type === 'device.connected' ||
+      event.type === 'device.disconnected' ||
+      event.type === 'diag.state' ||
+      event.type === 'diag.tick'
+    ) {
+      // #region agent log
+      fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
+        body: JSON.stringify({
+          sessionId: '435fd0',
+          runId: 'connect-debug-pre',
+          hypothesisId: 'H2',
+          location: 'headband-session-manager.ts:handleEvent',
+          message: 'rx diag/conn state',
+          data: {
+            eventType: event.type,
+            deviceMac: event.deviceMac ?? null,
+            state: event.payload?.state ?? null,
+            servicesReady: event.payload?.servicesReady ?? null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+    }
     if (event.type === 'bridge.ready') {
       this.bridgeReady = true;
       return [];
@@ -143,6 +170,23 @@ export class HeadbandSessionManager {
       if (!this.pendingStreamStart.has(mac)) continue;
       commands.push({ id: createCommandId(), type: 'stream.start', deviceMac: mac });
       this.pendingStreamStart.delete(mac);
+    }
+    if (commands.length > 0) {
+      // #region agent log
+      fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
+        body: JSON.stringify({
+          sessionId: '435fd0',
+          runId: 'connect-debug-pre',
+          hypothesisId: 'H4',
+          location: 'headband-session-manager.ts:buildStreamStartCommands',
+          message: 'emit stream.start after services-ready signal',
+          data: { targets: commands.map((c) => c.deviceMac ?? '') },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
     }
     return commands;
   }

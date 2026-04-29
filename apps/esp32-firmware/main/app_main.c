@@ -22,6 +22,10 @@
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
+#include "store/config/ble_store_config.h"
+
+/* Forward declaration — not in public headers */
+extern void ble_store_config_init(void);
 
 static const char *TAG = "neiry_bridge_fw";
 static const uint8_t LED_BRIGHTNESS_SCALE_PERCENT = 25;
@@ -71,6 +75,8 @@ static bool ble_ready = false;
 static bool scanning = false;
 static bool stream_enabled = false;
 static bool services_ready = false;
+static bool security_initiate_pending = false;
+static bool encrypted = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static ble_addr_t pending_connect_addr = {0};
 static ble_addr_t last_scan_addr = {0};
@@ -149,7 +155,7 @@ static void emit_diag_recovery(const char *action, const char *reason) {
 static void emit_diag_tick(void) {
     uint64_t now = esp_timer_get_time();
     uint64_t silence_ms = last_packet_us == 0 ? 0 : (now - last_packet_us) / 1000;
-    emit_serial_json("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n", now, reconnect_attempts, alerts_count, recoveries_count, silence_ms, services_ready ? "true" : "false");
+    emit_serial_json("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n", now, active_mac, reconnect_attempts, alerts_count, recoveries_count, silence_ms, services_ready ? "true" : "false");
 }
 
 static void emit_diag_state(const char *state, const char *reason) {
@@ -326,6 +332,7 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
         update_connection_params(current_conn_handle);
         int rc_mtu = ble_gattc_exchange_mtu(current_conn_handle, mtu_exchange_cb, NULL);
         if (rc_mtu != 0) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
+        security_initiate_pending = true;
         uint8_t cccd[2] = {0x01, 0x00};
         int rc = ble_gattc_write_flat(current_conn_handle, notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
         if (rc != 0) emit_diag_alert("CCCD_WRITE_FAILED", "failed to enable notify");
@@ -519,8 +526,6 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 set_led_state(LED_CONNECTED, "ble-connected");
                 int rc = ble_gattc_disc_svc_by_uuid(current_conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
-                int rc_sec = ble_gap_security_initiate(current_conn_handle);
-                if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
             } else {
                 reconnect_attempts++;
                 invalidate_scan_addr_cache();
@@ -535,6 +540,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             current_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             stream_enabled = false;
             services_ready = false;
+            encrypted = false;
+            security_initiate_pending = false;
             invalidate_scan_addr_cache();
             emit_device_disconnected(active_mac);
             emit_diag_recovery("auto-reconnect", "disconnect");
@@ -559,16 +566,30 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
         }
         case BLE_GAP_EVENT_ENC_CHANGE:
             if (event->enc_change.status == 0) {
+                encrypted = true;
                 emit_diag_state("encrypted", "security-established");
             } else {
                 emit_diag_alert_rc("ENCRYPTION_FAILED", event->enc_change.status, "gap enc change");
             }
             return 0;
         case BLE_GAP_EVENT_NOTIFY_RX: {
-            if (event->notify_rx.attr_handle != notify_handle) return 0;
-            if (!stream_enabled || event->notify_rx.om == NULL) return 0;
+            if (event->notify_rx.attr_handle != notify_handle) {
+                emit_diag_alert_rc("NOTIFY_HANDLE_MISMATCH", event->notify_rx.attr_handle, "expected different handle");
+                return 0;
+            }
+            if (!stream_enabled) {
+                emit_diag_alert("NOTIFY_STREAM_DISABLED", "stream not enabled");
+                return 0;
+            }
+            if (event->notify_rx.om == NULL) {
+                emit_diag_alert("NOTIFY_OM_NULL", "om is null");
+                return 0;
+            }
             uint16_t bytes = OS_MBUF_PKTLEN(event->notify_rx.om);
-            if (bytes < 17) return 0;
+            if (bytes < 17) {
+                emit_diag_alert_rc("NOTIFY_TOO_SHORT", bytes, "packet too short");
+                return 0;
+            }
             uint8_t pkt[128];
             uint16_t len = bytes < sizeof(pkt) ? bytes : sizeof(pkt);
             if (os_mbuf_copydata(event->notify_rx.om, 0, len, pkt) != 0) return 0;
@@ -635,6 +656,11 @@ static void start_connect(const char *mac) {
     }
     strncpy(connect_after_scan_target, mac, sizeof(connect_after_scan_target) - 1);
     connect_after_scan_target[sizeof(connect_after_scan_target) - 1] = '\0';
+    {
+        char msg[96];
+        snprintf(msg, sizeof(msg), "target=%s", connect_after_scan_target);
+        emit_diag_alert("CONNECT_DEFERRED", msg);
+    }
     emit_diag_state("scanning", "await-adv-for-connect");
     start_scan();
     schedule_reconnect(5000, "await-adv-retry");
@@ -710,6 +736,10 @@ static void bridge_logic_task(void *arg) {
                         emit_error("NOT_CONNECTED", "stream.start requested before service ready");
                         break;
                     }
+                    if (!encrypted) {
+                        emit_error("NOT_ENCRYPTED", "stream.start requested before pairing complete");
+                        break;
+                    }
                     if (run_startup_sequence() != 0) {
                         emit_error("WRITE_ERROR", "startup sequence write failed");
                         emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
@@ -736,6 +766,23 @@ static void bridge_logic_task(void *arg) {
                     }
                     break;
                 default: emit_error("UNKNOWN_COMMAND", "unsupported command"); break;
+            }
+        }
+
+        if (security_initiate_pending && current_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+            security_initiate_pending = false;
+            vTaskDelay(pdMS_TO_TICKS(500));
+            int rc_sec = ble_gap_security_initiate(current_conn_handle);
+            if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
+        }
+
+        if (encrypted && services_ready && !stream_enabled && current_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+            if (run_startup_sequence() == 0) {
+                stream_enabled = true;
+                emit_diag_recovery("startup-sequence", "completed");
+                set_led_state(LED_STREAMING, "stream-started");
+            } else {
+                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "auto-start after enc failed");
             }
         }
 
@@ -798,9 +845,11 @@ void app_main(void) {
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 0;
     ble_hs_cfg.sm_sc = 1;
-    ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
+    ble_hs_cfg.sm_io_cap = BLE_HS_IO_DISPLAY_ONLY;
     ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
+    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    ble_store_config_init();
     ble_svc_gap_init();
     ble_svc_gatt_init();
     nimble_port_freertos_init(host_task);

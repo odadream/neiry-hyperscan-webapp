@@ -58,8 +58,53 @@ export class SerialTransport {
       this.emitter.emit('rawLine', trimmed);
       try {
         const event = JSON.parse(trimmed) as BridgeEvent;
+        if (
+          event.type === 'diag.state' ||
+          event.type === 'diag.tick' ||
+          event.type === 'diag.alert' ||
+          event.type === 'diag.recovery' ||
+          event.type === 'stream.packet' ||
+          event.type === 'error'
+        ) {
+          // #region agent log
+          fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
+            body: JSON.stringify({
+              sessionId: '435fd0',
+              runId: 'connect-debug-pre',
+              hypothesisId: 'H2',
+              location: 'serial-transport.ts:onEvent',
+              message: 'rx bridge event',
+              data: {
+                eventType: event.type,
+                deviceMac: event.deviceMac ?? null,
+                payloadState: event.payload?.state ?? null,
+                servicesReady: (event.payload as { servicesReady?: boolean } | undefined)?.servicesReady ?? null,
+                diagCode: (event.payload as { code?: string } | undefined)?.code ?? null,
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+          // #endregion
+        }
         this.emitter.emit('event', event);
       } catch {
+        // #region agent log
+        fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
+          body: JSON.stringify({
+            sessionId: '435fd0',
+            runId: 'connect-debug-pre',
+            hypothesisId: 'H5',
+            location: 'serial-transport.ts:parse',
+            message: 'invalid JSON from ESP32',
+            data: { sample: trimmed.slice(0, 160) },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
         this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
       }
     });
@@ -83,6 +128,23 @@ export class SerialTransport {
   }
 
   async send(command: BridgeCommand): Promise<void> {
+    if (command.type === 'device.connect' || command.type === 'stream.start') {
+      // #region agent log
+      fetch('http://127.0.0.1:7341/ingest/0b9fd609-aefc-4392-bf5a-14b751f3dafd', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Debug-Session-Id': '435fd0' },
+        body: JSON.stringify({
+          sessionId: '435fd0',
+          runId: 'connect-debug-pre',
+          hypothesisId: 'H3',
+          location: 'serial-transport.ts:send',
+          message: 'tx control command',
+          data: { type: command.type, deviceMac: command.deviceMac ?? null, id: command.id },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+    }
     const payload = `${JSON.stringify(command)}\n`;
     await new Promise<void>((resolve, reject) => {
       this.port.write(payload, (error: Error | null | undefined) => {
