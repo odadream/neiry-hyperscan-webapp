@@ -17,6 +17,12 @@ apps/esp32-firmware/build/
 
 # Runtime data
 var/
+apps/cli/data/
+apps/cli/logs/
+
+# Editor metadata
+.cursor/
+.obsidian/
 
 # BLE captures
 *.etl

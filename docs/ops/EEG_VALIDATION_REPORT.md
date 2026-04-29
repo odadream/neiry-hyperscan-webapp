@@ -76,11 +76,13 @@ Samples per packet: 8 frames × 4 channels = 32 samples
 Packet rate: ~31 packets/second
 Effective rate: ~250 Hz per channel
 
-Scaling: µV = raw × (2.4 / 8388607) × (1e6 / 6)
-Effective LSB: ~0.0477 µV
+Scaling: µV = raw × (2.4 / 8388607) × (1e6 / 16)
+Effective LSB: ~0.0179 µV
 ```
 
-**⚠️ Critical finding:** Both counter and samples use **little-endian**, contradicting official documentation which states big-endian for Headband Pro.
+**⚠️ Critical findings:**
+1. Both counter and samples use **little-endian**, contradicting official documentation which states big-endian for Headband Pro.
+2. **Correct gain for Headband Pro is 16, not 6.** Previous scaling produced amplitudes ~5× too large. With gain=16, CLI mean amplitude matches SDK reference (~0.05 V).
 
 ---
 

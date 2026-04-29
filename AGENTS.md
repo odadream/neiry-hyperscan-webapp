@@ -183,6 +183,13 @@ npx tsx src/core/index.ts --diagnose-device
 # Testing
 npx tsx src/tools/diagnostic/stress-test.ts
 
+# Validation & Comparative Testing
+python src/tools/validation/validate-esp32-lsl.py --duration 30
+python src/tools/validation/sdk-eeg-recorder.py --duration 60 --out sdk.csv
+python src/tools/validation/lsl-eeg-recorder.py --duration 60 --out cli.csv --name "Neiry-Headband*"
+python src/tools/validation/compare-eeg-csv.py sdk.csv cli.csv --plot
+.\..\..\scripts\run-comparison-test.ps1 -Duration 60
+
 # Linting
 npm run lint
 npm run format:fix

@@ -93,8 +93,8 @@ The headband uses **4 dry EEG electrodes** positioned according to the 10-20 sys
 | **Sampling rate** | 250 Hz |
 | **Resolution** | 24-bit (signed) per sample |
 | **Input range** | ±2.4 V (reference voltage) |
-| **Scaling factor** | `µV = raw × (2.4 / 8388607) × (1e6 / 6)` |
-| **Effective LSB** | ~0.0477 µV |
+| **Scaling factor** | `µV = raw × (2.4 / 8388607) × (1e6 / 16)` |
+| **Effective LSB** | ~0.0179 µV |
 | **Input noise** | Not specified (typical consumer EEG: 1-5 µV RMS) |
 | **CMRR** | Not specified |
 | **Bandwidth** | Not specified (typical: 0.5-50 Hz or 0.5-100 Hz) |

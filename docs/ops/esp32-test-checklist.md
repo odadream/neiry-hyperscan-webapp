@@ -103,34 +103,80 @@ OVERALL: PASS
 
 ---
 
-## 5. SDK Validation (Data Parity)
+## 5. Comparative Validation (SDK vs CLI vs ESP32)
 
-To confirm ESP32 data matches SDK:
+### Automated Comparison Script
 
-### A. Record ESP32 baseline
+Run all three pipelines sequentially and compare:
+
 ```powershell
-# Start ESP32 bridge, run validator
+.\scripts\run-comparison-test.ps1 -Duration 60
+```
+
+**What it does:**
+1. Records SDK EEG to `var/data/comparison/sdk_60s_<timestamp>.csv`
+2. Records CLI EEG to `var/data/comparison/cli_60s_<timestamp>.csv`
+3. Records ESP32 EEG to `var/data/comparison/esp_60s_<timestamp>.csv`
+4. Prints pairwise statistics and cross-correlation
+
+**Output example:**
+```
+=== SDK ===
+  Samples:      15000
+  Channels:     4
+  Duration:     60.02s
+  Effective SR: 249.92 Hz
+  Gaps >2x:     0
+=== CLI ===
+  Samples:      14998
+  ...
+=== COMPARISON (SDK vs CLI) ===
+  Sample count:   15000 vs 14998  (diff=2)
+  Effective SR:   249.92 vs 249.89 Hz
+  Per-channel comparison:
+    O1: mean_diff=   12.34  std_diff=    8.21  ptp_ratio=0.987
+```
+
+### Manual Recording
+
+#### SDK Recorder
+```powershell
 cd apps/cli/src/tools/validation
-python validate-esp32-lsl.py --duration 60 > esp32_baseline.txt
+python sdk-eeg-recorder.py --duration 60 --out sdk_60s.csv --bipolar
 ```
 
-### B. Record SDK baseline
+#### CLI Recorder (via LSL)
 ```powershell
-# Stop ESP32 bridge first!
-cd apps/cli/src/tools/opi-sniffer
-npx tsx sdk-runner.ts --script sdk_ctypes_no_cardio.py
-# Manually save SDK output to sdk_baseline.txt
+# Terminal 1: start CLI
+npx tsx apps/cli/src/core/index.ts --auto --max-devices 1 --duration 60
+
+# Terminal 2: record LSL
+python apps/cli/src/tools/validation/lsl-eeg-recorder.py --duration 60 --out cli_60s.csv --name "Neiry-Headband*"
 ```
 
-### C. Compare
-Key metrics to match:
-| Metric | ESP32 | SDK |
-|--------|-------|-----|
-| Sample rate | 250 Hz | 250 Hz |
-| Channels | 4 (O1,T3,T4,O2) | 4 |
-| Value range | ~±500 µV | ~±500 µV |
-| Packet size | 108 bytes | 108 bytes |
-| Endianness | Little | Little |
+#### ESP32 Recorder (via LSL)
+```powershell
+# Terminal 1: start bridge
+$env:ESP32_SERIAL_PATH="COM5"
+npm run dev --prefix apps/esp32-bridge
+
+# Terminal 2: record LSL
+python apps/cli/src/tools/validation/lsl-eeg-recorder.py --duration 60 --out esp_60s.csv --name "Neiry-ESP32*"
+```
+
+### Compare Two CSVs
+```powershell
+python apps/cli/src/tools/validation/compare-eeg-csv.py sdk_60s.csv cli_60s.csv --plot
+```
+
+### Key Metrics to Match
+| Metric | ESP32 | CLI | SDK |
+|--------|-------|-----|-----|
+| Sample rate | 250 Hz | 250 Hz | 250 Hz |
+| Channels | 4 (O1,T3,T4,O2) | 4 | 4 |
+| Value range | ~±500 µV | ~±500 µV | ~±500 µV |
+| Packet size | 108 bytes | 108 bytes | 108 bytes |
+| Endianness | Little | Little | Little |
 
 **If values differ:**
 - Double-check `parse_int24_le` in firmware
@@ -163,8 +209,13 @@ feat/esp32-bridge-live-stream
 ├── apps/esp32-bridge/src/transport/gateway-client.ts
 ├── apps/esp32-bridge/src/transport/serial-transport.ts
 ├── apps/cli/src/tools/hotswap/lib/state.py
-├── apps/cli/src/tools/validation/validate-esp32-lsl.py
-└── scripts/esp-hotswap.ps1
+├── apps/cli/src/tools/validation/
+│   ├── validate-esp32-lsl.py
+│   ├── sdk-eeg-recorder.py
+│   ├── lsl-eeg-recorder.py
+│   └── compare-eeg-csv.py
+├── scripts/esp-hotswap.ps1
+└── scripts/run-comparison-test.ps1
 ```
 
 ---
