@@ -51,6 +51,16 @@ export class SerialTransport {
       });
     });
 
+    await new Promise<void>((resolve, reject) => {
+      this.port.set({ dtr: true, rts: true }, (error: Error | null | undefined) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolve();
+      });
+    });
+
     this.parser = this.port.pipe(new ReadlineParser({ delimiter: '\r\n' }));
     this.parser.on('data', (line: string) => {
       const trimmed = line.trim();
