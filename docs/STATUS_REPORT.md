@@ -25,7 +25,7 @@
 | Parse EEG data | ✅ | 8 frames × 4 channels per packet = 32 samples |
 | Counter tracking | ✅ | 4-byte **little-endian** counter, shifted by 3 |
 | Packet loss detection | ✅ | Timestamp-based gap detection works |
-| Scale to microvolts | ✅ | `scaleToUV()` with voltageRange=2.4V, gain=6 |
+| Scale to microvolts | ✅ | `scaleToUV()` with voltageRange=2.4V, gain=16 |
 | All frames parsed | ✅ | Previously only last frame was kept — now all 8 |
 
 **Critical fix:** Data is **little-endian** (not big-endian as documented). Counter and samples both use little-endian format on device 822058.
@@ -150,7 +150,7 @@ Packets per second: ~30
 Effective sample rate: ~250 Hz (30 × 8 = 240, close to 250)
 
 Endianness: LITTLE-ENDIAN for both counter and samples
-Scaling: µV = signed24 × (2.4 / 8388607) × (1e6 / 6)
+Scaling: µV = signed24 × (2.4 / 8388607) × (1e6 / 16)
 ```
 
 ---

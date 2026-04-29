@@ -1,5 +1,8 @@
 # ESP32 Auto Bridge Runbook
 
+> **For the complete flash/build/debug protocol, see:** `docs/ops/esp-flash-and-debug-protocol.md`  
+> **All agents MUST follow the protocol when flashing or updating firmware.**
+
 ## Цель
 
 Полностью автоматический режим: `build -> flash -> monitor -> scan/connect/stream -> self-diagnostics -> auto-recovery`.

@@ -1,5 +1,8 @@
 # ESP32 Bridge — Test Checklist & Troubleshooting
 
+> **For the complete flash/build/debug protocol, see:** `docs/ops/esp-flash-and-debug-protocol.md`  
+> **All agents MUST follow the protocol when flashing or updating firmware.**
+
 > Branch: `feat/esp32-bridge-live-stream`  
 > Prepared while you were sleeping. Ready for hardware-in-loop test.
 
@@ -180,7 +183,7 @@ python apps/cli/src/tools/validation/compare-eeg-csv.py sdk_60s.csv cli_60s.csv 
 
 **If values differ:**
 - Double-check `parse_int24_le` in firmware
-- Verify scaling factor: µV = raw × (2.4 / 8388607) × (1e6 / 6)
+- Verify scaling factor: µV = raw × (2.4 / 8388607) × (1e6 / 16)  *(gain=16 for Headband Pro)*
 
 ---
 
