@@ -52,7 +52,7 @@ class LSLBridge:
             # Scaling info
             scaling = desc.append_child("scaling")
             scaling.append_child_value("voltage_range", "2.4")
-            scaling.append_child_value("gain", "6")
+            scaling.append_child_value("gain", "16")
             scaling.append_child_value("reference_voltage", "8388607")
             
             outlet = pylsl.StreamOutlet(info)

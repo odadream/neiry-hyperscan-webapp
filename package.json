@@ -21,6 +21,7 @@
     "build:esp32-bridge": "cd apps/esp32-bridge && npm run build",
     "esp:auto": "pwsh -File ./scripts/esp-auto.ps1",
     "build:gateway": "cd apps/gateway && npm run build",
+    "test:esp-vs-sdk": "pwsh -File ./scripts/record-esp-vs-sdk.ps1",
     "test": "echo 'Run tests in individual workspaces'"
   },
   "devDependencies": {
