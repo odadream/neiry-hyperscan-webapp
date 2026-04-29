@@ -36,9 +36,6 @@ export class HeadbandSessionManager {
   }
 
   handleEvent(event: BridgeEvent): BridgeCommand[] {
-    // #region agent log
-    fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H1',location:'headband-session-manager.ts:37',message:'handleEvent entry',data:{eventType:event.type,deviceMac:event.deviceMac ?? null},timestamp:Date.now()})}).catch(()=>{});
-    // #endregion
     if (event.type === 'bridge.ready') {
       this.bridgeReady = true;
       return [];
@@ -132,9 +129,6 @@ export class HeadbandSessionManager {
     }
 
     if (commands.length > 0) {
-      // #region agent log
-      fetch('http://127.0.0.1:7341/ingest/9fadc8f4-8cda-4560-90b1-17bb1879e277',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'435fd0'},body:JSON.stringify({sessionId:'435fd0',runId:'connect-debug-pre',hypothesisId:'H2',location:'headband-session-manager.ts:120',message:'connect commands prepared',data:{count:commands.length,targets:commands.map((x)=>x.deviceMac ?? '')},timestamp:Date.now()})}).catch(()=>{});
-      // #endregion
       this.logger.info('Prepared connect commands', {
         count: commands.length,
         targets: commands.map((x) => x.deviceMac ?? ''),

@@ -205,8 +205,6 @@ async function handleEvent(
       const deviceMac = event.deviceMac ?? 'unknown';
       const baseSeq = typeof payload.sequence === 'number' ? payload.sequence : 0;
       const frames = payload.frames as number[][];
-      const dt = 1.0 / EEG_SAMPLE_RATE;
-      const now = Date.now() / 1000;
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i];
         if (!Array.isArray(frame) || frame.length < 4) continue;
@@ -216,7 +214,7 @@ async function handleEvent(
           [EEG_CHANNELS[2]]: frame[2],
           [EEG_CHANNELS[3]]: frame[3],
         };
-        lslExporter.pushSample(deviceMac, sample, now + i * dt);
+        lslExporter.pushSample(deviceMac, sample);
       }
     }
   }
