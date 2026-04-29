@@ -102,7 +102,9 @@ def validate_stream(duration_sec: int):
         minv = channel_mins[ch]
         maxv = channel_maxs[ch]
         span = maxv - minv
-        status = "PASS" if span > 10 and span < 5000 else "WARN"
+        # After scaling to µV (gain=16), typical EEG span is ~50-500 µV,
+        # but artifacts/noise can reach ~150 mV (150_000 µV) peak-to-peak.
+        status = "PASS" if span > 10 and span < 300_000 else "WARN"
         print(f"  {ch}: {minv:8.1f} .. {maxv:8.1f} µV  [{status}]")
         if status == "WARN":
             ok = False

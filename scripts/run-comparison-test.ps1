@@ -78,7 +78,7 @@ if (-not $SkipSdk -and -not $CompareOnly) {
     $sdkScript = "apps/cli/src/tools/validation/sdk-eeg-recorder.py"
     if (Test-Path $sdkScript) {
         try {
-            python $sdkScript --duration $Duration --out $sdkOut --bipolar
+            python $sdkScript --duration $Duration --out $sdkOut
             $results += @{ Label = "SDK"; Path = $sdkOut }
         } catch {
             Write-Warning "SDK test failed: $_"

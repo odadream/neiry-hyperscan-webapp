@@ -240,6 +240,15 @@ def compare_two(a: dict[str, Any], b: dict[str, Any]) -> None:
         n = min(len(sa["channel_stats"]), len(sb["channel_stats"]))
         matched = [(sa["channel_stats"][i], sb["channel_stats"][i]) for i in range(n)]
 
+    # Scale sanity check (µV vs V mismatch)
+    mean_a = abs(matched[0][0]["mean"]) if matched else 0
+    mean_b = abs(matched[0][1]["mean"]) if matched else 0
+    if mean_a > 0 and mean_b > 0:
+        ratio = max(mean_a, mean_b) / min(mean_a, mean_b)
+        if ratio > 1000:
+            print(f"\n  [WARN] Mean values differ by {ratio:.0f}x — possible unit mismatch (µV vs V).")
+            print("         If ESP32 is in µV and SDK is in V, multiply SDK by 1e6 or divide ESP32 by 1e6.")
+
     print("\n  Per-channel comparison:")
     for ca, cb in matched:
         mean_diff = abs(ca["mean"] - cb["mean"])
