@@ -56,7 +56,7 @@ ADAPTER_REGISTRY = {
     },
     "esp32_c5": {
         "type": "Bridge", "chip": "ESP32-C5 NimBLE", "host": "localhost",
-        "hci": None, "platform": "esp32", "mac": None,
+        "hci": None, "platform": "esp32", "mac": None, "port": "COM4",
     },
 }
 

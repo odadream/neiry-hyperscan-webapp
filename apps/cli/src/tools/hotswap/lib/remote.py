@@ -7,8 +7,10 @@ Bonding management:
   - prompt_pairing_mode: interactive helper for operator
 """
 
+import json
 import subprocess
-from typing import Tuple, Optional
+import time
+from typing import Tuple, Optional, List, Dict, Any
 
 
 class RemoteExecutor:
@@ -197,6 +199,75 @@ if ($dev) {{
                 print("  Please hold the button again until LED blinks fast.")
                 continue
             print("  Please answer 'yes', 'no', or 'retry'.")
+
+    # ------------------------------------------------------------------
+    # ESP32 bridge (direct serial JSONL)
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _esp32_serial_cmd(port: str, cmd: Dict[str, Any], timeout: float = 3.0) -> List[Dict[str, Any]]:
+        """Send a JSONL command to ESP32 firmware and collect responses."""
+        import serial  # pyserial
+        ser = serial.Serial(port, 115200, timeout=0.3)
+        try:
+            line = json.dumps(cmd) + "\n"
+            ser.write(line.encode())
+            time.sleep(0.2)
+            responses = []
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                raw = ser.readline()
+                if not raw:
+                    continue
+                try:
+                    responses.append(json.loads(raw.decode().strip()))
+                except Exception:
+                    pass
+            return responses
+        finally:
+            ser.close()
+
+    def esp32_ble_disconnect(self, mac: str, port: str = "COM4") -> bool:
+        self._esp32_serial_cmd(port, {"id": "hs-disc", "type": "device.disconnect", "deviceMac": mac})
+        self._esp32_serial_cmd(port, {"id": "hs-stop", "type": "scan.stop"})
+        return True
+
+    def esp32_ble_remove_bonding(self, mac: str, port: str = "COM4") -> bool:
+        self._esp32_serial_cmd(port, {"id": "hs-clear", "type": "bond.clear"})
+        time.sleep(1)
+        return True
+
+    def esp32_ble_pair(self, mac: str, port: str = "COM4") -> bool:
+        """Trigger ESP32 scan + connect. Does NOT handle pairing mode — caller must ensure it."""
+        self._esp32_serial_cmd(port, {"id": "hs-scan", "type": "scan.start"})
+        time.sleep(3)
+        self._esp32_serial_cmd(port, {"id": "hs-conn", "type": "device.connect", "deviceMac": mac})
+        time.sleep(5)
+        # Check if we got connected / encrypted / services-ready state
+        responses = self._esp32_serial_cmd(port, {"id": "hs-diag", "type": "diag.snapshot"}, timeout=2.0)
+        for r in responses:
+            if r.get("type") == "device.connected":
+                return True
+            if r.get("type") == "diag.state":
+                st = r.get("payload", {}).get("state", "")
+                if st in ("connected", "encrypted", "services-ready", "streaming"):
+                    return True
+        return False
+
+    def esp32_ble_verify_services(self, mac: str, port: str = "COM4") -> Tuple[bool, str]:
+        responses = self._esp32_serial_cmd(port, {"id": "hs-diag", "type": "diag.snapshot"}, timeout=2.0)
+        for r in responses:
+            if r.get("type") == "diag.state":
+                st = r.get("payload", {}).get("state", "")
+                if st == "services-ready":
+                    return True, "services-ready"
+            if r.get("type") == "device.connected":
+                return True, "device-connected"
+        return False, "no-services-ready"
+
+    # ------------------------------------------------------------------
+    # Interactive helpers
+    # ------------------------------------------------------------------
 
     @staticmethod
     def prompt_led_state() -> Optional[str]:

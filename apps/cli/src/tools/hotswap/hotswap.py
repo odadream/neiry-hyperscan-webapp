@@ -170,6 +170,9 @@ def cmd_acquire(state, history, remote, args):
     if args.adapter.startswith("orangepi_"):
         if prev_adapter.startswith("windows_"):
             remote.win_ble_remove_bonding(args.device)
+        elif prev_adapter.startswith("esp32_"):
+            port = ADAPTER_REGISTRY.get(prev_adapter, {}).get("port", "COM4")
+            remote.esp32_ble_remove_bonding(args.device, port)
         hci = ADAPTER_REGISTRY.get(args.adapter, {}).get("hci", "hci1")
         ok = remote.opi_ble_pair(args.device, hci)
         if ok:
@@ -182,10 +185,28 @@ def cmd_acquire(state, history, remote, args):
     elif args.adapter.startswith("windows_"):
         if prev_adapter.startswith("orangepi_"):
             remote.opi_ble_remove_bonding(args.device)
+        elif prev_adapter.startswith("esp32_"):
+            port = ADAPTER_REGISTRY.get(prev_adapter, {}).get("port", "COM4")
+            remote.esp32_ble_remove_bonding(args.device, port)
         remote.win_ble_pair(args.device)
         state.record_bonding(args.device, args.adapter)
         # Windows pairing is manual — can't verify services automatically
         dev["services_verified"] = False
+    elif args.adapter.startswith("esp32_"):
+        if prev_adapter.startswith("windows_"):
+            remote.win_ble_remove_bonding(args.device)
+        elif prev_adapter.startswith("orangepi_"):
+            remote.opi_ble_remove_bonding(args.device)
+        port = ADAPTER_REGISTRY.get(args.adapter, {}).get("port", "COM4")
+        ok = remote.esp32_ble_pair(args.device, port)
+        if ok:
+            state.record_bonding(args.device, args.adapter)
+            has_svc, _ = remote.esp32_ble_verify_services(args.device, port)
+            dev["services_verified"] = has_svc
+            if not has_svc:
+                print("! WARNING: Services not verified on ESP32 — may need pairing mode retry")
+        else:
+            print("! WARNING: ESP32 connect did not confirm — check serial/COM port")
 
     dev["status"] = "connected"
     dev["adapter"] = args.adapter
@@ -304,6 +325,11 @@ def cmd_pair(state, history, remote, args):
         remote.win_ble_pair(args.device)
         state.record_bonding(args.device, args.adapter)
         ok = True
+    elif args.adapter.startswith("esp32_"):
+        port = ADAPTER_REGISTRY.get(args.adapter, {}).get("port", "COM4")
+        ok = remote.esp32_ble_pair(args.device, port)
+        if ok:
+            state.record_bonding(args.device, args.adapter)
 
     if not ok:
         print("[FAIL] Pairing failed")
@@ -313,6 +339,9 @@ def cmd_pair(state, history, remote, args):
     print("\n[4/4] Verifying services...")
     if args.adapter.startswith("orangepi_"):
         has_svc, out = remote.opi_ble_verify_services(args.device, hci)
+    elif args.adapter.startswith("esp32_"):
+        port = ADAPTER_REGISTRY.get(args.adapter, {}).get("port", "COM4")
+        has_svc, out = remote.esp32_ble_verify_services(args.device, port)
     else:
         has_svc, out = remote.win_ble_verify_services(args.device)
 
@@ -345,9 +374,15 @@ def cmd_probe(state, remote, args):
         ainfo = state.state["adapters"].get(bonded_to)
         if ainfo:
             print(f"\n  Recorded bonding: {bonded_to} ({ainfo.get('platform', '?')})")
-            if ainfo.get("platform") == "linux":
+            plat = ainfo.get("platform")
+            if plat == "linux":
                 is_bonded = remote.opi_device_bonded(args.device)
                 is_conn = remote.opi_device_connected(args.device)
+            elif plat == "esp32":
+                port = ainfo.get("port", "COM4")
+                responses = remote._esp32_serial_cmd(port, {"id": "hs-diag", "type": "diag.snapshot"}, timeout=2.0)
+                is_conn = any(r.get("type") == "device.connected" for r in responses)
+                is_bonded = is_conn  # ESP32 stores bond in NVS; if connected, bonded
             else:
                 is_bonded = remote.windows_device_bonded(args.device)
                 is_conn = remote.windows_device_connected(args.device)
@@ -480,6 +515,9 @@ def _disconnect(remote, adapter, mac):
         remote.opi_ble_disconnect(mac)
     elif a.get("platform") == "windows":
         remote.win_ble_disconnect(mac)
+    elif a.get("platform") == "esp32":
+        port = a.get("port", "COM4")
+        remote.esp32_ble_disconnect(mac, port)
 
 
 def _remove_bonding(remote, adapter, mac):
@@ -489,6 +527,9 @@ def _remove_bonding(remote, adapter, mac):
         remote.opi_ble_remove_bonding(mac, hci)
     elif a.get("platform") == "windows":
         remote.win_ble_remove_bonding(mac)
+    elif a.get("platform") == "esp32":
+        port = a.get("port", "COM4")
+        remote.esp32_ble_remove_bonding(mac, port)
 
 
 # ------------------------------------------------------------------
