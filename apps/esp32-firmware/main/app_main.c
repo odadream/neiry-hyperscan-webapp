@@ -89,6 +89,7 @@ static uint16_t notify_handle = 0;
 static uint16_t notify_cccd_handle = 0;
 static uint32_t sequence = 0;
 static uint64_t last_packet_us = 0;
+static uint64_t stream_started_us = 0;
 static uint32_t reconnect_attempts = 0;
 static uint32_t alerts_count = 0;
 static uint32_t recoveries_count = 0;
@@ -304,15 +305,28 @@ static void update_connection_params(uint16_t conn_handle) {
 
 static int run_startup_sequence(void) {
     if (!services_ready || write_handle == 0) return -1;
+    emit_diag_command("startup-seq","power-down-pre");
     int rc = ble_gattc_write_flat(current_conn_handle, write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, NULL);
-    if (rc != 0) return rc;
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_POWER_DOWN_RC", rc, "ble_gattc_write_flat");
+        return rc;
+    }
     vTaskDelay(pdMS_TO_TICKS(1200));
+    emit_diag_command("startup-seq","go-idle-pre");
     rc = ble_gattc_write_flat(current_conn_handle, write_handle, &CMD_GO_IDLE, 1, gatt_write_done, NULL);
-    if (rc != 0) return rc;
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_GO_IDLE_RC", rc, "ble_gattc_write_flat");
+        return rc;
+    }
     vTaskDelay(pdMS_TO_TICKS(50));
+    emit_diag_command("startup-seq","settings-pre");
     rc = ble_gattc_write_flat(current_conn_handle, write_handle, SETTINGS_PACKET, sizeof(SETTINGS_PACKET), gatt_write_done, NULL);
-    if (rc != 0) return rc;
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
+        return rc;
+    }
     vTaskDelay(pdMS_TO_TICKS(50));
+    emit_diag_command("startup-seq","start-signal-pre");
     return ble_gattc_write_flat(current_conn_handle, write_handle, &CMD_START_SIGNAL, 1, gatt_write_done, NULL);
 }
 
@@ -539,6 +553,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             emit_diag_alert_rc("DISCONNECT_REASON", (int)event->disconnect.reason, "gap disconnect");
             current_conn_handle = BLE_HS_CONN_HANDLE_NONE;
             stream_enabled = false;
+            stream_started_us = 0;
             services_ready = false;
             encrypted = false;
             security_initiate_pending = false;
@@ -730,7 +745,12 @@ static void bridge_logic_task(void *arg) {
                     }
                     break;
                 case CMD_DEVICE_CONNECT: start_connect(msg.device_mac); break;
-                case CMD_DEVICE_DISCONNECT: stream_enabled = false; disconnect_current(); set_led_state(LED_WAITING, "device-disconnect"); break;
+                case CMD_DEVICE_DISCONNECT:
+                    stream_enabled = false;
+                    stream_started_us = 0;
+                    disconnect_current();
+                    set_led_state(LED_WAITING, "device-disconnect");
+                    break;
                 case CMD_STREAM_START:
                     if (current_conn_handle == BLE_HS_CONN_HANDLE_NONE || !services_ready) {
                         emit_error("NOT_CONNECTED", "stream.start requested before service ready");
@@ -747,10 +767,15 @@ static void bridge_logic_task(void *arg) {
                         break;
                     }
                     stream_enabled = true;
+                    stream_started_us = esp_timer_get_time();
                     emit_diag_recovery("startup-sequence", "completed");
                     set_led_state(LED_STREAMING, "stream-started");
                     break;
-                case CMD_STREAM_STOP: stream_enabled = false; set_led_state(LED_CONNECTED, "stream-stopped"); break;
+                case CMD_STREAM_STOP:
+                    stream_enabled = false;
+                    stream_started_us = 0;
+                    set_led_state(LED_CONNECTED, "stream-stopped");
+                    break;
                 case CMD_PING: emit_pong_event(); break;
                 case CMD_DIAG_SNAPSHOT: emit_diag_tick(); break;
                 case CMD_BOND_CLEAR:
@@ -776,16 +801,6 @@ static void bridge_logic_task(void *arg) {
             if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
         }
 
-        if (encrypted && services_ready && !stream_enabled && current_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-            if (run_startup_sequence() == 0) {
-                stream_enabled = true;
-                emit_diag_recovery("startup-sequence", "completed");
-                set_led_state(LED_STREAMING, "stream-started");
-            } else {
-                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "auto-start after enc failed");
-            }
-        }
-
         if (reconnect_pending && current_conn_handle == BLE_HS_CONN_HANDLE_NONE && active_mac[0] != '\0') {
             uint64_t now = esp_timer_get_time();
             if (now >= reconnect_due_us) {
@@ -794,12 +809,17 @@ static void bridge_logic_task(void *arg) {
             }
         }
 
-        if (stream_enabled && current_conn_handle != BLE_HS_CONN_HANDLE_NONE && last_packet_us != 0) {
+        if (stream_enabled && current_conn_handle != BLE_HS_CONN_HANDLE_NONE) {
             uint64_t now = esp_timer_get_time();
-            if (((now - last_packet_us) / 1000) > 4000) {
+            uint64_t reference_us = last_packet_us != 0 ? last_packet_us : stream_started_us;
+            if (reference_us != 0 && ((now - reference_us) / 1000) > 4000) {
+                if (last_packet_us == 0) {
+                    emit_diag_alert("STREAM_NO_FIRST_PACKET_TIMEOUT", "no first notification over 4s");
+                }
                 emit_diag_alert("STREAM_SILENCE_TIMEOUT", "no notifications over 4s");
                 emit_diag_recovery("reconnect", "silence timeout");
                 stream_enabled = false;
+                stream_started_us = 0;
                 set_led_state(LED_ERROR, "stream-silence-timeout");
                 disconnect_current();
             }
