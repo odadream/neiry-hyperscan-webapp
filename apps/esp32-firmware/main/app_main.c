@@ -335,7 +335,7 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
     if (error->status == 0 && dsc != NULL) {
         if (dsc->uuid.u.type == BLE_UUID_TYPE_16) {
             const ble_uuid16_t *u = (const ble_uuid16_t *)&dsc->uuid;
-            if (u->value == 0x2902) notify_cccd_handle = dsc->handle;
+            if (u->value == 0x2902 && notify_cccd_handle == 0) notify_cccd_handle = dsc->handle;
         }
         return 0;
     }
@@ -588,23 +588,11 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             }
             return 0;
         case BLE_GAP_EVENT_NOTIFY_RX: {
-            if (event->notify_rx.attr_handle != notify_handle) {
-                emit_diag_alert_rc("NOTIFY_HANDLE_MISMATCH", event->notify_rx.attr_handle, "expected different handle");
-                return 0;
-            }
-            if (!stream_enabled) {
-                emit_diag_alert("NOTIFY_STREAM_DISABLED", "stream not enabled");
-                return 0;
-            }
-            if (event->notify_rx.om == NULL) {
-                emit_diag_alert("NOTIFY_OM_NULL", "om is null");
-                return 0;
-            }
+            if (event->notify_rx.attr_handle != notify_handle) return 0;
+            if (!stream_enabled) return 0;
+            if (event->notify_rx.om == NULL) return 0;
             uint16_t bytes = OS_MBUF_PKTLEN(event->notify_rx.om);
-            if (bytes < 17) {
-                emit_diag_alert_rc("NOTIFY_TOO_SHORT", bytes, "packet too short");
-                return 0;
-            }
+            if (bytes < 17) return 0;
             uint8_t pkt[128];
             uint16_t len = bytes < sizeof(pkt) ? bytes : sizeof(pkt);
             if (os_mbuf_copydata(event->notify_rx.om, 0, len, pkt) != 0) return 0;
