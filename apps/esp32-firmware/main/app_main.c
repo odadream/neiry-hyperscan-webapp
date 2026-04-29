@@ -188,7 +188,6 @@ static void emit_serial_json(const char *fmt, ...) {
     va_start(args, fmt);
     (void)vprintf(fmt, args);
     va_end(args);
-    fflush(stdout);
     if (serial_log_mutex != NULL) {
         (void)xSemaphoreGive(serial_log_mutex);
     }
@@ -994,6 +993,7 @@ void app_main(void) {
     }
 
     memset(sessions, 0, sizeof(sessions));
+    setvbuf(stdout, NULL, _IOLBF, 0);
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
     serial_log_mutex = xSemaphoreCreateMutex();
     if (command_queue == NULL) {
