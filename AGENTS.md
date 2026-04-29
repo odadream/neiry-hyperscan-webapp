@@ -1,0 +1,291 @@
+# Neiry Hyperscan WebApp — Agent Guide
+
+## Project Overview
+
+Multi-device EEG streaming pipeline for Neiry Headband Pro. Collects BLE EEG data, processes it with FFT bandpower DSP, and streams via LSL/OSC/WebSocket.
+
+## Directory Structure
+
+```
+neiry-hyperscan-webapp/
+├── apps/
+│   ├── cli/                    # Main CLI application
+│   │   ├── src/
+│   │   │   ├── core/           # Core modules (NEVER import from tools/)
+│   │   │   │   ├── index.ts          # Entry point
+│   │   │   │   ├── device-manager.ts
+│   │   │   │   ├── connection-orchestrator.ts
+│   │   │   │   ├── connection-watchdog.ts
+│   │   │   │   ├── eeg-collector.ts
+│   │   │   │   ├── lsl-exporter.ts
+│   │   │   │   ├── process-manager.ts
+│   │   │   │   ├── logger.ts
+│   │   │   │   └── ...
+│   │   │   ├── tools/
+│   │   │   │   ├── diagnostic/     # Signal generators, test bridges, stress tests
+│   │   │   │   ├── development/    # BLE discovery, packet analyzers
+│   │   │   │   ├── hotswap/        # Multi-adapter device management
+│   │   │   │   └── opi-sniffer/    # OrangePi BLE capture tools
+│   │   │   └── legacy/             # Deprecated scripts (DO NOT USE)
+│   │   ├── package.json
+│   │   └── tsconfig.json
+│   ├── dashboard/              # React web dashboard
+│   ├── gateway/                # Gateway service
+│   └── visualizer/             # Real-time WebGL visualizer
+│
+├── packages/
+│   └── neiry-ble-core/         # Shared BLE protocol library
+│
+├── scripts/                    # Automation scripts
+│   ├── start-services.ps1      # Start Gateway + Dashboard + CLI
+│   ├── stop-services.ps1       # Graceful shutdown
+│   └── legacy/                 # Deprecated scripts (see README)
+│
+├── docs/                       # Documentation (ONLY here)
+│   ├── architecture/           # System design docs
+│   ├── protocols/              # BLE, OSC, LSL protocols
+│   ├── research/               # Investigation notes
+│   └── ops/                    # Runbooks and procedures
+│
+├── var/                        # Runtime data (gitignored)
+│   ├── data/                   # EEG CSV sessions
+│   ├── logs/                   # JSONL and markdown logs
+│   ├── captures/               # BLE ETL captures
+│   └── temp/                   # Temporary files (auto-cleaned)
+│
+├── AGENTS.md                   # This file
+├── README.md                   # Human-facing docs
+├── package.json                # Root workspace config
+├── eslint.config.mjs           # ESLint v9 config
+└── .prettierrc                 # Prettier config
+```
+
+## Directory Rules
+
+### `apps/cli/src/core/` — Core Application Logic
+- **What goes here**: Production modules that form the main application
+- **Import rule**: Core modules import from other core modules via `./xxx.js`
+- **NEVER import from**: `../tools/`, `../legacy/`
+- **Entry point**: `apps/cli/src/core/index.ts`
+
+### `apps/cli/src/tools/` — Utilities and Diagnostics
+- **What goes here**: Standalone scripts, diagnostic tools, development helpers
+- **Import rule**: Tools import from core via `../core/xxx.js`
+- **Subdirectories**:
+  - `diagnostic/` — Signal generators, test bridges, stress tests, mode explorers
+  - `development/` — BLE discovery, packet analyzers, OSC splitters
+  - `hotswap/` — Multi-adapter device management (OrangePi + Windows)
+  - `opi-sniffer/` — OrangePi BLE capture and decode tools
+
+### `apps/cli/src/legacy/` — Deprecated Code
+- **What goes here**: Old scripts kept for reference only
+- **Rule**: DO NOT import from legacy in new code
+- **Current contents**: `lsl-bridge.py`, `lsl-bandpower-osc.py`, `lsl-intersync-osc.py`
+
+### `var/` — Runtime Data (gitignored)
+- **Rule**: ALL runtime output goes here, NEVER in `src/` or root
+- **Subdirectories**:
+  - `var/data/` — EEG CSV sessions (`session_<timestamp>/`)
+  - `var/logs/` — JSONL structured logs + markdown reports
+  - `var/captures/` — BLE ETL captures, sniffer dumps
+  - `var/temp/` — Temporary files, auto-cleaned periodically
+
+### `docs/` — Documentation
+- **Rule**: ALL documentation goes here, scattered `.md` files are forbidden
+- **Subdirectories**:
+  - `architecture/` — System design, audit reports
+  - `protocols/` — BLE, OSC, LSL protocol specs
+  - `research/` — Investigation notes, prototypes
+  - `ops/` — Runbooks, procedures, pairing guides
+
+### `scripts/` — Automation
+- **What goes here**: PowerShell, Python automation scripts
+- **Rule**: Scripts are called by users or CI, not imported by application code
+
+## Development Standards
+
+### TypeScript
+- **Strict mode enabled** (`strict: true` in tsconfig.json)
+- All functions must have explicit return types
+- No `any` types in new code
+- Use `void` operator for intentionally unawaited Promises
+
+### Code Quality
+- **ESLint v9** with `typescript-eslint` recommended + type-aware rules
+- **Prettier** with 100 char line width, single quotes
+- Run before commit:
+  ```bash
+  cd apps/cli
+  npm run lint
+  npm run format:fix
+  ```
+
+### Python
+- Use `pylsl` for LSL, `numpy` for DSP, `pythonosc` for OSC
+- Python files in `src/` are executed by Node via `child_process.spawn`
+
+## Critical Rules
+
+### LSL Discovery on Windows
+> **NEVER** run two liblsl-using processes from the same Python parent.
+> `subprocess.Popen` creates children that share job object and conflict on multicast UDP sockets.
+> Use `Start-Process -NoNewWindow` for independent process trees.
+
+### BLE Process Management
+> Only **one** CLI instance can hold BLE connections at a time.
+> Use `--status` to check, `--kill-stale` to clean up, `--release` for SDK handover.
+
+### Graceful Shutdown Protocol
+1. Send `0x02 GO_IDLE` to device
+2. Stop notifications
+3. Disconnect GATT (`await` the Promise!)
+4. Wait 3s for BLE stack cleanup
+5. Release process lock
+
+### File Output Rules
+- **EEG data**: `var/data/session_<timestamp>/eeg_<device_id>.csv`
+- **Logs**: `var/logs/session_<timestamp>.jsonl`
+- **Temp files**: `var/temp/` (auto-cleaned)
+- **NEVER write to**: root directory, `src/`, `node_modules/`
+
+## Commands
+
+### Unified Launcher (Recommended)
+```powershell
+# Start all services in separate windows (independent process trees)
+.\scripts\start-services.ps1
+
+# Start with cleanup (kill stale node, free port 8081, remove lock)
+.\scripts\start-services.ps1 -KillStale
+
+# Stop all services gracefully
+.\scripts\stop-services.ps1
+
+# Force-kill any remaining processes
+.\scripts\stop-services.ps1 -Force
+```
+
+### Manual Development
+```bash
+# Development
+cd apps/cli
+npx tsx src/core/index.ts --auto --max-devices 3 --duration 60
+
+# Process management
+npx tsx src/core/index.ts --status
+npx tsx src/core/index.ts --kill-stale
+npx tsx src/core/index.ts --release
+
+# Diagnostics
+npx tsx src/core/index.ts --diagnose
+npx tsx src/core/index.ts --diagnose-device
+
+# Testing
+npx tsx src/tools/diagnostic/stress-test.ts
+
+# Validation & Comparative Testing
+python src/tools/validation/validate-esp32-lsl.py --duration 30
+python src/tools/validation/sdk-eeg-recorder.py --duration 60 --out sdk.csv
+python src/tools/validation/lsl-eeg-recorder.py --duration 60 --out cli.csv --name "Neiry-Headband*"
+python src/tools/validation/compare-eeg-csv.py sdk.csv cli.csv --plot
+.\..\..\scripts\run-comparison-test.ps1 -Duration 60
+
+# Linting
+npm run lint
+npm run format:fix
+```
+
+## Dashboard v2.1 Changes
+
+### Per-Device Commands (Dashboard → Gateway → CLI)
+The dashboard can now send per-device control commands via WebSocket → Gateway IPC → running CLI process.
+
+| Action | Dashboard | Gateway | CLI Handler |
+|--------|-----------|---------|-------------|
+| Connect | `send({type:'command', action:'connect', deviceId})` | `CommandExecutor.sendDeviceCommand()` | `orchestrator.connectAndValidate(device)` |
+| Disconnect | `send({type:'command', action:'disconnect', deviceId})` | IPC `manager.disconnect(deviceId)` | `manager.disconnect(deviceId)` |
+| Start | `send({type:'command', action:'start', deviceId})` | IPC `manager.startSignal(deviceId)` | `manager.startSignal(deviceId)` |
+| Stop | `send({type:'command', action:'stop', deviceId})` | IPC `manager.stopSignal(deviceId)` | `manager.stopSignal(deviceId)` |
+
+**IPC mechanism:** Gateway spawns CLI via `node node_modules/tsx/dist/cli.mjs src/core/index.ts --auto` with `stdio: [..., 'ipc']`. `tsx` proxies messages between Gateway and CLI.
+
+### Feature Flags
+Dashboard features are controlled via `apps/dashboard/src/lib/features.ts`:
+
+```typescript
+export const FEATURES = {
+  impedanceUI: false,  // Hide impedance button/modal until pipeline emits real data
+} as const;
+```
+
+### Removed / Cleaned
+- `react-router-dom` dependency (was unused)
+- `SystemControls.tsx` duplicate component (functionality already in Sidebar)
+- `SystemStatusCard.tsx` orphaned component (functionality already in Sidebar)
+
+## ESP32 Flash, Update & Debug Protocol
+
+**All agents MUST follow this protocol when flashing, updating, or debugging ESP32 firmware.**
+
+Full runbook: **`docs/ops/esp-flash-and-debug-protocol.md`**
+
+### Golden Rules
+1. **Never flash while bridge holds COM port** — always stop bridge first.
+2. **Never `erase-flash` without explicit approval** — it destroys all bonding keys.
+3. **Always audit bonding state BEFORE flash** — use `hotswap.py status`.
+4. **If unsure → clean build** — incremental artifacts cause Heisenbugs.
+5. **Smoke test every flash** — mandatory LSL validation after each flash.
+
+### Agent Decision Tree (Flash Requests)
+```
+User asks to flash/update ESP
+│
+├─ PRE-FLASH: stop bridge, audit bonding, check COM port
+├─ BUILD: determine clean vs incremental, compile
+├─ FLASH: standard flash (preserve NVS/bonding)
+├─ POST-FLASH: wait for bridge.ready → connect → stream → LSL validate
+│   └─ FAIL? → DEBUG: monitor, bonding recovery, or firmware fix
+└─ Document results
+```
+
+### Critical ESP32 Context
+- **Console:** USB Serial/JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`). Bridge `serialPath` must match the USB CDC port (e.g. `COM5`).
+- **DTR/RTS requirement (Windows):** USB CDC on Windows requires `DTR=true` for the host-to-device (TX) path to flow. The bridge now asserts `port.set({ dtr: true, rts: true })` immediately after open. If writing custom serial tools, do the same or commands will be silently ignored by the firmware.
+- **Baud rate:** Bridge opens at 921600. USB Serial/JTAG ignores baud, but external UART dongles must match.
+- **NVS & bonding:** Standard `idf.py flash` preserves NVS. `erase-flash` destroys it. If bonding is lost after flash, it's usually because the headband was bonded elsewhere, not because of the flash itself.
+- **Serial corruption:** If JSONL lines appear concatenated/broken (e.g. `{"type":"diag.state"...{"type":"diag.tick"...}}`), this is a firmware-level `vprintf`/`fflush` race under rapid `emit_serial_json()` calls. Fix requires firmware change + reflash.
+- **Bridge ready timeout:** Bridge waits 10s for `bridge.ready`, then falls back to ping. If both fail, use `idf.py monitor` to see boot log.
+
+## Known Limitations
+
+- **Abrupt kill** (`kill -9`, power loss) leaves device in streaming mode. Recovery requires `--release` or power-cycle headset.
+- **Windows BLE** disconnect may throw non-fatal errors — caught and logged as warnings.
+- **Multi-device** max tested: 3 simultaneous headbands.
+- **Per-device connect** requires the device to have been discovered in the current CLI session. If CLI was restarted, run **Scan / Restart** first.
+
+## Gateway WebSocket API
+
+Full protocol documentation for third-party clients (visualizers, TD, custom agents):  
+**`docs/protocols/gateway-websocket-api.md`**
+
+## Recent Fixes (2026-04-26)
+
+### Multi-device scan race condition
+`device-manager.ts` previously used `requestDevice()` which returns only the **first** matching device. When multiple headsets advertise with different intervals, this caused non-deterministic discovery (e.g. device 2 replacing device 3).
+
+**Fix:** `scan()` now uses `Bluetooth.getDevices({ allowAllDevices: true })` to collect **all** advertising devices during `scanTime`, then filters by name prefix. This ensures stable discovery of all 3 headsets in a single scan pass.
+
+### Device labels changed to numbers
+Lab inventory colors (`white`, `new`, `onboarded`) replaced with user-assigned numbers:
+| MAC | Serial | Label |
+|-----|--------|-------|
+| `c3:d3:02:0e:6a:a8` | 820976 | **1** |
+| `fc:e3:27:df:34:61` | 822058 | **2** |
+| `c1:ce:e2:e5:3b:a8` | 822204 | **3** |
+| `c0:33:3e:e4:e5:1c` | 821654 | **4** |
+
+Updated in: `packages/neiry-ble-core/src/devices.ts`, `apps/cli/src/tools/hotswap/lib/state.py`.
+
+## Version
+
+Current: `@neiry/cli v1.1.0`, `@neiry/dashboard v2.1.0`

@@ -1,0 +1,64 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neiry.local/schemas/ble-connectivity-session.json",
+  "title": "Neiry BLE connectivity test session (metadata)",
+  "type": "object",
+  "required": ["session_id", "started_at_utc", "config_id", "sample_interval_ms", "gap_threshold_ms"],
+  "properties": {
+    "session_id": { "type": "string", "format": "uuid" },
+    "started_at_utc": { "type": "string", "format": "date-time" },
+    "stopped_at_utc": { "type": "string", "format": "date-time" },
+    "config_id": {
+      "type": "string",
+      "enum": ["internal_bt", "dongle_oem", "dongle_3rd_party", "dongle_high_gain"]
+    },
+    "device_serial": { "type": "string" },
+    "capsule_version": { "type": "string" },
+    "sample_interval_ms": { "type": "integer", "minimum": 50, "maximum": 2000 },
+    "gap_threshold_ms": { "type": "integer", "minimum": 100, "maximum": 60000 },
+    "radio": {
+      "type": "object",
+      "properties": {
+        "adapter_model": { "type": "string" },
+        "driver_version": { "type": "string" },
+        "usb_path_note": { "type": "string" },
+        "antenna_note": { "type": "string" }
+      }
+    },
+    "host": {
+      "type": "object",
+      "properties": {
+        "pc_model": { "type": "string" },
+        "os": { "type": "string" }
+      }
+    },
+    "operator_notes": { "type": "string" },
+    "t_drop_ms": {
+      "type": ["integer", "null"],
+      "minimum": 0,
+      "description": "Session time of first link_lost, unsupported_connection, or stream_gap (ms from session start)"
+    },
+    "reconnect_count": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Number of times connection was re-established after leaving Connected"
+    },
+    "rssi_winrt_enabled": { "type": "boolean" },
+    "rssi_winrt_disclaimer": {
+      "type": "string",
+      "description": "When WinRT watcher is used: advertisement RSSI, not necessarily active ACL"
+    },
+    "machine_meta_wmi": {
+      "type": "boolean",
+      "description": "True if host/radio fields were filled from WMI (--auto-machine-meta) where CLI did not override"
+    },
+    "bluetooth_pnp_device_id": {
+      "type": "string",
+      "description": "Win32_PnPEntity DeviceID for chosen Bluetooth radio when WMI pick was used"
+    },
+    "bt_radio_id": {
+      "type": "string",
+      "description": "Stable id from tools/scout/bt-radio-registry.json (audit matrix); set via NeiryBleProbe --bt-radio-id"
+    }
+  }
+}

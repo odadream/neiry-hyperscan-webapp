@@ -1,0 +1,319 @@
+# Gateway v2 Tech Design
+
+> **Version:** 2.1  
+> **Updated:** 2026-04-28  
+> **Status:** Draft — pending Phase 0 completion
+
+## Goal
+
+Build `Gateway v2` for stable real-time delivery from up to 12 Neiry HeadBand Pro devices to TouchDesigner and Dashboard with:
+
+- frame rate **>= 30 FPS** (target 60 FPS where possible),
+- deterministic end-to-end latency,
+- bounded memory under client backpressure,
+- operational visibility and autonomous degradation behavior.
+
+## Scope
+
+- **In scope:**
+  - real-time transport and aggregation layer in `apps/gateway`,
+  - WS and OSC output contracts for TouchDesigner,
+  - per-device status and fleet health dashboard feed,
+  - QoS, backpressure, and observability.
+- **Out of scope:**
+  - BLE firmware logic details on ESP side,
+  - DSP algorithm redesign (bandpower/sync math),
+  - TouchDesigner scene internals.
+
+## Baseline and problem statement
+
+Current gateway behavior has three hard limitations for 12-device stage operation:
+
+1. EEG flush cadence is ~5 Hz (`200ms`) which is below TD smooth rendering target.
+2. `sync.matrix` is broadcast on each incoming update, creating message storms at scale.
+3. WS has coarse overflow protection (terminate on large buffer), but no QoS scheduler.
+
+Result: jittery rendering risk, unpredictable latency, and unstable behavior under bursty load.
+
+## Target architecture
+
+```mermaid
+flowchart LR
+  ingressLsl[LSLIngress] --> normalizeBus[NormalizedEventBus]
+  ingressOsc[OSCIngress] --> normalizeBus
+  ingressEsp[ESPBridgeIngress] --> normalizeBus
+
+  normalizeBus --> frameClock[FrameClock30or60Hz]
+  normalizeBus --> healthState[HealthStateEngine]
+
+  frameClock --> frameAssembler[FrameAssembler]
+  healthState --> frameAssembler
+
+  frameAssembler --> wsTransport[WSTransportQoS]
+  frameAssembler --> oscTransport[OSCTransportBatch]
+  frameAssembler --> dashboardFeed[DashboardFeed]
+
+  wsTransport --> touchDesignerWs[TouchDesignerWS]
+  oscTransport --> touchDesignerOsc[TouchDesignerOSC]
+  dashboardFeed --> dashboardUi[DashboardUI]
+```
+
+## Data model v2
+
+### Device topology
+
+- `deviceCount`: up to 12.
+- `espNodeCount`: expected 4 ESP nodes.
+- `devicesPerEsp`: target 3 (**preliminary** — requires ESP32 capacity validation, see Phase D).
+
+### Frame semantic
+
+Gateway publishes one **frame snapshot** at fixed cadence (`33.33ms` for 30Hz, `16.67ms` for 60Hz):
+
+- `frameId`, `tsGateway`, `fpsTarget`,
+- per-device bandpower `{theta, alpha, beta, gamma}`,
+- sync matrix snapshot across all active devices,
+- status delta (connected, streaming, battery, quality flags).
+
+No per-value immediate broadcast to clients for high-volume topics.
+
+## Output contracts
+
+### WebSocket contract (`ws://...`)
+
+Message types:
+
+- **`td.frame.v1`** — new compact frame (opt-in via flag).
+- Legacy types remain during transition: `device.state`, `device.battery`, `dsp.bandpower`, `sync.matrix`.
+
+Payload shape for `td.frame.v1`:
+
+```json
+{
+  "type": "td.frame.v1",
+  "frameId": 102944,
+  "ts": 1777777777777,
+  "fpsTarget": 30,
+  "devices": [
+    { "id": "c0:33:3e:e4:e5:1c", "theta": 0.42, "alpha": 0.75, "beta": 0.19, "gamma": 0.08 }
+  ],
+  "sync": {
+    "metric": "plv",
+    "bands": ["theta", "alpha", "beta", "gamma"],
+    "pairs": [
+      { "a": "c0:33:3e:e4:e5:1c", "b": "fc:e3:27:df:34:61", "v": [0.81, 0.65, 0.43, 0.31] }
+    ]
+  },
+  "statusDelta": [
+    { "id": "c0:33:3e:e4:e5:1c", "state": "streaming", "battery": 87, "quality": "ok" }
+  ]
+}
+```
+
+### OSC contract
+
+Two modes:
+
+1. **Legacy mode** (default for v2 transition):
+   - `/neiry/<id>/theta|alpha|beta|gamma`
+   - `/neiry/sync/<pair>/<metric>/<band>`
+2. **Compact frame mode** (opt-in via `GATEWAY_OSC_COMPACT_MODE=true`):
+   - `/neiry/frame/id`
+   - `/neiry/frame/dev/<idx>/bands` (4 float args)
+   - `/neiry/frame/sync/<idx>` (packed tuple)
+
+Gateway v2 **defaults to legacy mode** to avoid breaking existing TD patches. Compact mode is enabled explicitly when TD scene is updated.
+
+## Scheduling and QoS
+
+### Priority classes
+
+- `P0`: control/status/alerts (`device.state`, watchdog alerts).
+- `P1`: `td.frame.v1` to TD clients.
+- `P2`: debug/raw streams.
+
+### Backpressure policy
+
+- For `P1` frame stream:
+  - keep only latest frame per client queue,
+  - drop stale unsent frames (replace policy),
+  - never accumulate unbounded frame backlog.
+- For `P2`:
+  - aggressive drop-first.
+- For `P0`:
+  - guaranteed delivery attempt with bounded retry.
+
+### Latency budget (target)
+
+**Gateway internal overhead only:**
+- Ingress normalize: <= 5ms
+- Frame assembly: <= 6ms
+- WS/OSC enqueue: <= 5ms
+- Total gateway overhead per frame: <= 16ms (for 60Hz viability), <= 20ms acceptable at 30Hz.
+
+**End-to-end (realistic baseline):**
+- BLE → CLI: ~4–8 ms
+- CLI → LSL → Python bridge: ~10–20 ms
+- Python DSP (FFT bandpower / sync): ~20–50 ms
+- OSC/batch ingress → Gateway: ~1–5 ms
+- Gateway overhead: <= 16 ms
+- **Total:** ~50–100 ms
+
+> Gateway v2 reduces jitter and burstiness, but does not remove DSP pipeline latency. To reach < 50 ms end-to-end, a future phase must consider moving DSP into Gateway or a co-located worker.
+
+## Capacity planning
+
+### Core assumptions
+
+- 12 devices, 4 band metrics each.
+- Sync matrix pairs: `12*11/2 = 66`.
+- Bands per pair: 4.
+
+Values per frame:
+
+- Bandpower: `12*4 = 48`.
+- Sync (`1 metric`): `66*4 = 264`.
+- Sync (`3 metrics`): `792`.
+
+At 30 FPS:
+
+- `1 metric`: `~7,920` values/sec.
+- `3 metrics`: `~23,760` values/sec.
+
+This is feasible in Node.js with frame-batched transport and strict QoS, but not with per-value broadcasts.
+
+## Health and self-diagnostics
+
+Gateway v2 exposes:
+
+- frame production rate (`actualFps`, `frameJitterMs`),
+- client delivery lag (`wsClientLagMs`, drop rate),
+- per-device freshness (`lastBandpowerMs`, `lastSyncMs`),
+- reconnect counters (per device and per ESP node),
+- system mode: `normal | degraded | recovery`.
+
+Automatic degradation:
+
+- if CPU or queue pressure rises:
+  - step down from 60Hz to 30Hz,
+  - reduce sync metric set (`3 -> 1`) temporarily,
+  - keep status + bandpower priority.
+
+## Dashboard status model
+
+Dashboard must show:
+
+- 12-device grid with color-coded state,
+- per-device battery, packet loss, reconnect count,
+- ESP node mapping (`espId -> deviceIds`),
+- gateway frame health (fps, jitter, dropped frames),
+- active degradation mode and recovery actions.
+
+## Implementation plan
+
+### Phase 0: Ingress normalization (Prerequisite)
+
+> **Blocking for Phase A.** Without this, `FrameAssembler` will still be fed by an event storm from Python DSP.
+
+1. **Batch protocol from Python DSP to Gateway.**
+   - Replace OSC per-value broadcast from `lsl-bandpower-osc.py` and `lsl-intersync-osc.py` with a **batched JSONL stream** (TCP or UDP bundle) sent at 30 Hz.
+   - Each batch contains bandpower for all devices + sync matrix snapshot.
+   - Add `apps/cli/src/tools/dsp-batch-sender.py` as a drop-in replacement for the two legacy scripts.
+   - Fallback: keep OSC ingress for legacy mode, but mark it deprecated.
+
+2. **ESP32-bridge GatewayClient resilience.**
+   - Add exponential backoff reconnect in `apps/esp32-bridge/src/transport/gateway-client.ts`.
+   - Handle `close` / `error` events with retry cap (max 30s interval).
+   - Add `gatewayClient.state: connecting | open | closed` metric for health reporting.
+
+### Phase A: Frame pipeline
+
+1. Add `FrameClock` and `FrameAssembler` in `apps/gateway/src`.
+2. Implement frame snapshot assembly from normalized ingress.
+3. Add feature flag `GATEWAY_V2_FRAME_MODE=false` (default).
+   - When `false`: legacy per-value broadcast remains active.
+   - When `true`: frame snapshot broadcast is used; legacy hot paths stay as fallback.
+4. Expose `td.frame.v1` on WebSocket when flag is enabled.
+
+### Phase A.5: QoS quick win (parallel with A)
+
+1. Introduce **per-client latest-only WS queue** for all broadcast messages.
+   - Before: `broadcast()` iterates all clients and calls `ws.send()` immediately.
+   - After: enqueue per client; if queue depth > 1 for P1, drop older messages.
+   - This single change delivers ~80% of backpressure benefit with minimal code change.
+2. Lower `MAX_BUFFERED_AMOUNT` from 100 MB to a calculated limit based on frame size × client count.
+
+### Phase B: Full QoS transport + OSC compact
+
+1. Formalize priority scheduler (`P0 > P1 > P2`) in `WSTransportQoS`.
+2. Add metrics and thresholds for automatic drop/degrade (CPU%, queue depth, client lag).
+3. Add OSC compact batch sender behind `GATEWAY_OSC_COMPACT_MODE=true`.
+4. Default legacy OSC remains enabled until TD scenes are migrated.
+
+### Phase C: Observability
+
+1. Define and emit `gateway.health.v1` WebSocket message:
+   ```json
+   {
+     "type": "gateway.health.v1",
+     "actualFps": 29.8,
+     "frameJitterMs": 2.1,
+     "wsClientLagMs": 4.5,
+     "dropRateP1": 0.001,
+     "mode": "normal",
+     "espNodes": [{ "id": "esp-1", "devices": 3, "silenceMs": 120 }]
+   }
+   ```
+2. Write persistent run report to `var/logs/gateway-run-<timestamp>.jsonl`:
+   - frame jitter histogram,
+   - delivery drop rates per client,
+   - uptime and recovery actions log.
+3. Dashboard consumes `gateway.health.v1` for fleet health panel.
+
+### Phase D: Validation
+
+#### D.1 ESP32 capacity gate
+Before scaling to 12 devices, validate ESP32-C5 firmware capacity:
+- 1 ESP × 3 headbands,
+- 30 min continuous run,
+- Metrics: serial packet loss, reconnect count, ESP CPU/utilization if available.
+- If 3 devices per ESP is unstable, revise topology to 6×2 or 8×1.5 (asymmetric).
+
+#### D.2 Full 12-device test matrix
+- Target topology: 4 ESP × 3 headbands (or revised topology from D.1).
+- Run durations: 30 min / 60 min / 120 min.
+- Acceptance criteria:
+  - stable >=30 FPS actual,
+  - frame drop rate < 1% for P1,
+  - no uncontrolled memory growth,
+  - automatic recovery from at least one induced device disconnect per ESP.
+
+## Risks and mitigations
+
+| Risk | Likelihood | Impact | Mitigation |
+|------|------------|--------|------------|
+| **Python DSP sends event storm** | High | High | Phase 0: batch protocol. If blocked, frame pipeline gains are nullified. |
+| **ESP32 firmware cannot hold 3 stable BLE streams** | Medium | High | Phase D.1 capacity gate. Revise topology before full test. |
+| **Sync computation too heavy at 12 devices, high cadence** | Medium | Medium | Compute in worker thread/process; cache frame snapshots; reduce to 1 metric under pressure. |
+| **TD client lag on large payloads** | Medium | Medium | Binary WS option (msgpack) and sparse status deltas. |
+| **Mixed old/new clients during transition** | High | Medium | Protocol versioning (`td.frame.v1`) and dual-mode feature flags. Legacy default. |
+| **GatewayClient disconnects and never recovers** | Medium | High | Phase 0: exponential backoff reconnect. |
+
+## Compatibility strategy
+
+- Keep existing WS message types during transition.
+- Run dual mode (`legacy + frame`) behind flags.
+- Default OSC output remains legacy mode; compact mode is opt-in.
+- Remove legacy hot paths only after soak test pass and TD scene migration is confirmed.
+
+## Definition of done
+
+Gateway v2 is done when all are true:
+
+1. **Phase 0 complete:** DSP batch ingress and ESP32 reconnect are operational.
+2. **ESP32 capacity validated:** 1 ESP node stably handles 3 headbands for >=30 min.
+3. `12 devices` run in production-like setup (or revised topology validated).
+4. TouchDesigner receives smooth frame stream >=30 FPS for >=60 min.
+5. Dashboard reflects real-time fleet status and gateway health.
+6. Recovery actions are automatic and observable.
+7. Load test report is captured and reproducible in `var/logs/`.

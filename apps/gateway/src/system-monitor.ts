@@ -1,0 +1,127 @@
+// System monitor — polls CLI process lock, adapter status, and module health.
+
+import { readFileSync, existsSync } from 'fs';
+import { execSync } from 'child_process';
+import { tmpdir } from 'os';
+import { join } from 'path';
+
+export interface AdapterInfo {
+  name: string;
+  chip?: string;
+  host?: string;
+  mac?: string;
+  status: 'ok' | 'busy' | 'error' | 'offline';
+}
+
+export interface SystemStatus {
+  modules: Record<string, boolean>;
+  ports: Record<string, number | string>;
+  adapters: AdapterInfo[];
+  timestamp: number;
+}
+
+const LOCK_FILE = join(tmpdir(), 'neiry-cli.pid');
+
+export class SystemMonitor {
+  private intervalId?: ReturnType<typeof setInterval>;
+  private status: SystemStatus = {
+    modules: {},
+    ports: { osc: 7002, websocket: 8081, lsl: 'auto' },
+    adapters: [],
+    timestamp: Date.now(),
+  };
+  private running = false;
+  onUpdate?: (status: SystemStatus) => void;
+
+  start(intervalMs = 5000): void {
+    this.running = true;
+    this.poll();
+    this.intervalId = setInterval(() => this.poll(), intervalMs);
+  }
+
+  stop(): void {
+    this.running = false;
+    if (this.intervalId) clearInterval(this.intervalId);
+  }
+
+  getStatus(): SystemStatus {
+    return { ...this.status, timestamp: Date.now() };
+  }
+
+  private poll(): void {
+    if (!this.running) return;
+    try {
+      this.status.modules.cli = this.checkCLIProcess();
+      this.status.modules.lsl_bridge = this.checkLSLBridge();
+      this.status.modules.bandpower_osc = this.checkBandpowerOSC();
+      this.status.adapters = this.checkAdapters();
+      this.status.timestamp = Date.now();
+      this.onUpdate?.(this.status);
+    } catch (err) {
+      console.error('[System] Poll error:', err);
+    }
+  }
+
+  private checkCLIProcess(): boolean {
+    if (!existsSync(LOCK_FILE)) return false;
+    try {
+      const data = JSON.parse(readFileSync(LOCK_FILE, 'utf-8')) as { pid: number };
+      // Check if process still alive (Windows)
+      execSync(`tasklist /FI "PID eq ${data.pid}" /FO CSV /NH`, { encoding: 'utf-8' });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private checkLSLBridge(): boolean {
+    return this.checkProcess('lsl-bridge');
+  }
+
+  private checkBandpowerOSC(): boolean {
+    return this.checkProcess('lsl-bandpower');
+  }
+
+  private checkProcess(name: string): boolean {
+    try {
+      const out = execSync('tasklist /FO CSV /NH', { encoding: 'utf-8' });
+      return out.toLowerCase().includes(name.toLowerCase());
+    } catch {
+      return false;
+    }
+  }
+
+  private checkAdapters(): AdapterInfo[] {
+    // Read from hotswap status output
+    try {
+      const out = execSync('python apps/cli/src/tools/hotswap/hotswap.py status', {
+        encoding: 'utf-8',
+        cwd: 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp',
+        timeout: 3000,
+      });
+      const lines = out.split('\n');
+      const adapters: AdapterInfo[] = [];
+      let inAdaptersSection = false;
+      for (const line of lines) {
+        if (line.includes('Adapters:')) {
+          inAdaptersSection = true;
+          continue;
+        }
+        if (inAdaptersSection && line.trim().startsWith('[[')) {
+          // Parse: "[[L]  ] orangepi_hci0 � idle (bonded: none)"
+          const match = line.match(/\[\[(.)\]\s*\]\s+(\S+)\s+.*?\b(idle|busy|error|offline)\b/);
+          if (match) {
+            const platform = match[1] === 'L' ? 'Linux' : match[1] === 'W' ? 'Win' : match[1];
+            const name = `${platform}:${match[2]}`;
+            const status = match[3] as AdapterInfo['status'];
+            adapters.push({ name, status });
+          }
+        }
+        if (inAdaptersSection && line.trim() === '') break;
+      }
+      return adapters.length > 0 ? adapters : [{ name: 'windows_intel', status: 'ok' }];
+    } catch {
+      return [{ name: 'windows_intel', status: 'ok' }];
+    }
+  }
+}

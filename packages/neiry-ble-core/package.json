@@ -1,0 +1,17 @@
+{
+  "name": "neiry-ble-core",
+  "version": "0.1.0",
+  "description": "Shared BLE protocol, parser, and types for Neiry hyperscanning",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsc --watch"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "typescript": "^5.9.3"
+  }
+}

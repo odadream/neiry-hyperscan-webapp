@@ -1,0 +1,36 @@
+{
+  "name": "@neiry/cli",
+  "version": "1.2.0",
+  "description": "Neiry CLI — Multi-device EEG collector with DSP, LSL, OSC, and diagnostic tools",
+  "main": "dist/index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "dev": "tsx src/core/index.ts",
+    "build": "tsc",
+    "start": "node dist/core/index.js",
+    "lint": "eslint src/core/**/*.ts src/tools/**/*.ts",
+    "lint:fix": "eslint src/core/**/*.ts src/tools/**/*.ts --fix",
+    "format": "prettier --check src/",
+    "format:fix": "prettier --write src/"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "@abandonware/noble": "^1.9.2-26",
+    "@neurodevs/node-lsl": "^18.0.0",
+    "neiry-ble-core": "^0.1.0",
+    "typescript": "^6.0.3",
+    "webbluetooth": "^3.7.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.6.0",
+    "@types/web-bluetooth": "^0.0.21",
+    "@typescript-eslint/eslint-plugin": "^8.52.0",
+    "@typescript-eslint/parser": "^8.52.0",
+    "eslint": "^9.39.2",
+    "prettier": "^3.8.3",
+    "tsx": "^4.21.0"
+  }
+}

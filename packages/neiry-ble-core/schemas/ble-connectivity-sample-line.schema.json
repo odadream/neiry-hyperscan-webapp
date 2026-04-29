@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://neiry.local/schemas/ble-connectivity-sample-line.json",
+  "title": "One JSONL line: periodic sample or event",
+  "oneOf": [
+    {
+      "type": "object",
+      "required": ["kind", "t_ms"],
+      "properties": {
+        "kind": { "const": "sample" },
+        "t_ms": { "type": "integer", "minimum": 0 },
+        "connection_status": {
+          "type": "string",
+          "enum": ["Disconnected", "Connected", "UnsupportedConnection", "Unknown"]
+        },
+        "battery_percent": { "type": ["integer", "null"], "minimum": 0, "maximum": 100 },
+        "last_eeg_timestamp_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "eeg_inter_arrival_ms": { "type": ["number", "null"], "minimum": 0 },
+        "eeg_quality_min": { "type": ["number", "null"] },
+        "eeg_quality_mean": { "type": ["number", "null"] },
+        "artifact_max": { "type": ["integer", "null"] },
+        "rssi_dbm": { "type": ["integer", "null"] },
+        "rssi_source": {
+          "type": ["string", "null"],
+          "description": "winrt_advertisement = BLE advertisement RSSI (not guaranteed same as active GATT link)"
+        },
+        "distance_marker_m": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "required": ["kind", "t_ms", "event"],
+      "properties": {
+        "kind": { "const": "event" },
+        "t_ms": { "type": "integer", "minimum": 0 },
+        "event": {
+          "type": "string",
+          "enum": [
+            "session_start",
+            "session_stop",
+            "connection_status",
+            "link_lost",
+            "disconnected",
+            "unsupported_connection",
+            "reconnected",
+            "stream_gap",
+            "distance_mark",
+            "operator_note"
+          ]
+        },
+        "detail": { "type": "string" },
+        "distance_marker_m": { "type": ["integer", "null"], "minimum": 0 },
+        "t_drop_ms": { "type": ["integer", "null"], "minimum": 0 },
+        "reconnect_count": { "type": ["integer", "null"], "minimum": 0 }
+      },
+      "additionalProperties": false
+    }
+  ]
+}

@@ -1,5 +1,4 @@
 # Logs
-logs
 *.log
 npm-debug.log*
 yarn-debug.log*
@@ -7,10 +6,27 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies
 node_modules
+
+# Build outputs
 dist
 dist-ssr
 *.local
+apps/esp32-firmware/build/
+
+# Runtime data
+var/
+apps/cli/data/
+apps/cli/logs/
+
+# Editor metadata
+.cursor/
+.obsidian/
+
+# BLE captures
+*.etl
+*.hexl
 
 # Editor directories and files
 .vscode/*
@@ -22,3 +38,14 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Agent sessions
+.kimi/
+
+# Python
+__pycache__/
+*.pyc
+
+# Temp files
+*_err.txt
+*_out.txt

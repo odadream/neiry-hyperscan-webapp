@@ -1,0 +1,284 @@
+import { loadConfig } from './config.js';
+import { Logger } from './logger.js';
+import type { BridgeEvent, BridgeCommand } from './protocol.js';
+import { AutoRunner } from './services/auto-runner.js';
+import { DiagnosticsReporter } from './services/diagnostics-reporter.js';
+import { HealthMonitor } from './services/health-monitor.js';
+import { HeadbandSessionManager } from './services/headband-session-manager.js';
+import { LSLExporter } from './services/lsl-exporter.js';
+import { GatewayClient } from './transport/gateway-client.js';
+import { SerialTransport } from './transport/serial-transport.js';
+import { join } from 'node:path';
+import { createServer } from 'node:http';
+
+const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
+const EEG_SAMPLE_RATE = 250;
+
+// Scaling: µV = raw_int24 * (voltageRange / gain) * 1e6 / voltageRef
+// Matches neiry-ble-core parser.ts for headband_pro (little-endian, gain=16)
+const VOLTAGE_RANGE = 2.4;
+const GAIN = 16;
+const VOLTAGE_REF = 8388607;
+const UV_SCALE = (VOLTAGE_RANGE / GAIN) * 1e6 / VOLTAGE_REF;
+
+async function main(): Promise<void> {
+  const config = loadConfig();
+  const logger = new Logger('esp32-bridge');
+  const monitor = new HealthMonitor();
+  const targetMacs = (process.env.ESP32_TARGET_MACS ?? '')
+    .split(',')
+    .map((x) => x.trim().toLowerCase())
+    .filter((x) => x.length > 0);
+
+  const manager = new HeadbandSessionManager({
+    maxDevices: config.maxDevices,
+    targetMacs,
+  });
+  const reporter = new DiagnosticsReporter(
+    join(process.cwd(), '..', '..', 'var', 'logs', 'esp32-bridge', `run_${new Date().toISOString().replace(/[:.]/g, '-')}`),
+  );
+  await reporter.init();
+
+  const lslExporter = new LSLExporter();
+
+  const autoRunner = new AutoRunner({
+    firmwareDir: join(process.cwd(), config.espFirmwareDir),
+    bridgeDir: process.cwd(),
+    serialPort: config.serialPath,
+    runMonitor: config.runIdfMonitor,
+  });
+  if (config.autoMode) {
+    await autoRunner.flashAndStartMonitor();
+  }
+
+  const serial = new SerialTransport(config.serialPath, config.baudRate);
+  const gateway = new GatewayClient(config.gatewayUrl);
+  gateway.connect();
+
+  serial.on('event', (event) => {
+    handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter).catch((error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.error('event handler failed', { message });
+    });
+  });
+
+  serial.on('error', (error) => {
+    logger.error('serial error', { message: error.message });
+  });
+
+  serial.on('rawLine', (line) => {
+    logger.debug('rx', { line });
+  });
+
+  await serial.open();
+  logger.info('Serial connected', {
+    serialPath: config.serialPath,
+    baudRate: config.baudRate,
+    gatewayUrl: config.gatewayUrl,
+  });
+
+  await waitForBridgeReady(serial, manager, logger);
+
+  const initialCommands = manager.buildInitialCommands();
+  for (const command of initialCommands) {
+    manager.trackCommand(command);
+    await serial.send(command);
+  }
+
+  const periodicTimer = setInterval(() => {
+    const status = manager.getStatus();
+    monitor.report(status.discovered, status.connected);
+    const periodic = manager.buildPeriodicCommands();
+    for (const command of periodic) {
+      manager.trackCommand(command);
+      void serial.send(command);
+    }
+  }, config.scanIntervalMs).unref();
+
+  const timeoutCheckTimer = setInterval(() => {
+    const timeouts = manager.checkTimeouts();
+    for (const command of timeouts) {
+      manager.trackCommand(command);
+      void serial.send(command);
+    }
+  }, 1_000).unref();
+
+  let shuttingDown = false;
+  const shutdown = async (): Promise<void> => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    logger.warn('Stopping bridge');
+    clearInterval(periodicTimer);
+    clearInterval(timeoutCheckTimer);
+    controlServer.close();
+    await softStopBridge(serial, manager, logger);
+    gateway.close();
+    autoRunner.stop();
+    lslExporter.destroyAll();
+    await serial.close();
+    const result = await reporter.finalize();
+    logger.info('diagnostics-finalized', {
+      jsonl: result.jsonl,
+      markdown: result.markdown,
+      pass: result.pass,
+    });
+    process.exit(0);
+  };
+
+  const controlServer = createServer((req, res) => {
+    if (req.method === 'POST' && req.url === '/shutdown') {
+      res.statusCode = 202;
+      res.end('accepted');
+      void shutdown();
+      return;
+    }
+    if (req.method === 'GET' && req.url === '/health') {
+      const status = manager.getStatus();
+      res.statusCode = 200;
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ ok: true, status }));
+      return;
+    }
+    if (req.method === 'POST' && req.url === '/command') {
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', async () => {
+        try {
+          const cmd = JSON.parse(body) as BridgeCommand;
+          await serial.send(cmd);
+          res.statusCode = 202;
+          res.end('accepted');
+        } catch (err) {
+          res.statusCode = 400;
+          res.end('invalid command');
+        }
+      });
+      return;
+    }
+    res.statusCode = 404;
+    res.end('not found');
+  });
+  controlServer.listen(config.controlPort, '127.0.0.1', () => {
+    logger.info('control-server-listening', { port: config.controlPort });
+  });
+
+  process.on('SIGINT', () => {
+    void shutdown();
+  });
+  process.on('SIGTERM', () => {
+    void shutdown();
+  });
+}
+
+async function waitForBridgeReady(
+  serial: SerialTransport,
+  manager: HeadbandSessionManager,
+  logger: Logger,
+): Promise<void> {
+  if (manager.isBridgeReady()) return;
+  logger.info('awaiting bridge.ready');
+  const deadlineMs = Date.now() + 10_000;
+  while (!manager.isBridgeReady()) {
+    if (Date.now() > deadlineMs) {
+      logger.warn('bridge.ready timeout, fallback to ping');
+      await serial.send({ id: `${Date.now()}-ping`, type: 'ping' });
+      return;
+    }
+    await new Promise<void>((resolve) => setTimeout(resolve, 100));
+  }
+  logger.info('bridge.ready received');
+}
+
+async function softStopBridge(
+  serial: SerialTransport,
+  manager: HeadbandSessionManager,
+  logger: Logger,
+): Promise<void> {
+  const shutdownCommands = manager.buildShutdownCommands();
+  if (shutdownCommands.length === 0) return;
+  logger.info('soft-stop begin', { commands: shutdownCommands.length });
+  for (const command of shutdownCommands) {
+    try {
+      await serial.send(command);
+    } catch (error: unknown) {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.warn('soft-stop command failed', { type: command.type, message });
+    }
+  }
+  await new Promise<void>((resolve) => setTimeout(resolve, 400));
+}
+
+async function handleEvent(
+  event: BridgeEvent,
+  manager: HeadbandSessionManager,
+  monitor: HealthMonitor,
+  gateway: GatewayClient,
+  serial: SerialTransport,
+  logger: Logger,
+  reporter: DiagnosticsReporter,
+  lslExporter: LSLExporter,
+): Promise<void> {
+  gateway.sendEvent(event);
+  await reporter.onEvent(event);
+  if (event.type === 'stream.packet') {
+    monitor.onPacket();
+    const payload = event.payload;
+    if (payload && Array.isArray(payload.frames)) {
+      const deviceMac = event.deviceMac ?? 'unknown';
+      const baseSeq = typeof payload.sequence === 'number' ? payload.sequence : 0;
+      const frames = payload.frames as number[][];
+      // Skip stale packets from previous session (all frames saturated at 8388607)
+      const isStale = frames.length > 0 && frames.every((f) => Array.isArray(f) && f.length >= 4 && f.every((v) => v === 8388607));
+      if (isStale) {
+        logger.debug('Stale packet skipped', { sequence: baseSeq });
+        return;
+      }
+      for (let i = 0; i < frames.length; i++) {
+        const frame = frames[i];
+        if (!Array.isArray(frame) || frame.length < 4) continue;
+        const sample: Record<string, number> = {
+          [EEG_CHANNELS[0]]: frame[0] * UV_SCALE,
+          [EEG_CHANNELS[1]]: frame[1] * UV_SCALE,
+          [EEG_CHANNELS[2]]: frame[2] * UV_SCALE,
+          [EEG_CHANNELS[3]]: frame[3] * UV_SCALE,
+        };
+        lslExporter.pushSample(deviceMac, sample);
+      }
+    }
+  }
+
+  if (event.type === 'device.connected' && event.deviceMac) {
+    const mac = event.deviceMac;
+    logger.info('Creating LSL outlet for device', { mac });
+    await lslExporter.createOutlet({
+      deviceId: mac,
+      deviceName: `Neiry-${mac.slice(-5).replace(/:/g, '')}`,
+      channels: EEG_CHANNELS,
+      sampleRate: EEG_SAMPLE_RATE,
+    });
+  }
+
+  if (event.type === 'device.disconnected' && event.deviceMac) {
+    lslExporter.destroyOutlet(event.deviceMac);
+  }
+
+  const commands = manager.handleEvent(event);
+  if (commands.length === 0) return;
+
+  const transportCommands = commands.map((command) => JSON.stringify(command));
+  logger.info('commands-generated', {
+    count: commands.length,
+    commands: transportCommands,
+  });
+  for (const command of commands) {
+    manager.trackCommand(command);
+    await serial.send(command);
+  }
+}
+
+void main().catch((error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  const logger = new Logger('esp32-bridge');
+  logger.error('fatal', { message });
+  process.exit(1);
+});
