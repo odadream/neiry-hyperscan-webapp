@@ -330,21 +330,25 @@ export class DeviceManager {
             device.eegBuffer.push(pt);
           }
           while (device.eegBuffer.length > maxBuffer) device.eegBuffer.shift();
-          
-          // Create packet from first frame for backward compatibility
-          const firstFrame = points.slice(0, 4);
-          const samples: Record<string, number> = {};
-          for (const pt of firstFrame) {
-            samples[pt.channel] = pt.value;
+
+          // Emit each frame as a separate packet (previously only first frame was emitted)
+          const channels = device.settings.channels;
+          const frameSize = channels.length;
+          for (let i = 0; i < points.length; i += frameSize) {
+            const framePoints = points.slice(i, i + frameSize);
+            const samples: Record<string, number> = {};
+            for (const pt of framePoints) {
+              samples[pt.channel] = pt.value;
+            }
+            const packet = {
+              timestamp: framePoints[0].timestamp,
+              packetNum: device.stats.packetsReceived,
+              marker: 0,
+              samples,
+              rawSamples: {},
+            };
+            this.callbacks.onEEGData?.(device, packet);
           }
-          const packet = {
-            timestamp: points[0].timestamp,
-            packetNum: device.stats.packetsReceived,
-            marker: 0,
-            samples,
-            rawSamples: {},
-          };
-          this.callbacks.onEEGData?.(device, packet);
         }
       };
 
