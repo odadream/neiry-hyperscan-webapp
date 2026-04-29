@@ -194,6 +194,7 @@ export class DeviceManager {
       device.gattServer = liveGatt;
       device.connectedAt = Date.now();
       device.state = 'connected';
+      device.stats = createEmptyStats();
 
       // Disconnect handler
       const disconnectHandler = () => {
@@ -384,6 +385,7 @@ export class DeviceManager {
       }
 
       device.isStreaming = true;
+      device.stats = createEmptyStats();
       device.stats.startTime = performance.now() / 1000;
       this.logger.deviceLog('streaming', deviceId, device.name, 'startSignal', 'success', 'EEG streaming started', 'success');
       return true;

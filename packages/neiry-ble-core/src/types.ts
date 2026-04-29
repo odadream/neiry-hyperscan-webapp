@@ -65,6 +65,8 @@ export interface ConnectionStats {
   startTime: number | null;
   lastPacketTime: number | null;
   effectiveSampleRate: number;
+  lastCounter: number | null;
+  totalFrames: number;
 }
 
 export interface ProtocolValidationResult {

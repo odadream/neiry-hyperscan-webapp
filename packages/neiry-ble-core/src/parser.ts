@@ -39,26 +39,21 @@ export function parseEEGData(
   stats.bytesReceived += totalLen;
   if (!stats.startTime) stats.startTime = now;
 
-  // Packet loss detection
-  if (stats.lastPacketTime && stats.packetsReceived > 1) {
-    const expectedInterval = EEG_PARAMS.NUM_CHANNELS / EEG_PARAMS.SAMPLE_RATE;
-    const actualInterval = now - stats.lastPacketTime;
-    if (actualInterval > expectedInterval * 3) {
-      stats.packetsLost++;
+  // Packet loss detection via BLE counter (more accurate than time-based)
+  if (stats.lastCounter !== null) {
+    const counterDiff = counter - stats.lastCounter;
+    if (counterDiff > 1) {
+      stats.packetsLost += counterDiff - 1;
     }
   }
+  stats.lastCounter = counter;
   stats.lastPacketTime = now;
   stats.packetLossPercent = stats.packetsReceived > 0
     ? (stats.packetsLost / (stats.packetsReceived + stats.packetsLost)) * 100
     : 0;
 
-  // Calculate effective sample rate
-  if (stats.startTime) {
-    const duration = now - stats.startTime;
-    if (duration > 0) {
-      stats.effectiveSampleRate = stats.packetsReceived * EEG_PARAMS.NUM_CHANNELS / duration;
-    }
-  }
+  // Calculate effective sample rate (samples per channel per second)
+  // We will update totalFrames after parsing frames below
 
   // Parse EEG frames: [0x00 marker] + [3 bytes * 4 channels]
   const channels = settings.channels;
@@ -93,6 +88,16 @@ export function parseEEGData(
   }
 
   if (frames.length === 0) return null;
+
+  stats.totalFrames += frames.length;
+
+  // Calculate effective sample rate (samples per channel per second)
+  if (stats.startTime) {
+    const duration = now - stats.startTime;
+    if (duration > 0) {
+      stats.effectiveSampleRate = stats.totalFrames / duration;
+    }
+  }
 
   // Interpolate timestamps within packet
   // Each frame is 1/250s apart (4ms per sample at 250Hz)
@@ -208,6 +213,8 @@ export function createEmptyStats(): ConnectionStats {
     startTime: null,
     lastPacketTime: null,
     effectiveSampleRate: 0,
+    lastCounter: null,
+    totalFrames: 0,
   };
 }
 

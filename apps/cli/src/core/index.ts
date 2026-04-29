@@ -689,11 +689,27 @@ async function main() {
       },
       onEEGData: (d, packet) => {
         if (!packet) return;
-        const points = Object.entries(packet.samples).map(([channel, value]) => ({
+        const samples = packet.samples;
+        const points = Object.entries(samples).map(([channel, value]) => ({
           timestamp: packet.timestamp,
           channel,
           value: value as number,
         }));
+        // Bipolar derivations for direct SDK comparison
+        if (samples['O1'] !== undefined && samples['T3'] !== undefined) {
+          points.push({
+            timestamp: packet.timestamp,
+            channel: 'O1-T3',
+            value: (samples['O1'] as number) - (samples['T3'] as number),
+          });
+        }
+        if (samples['O2'] !== undefined && samples['T4'] !== undefined) {
+          points.push({
+            timestamp: packet.timestamp,
+            channel: 'O2-T4',
+            value: (samples['O2'] as number) - (samples['T4'] as number),
+          });
+        }
         collector.addPoints(d.id, d.name, points);
         watchdog.onPacketReceived(d.id);
       },
