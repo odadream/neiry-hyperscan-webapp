@@ -226,7 +226,7 @@ static int32_t parse_int24_le(const uint8_t *p) {
 }
 
 static void emit_stream_packet(uint32_t seq, const int32_t *frames, int frame_count) {
-    char buf[512];
+    char buf[768];
     char *p = buf;
     int remaining = sizeof(buf);
     int n = snprintf(p, remaining, "{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), active_mac, seq);
@@ -548,6 +548,15 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 emit_diag_alert_rc("CONN_UPDATE_FAILED", event->conn_update.status, "gap conn update");
             }
             return 0;
+        case BLE_GAP_EVENT_REPEAT_PAIRING: {
+            struct ble_gap_conn_desc desc;
+            int rc_rp = ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc);
+            if (rc_rp == 0) {
+                ble_store_util_delete_peer(&desc.peer_id_addr);
+            }
+            emit_diag_recovery("repeat-pairing", "old bond deleted, retrying");
+            return BLE_GAP_REPEAT_PAIRING_RETRY;
+        }
         case BLE_GAP_EVENT_ENC_CHANGE:
             if (event->enc_change.status == 0) {
                 emit_diag_state("encrypted", "security-established");
@@ -718,9 +727,9 @@ static void bridge_logic_task(void *arg) {
                     disconnect_current();
                     vTaskDelay(pdMS_TO_TICKS(200));
                     {
-                        int rc_unpair = ble_store_util_delete_all_peers();
+                        int rc_unpair = ble_store_clear();
                         if (rc_unpair != 0) {
-                            emit_diag_alert_rc("BOND_CLEAR_FAILED", rc_unpair, "ble_store_util_delete_all_peers");
+                            emit_diag_alert_rc("BOND_CLEAR_FAILED", rc_unpair, "ble_store_clear");
                         } else {
                             emit_diag_recovery("bond-cleared", "all peers removed");
                         }
