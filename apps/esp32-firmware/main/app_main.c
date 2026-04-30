@@ -671,8 +671,18 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->services_ready = false;
                 session->encrypted = false;
                 session->security_initiate_pending = false;
-                session->reconnect_pending = true;
-                session->reconnect_due_us = esp_timer_get_time() + (800ULL * 1000ULL);
+                uint64_t now_us = esp_timer_get_time();
+                bool host_recent =
+                    last_host_command_us != 0 &&
+                    (now_us - last_host_command_us) <= HOST_IDLE_FAILSAFE_TIMEOUT_US;
+                if (host_recent) {
+                    session->reconnect_pending = true;
+                    session->reconnect_due_us = now_us + (800ULL * 1000ULL);
+                } else {
+                    // No active host orchestration: do not keep zombie sessions/reconnect loops.
+                    session->reconnect_pending = false;
+                    free_session(session);
+                }
                 set_led_state(LED_WAITING, "disconnected");
             }
             invalidate_scan_addr_cache();
@@ -978,6 +988,9 @@ static void bridge_logic_task(void *arg) {
                 sessions[i].reconnect_pending = false;
                 sessions[i].stream_enabled = false;
                 sessions[i].stream_started_us = 0;
+                if (sessions[i].conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                    free_session(&sessions[i]);
+                }
             }
             connect_after_scan_target[0] = '\0';
             if (scanning) stop_scan();
