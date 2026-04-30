@@ -11,6 +11,11 @@ export class HealthMonitor {
     this.lastPacketAt = Date.now();
   }
 
+  getStats(): { packets: number; silenceMs: number } {
+    const silenceMs = this.lastPacketAt === 0 ? -1 : Date.now() - this.lastPacketAt;
+    return { packets: this.packets, silenceMs };
+  }
+
   report(discovered: number, connected: number): void {
     const uptimeSec = Math.round((Date.now() - this.startedAt) / 1000);
     const silenceMs = this.lastPacketAt === 0 ? -1 : Date.now() - this.lastPacketAt;

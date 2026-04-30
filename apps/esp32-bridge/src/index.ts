@@ -134,9 +134,10 @@ async function main(): Promise<void> {
     }
     if (req.method === 'GET' && req.url === '/health') {
       const status = manager.getStatus();
+      const health = monitor.getStats();
       res.statusCode = 200;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true, status }));
+      res.end(JSON.stringify({ ok: true, status: { ...status, ...health } }));
       return;
     }
     if (req.method === 'POST' && req.url === '/command') {

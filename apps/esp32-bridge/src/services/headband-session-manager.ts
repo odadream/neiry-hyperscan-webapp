@@ -98,6 +98,11 @@ export class HeadbandSessionManager {
     }
 
     if (event.type === 'error' && event.deviceMac) {
+      const code = event.payload?.code ?? '';
+      if (code === 'NOT_ENCRYPTED' && this.connected.has(event.deviceMac)) {
+        this.pendingStreamStart.add(event.deviceMac);
+        return [];
+      }
       const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
       if (attempt <= 5) {
         this.reconnectAttempts.set(event.deviceMac, attempt);
