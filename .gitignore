@@ -19,6 +19,7 @@ apps/esp32-firmware/build/
 var/
 apps/cli/data/
 apps/cli/logs/
+logs/
 
 # Editor metadata
 .cursor/
@@ -49,3 +50,6 @@ __pycache__/
 # Temp files
 *_err.txt
 *_out.txt
+
+# Local ESP-IDF installer config
+eim_config.toml
