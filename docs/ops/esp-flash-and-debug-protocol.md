@@ -35,9 +35,10 @@
 ### 2.1 Environment Verification
 
 ```powershell
-# Verify ESP-IDF is active and version matches project requirement
-idf.py --version
-# Expected: ESP-IDF v5.5 or whatever is specified in project docs
+# Activate pinned ESP-IDF environment (single source of truth)
+. .\scripts\esp-idf-env.ps1
+idf --version
+# Expected: ESP-IDF v5.5
 
 # Verify target
 python $env:IDF_PATH/tools/idf.py set-target esp32c5
@@ -58,7 +59,7 @@ python $env:IDF_PATH/tools/idf.py set-target esp32c5
 
 | Board | Expected COM | Notes |
 |-------|-------------|-------|
-| ESP32-C5-DevKitC-1 | COM4 or COM5 | USB Serial/JTAG native |
+| ESP32-C5-DevKitC-1 | COM4 | USB Serial/JTAG native |
 
 ### 2.3 Release COM Port (Critical)
 
@@ -70,7 +71,7 @@ Get-Process | Where-Object { $_.ProcessName -match "node|tsx|python" }
 #   - Monitor: Ctrl+]` then `q` in idf monitor
 
 # Double-check port is free
-$port = New-Object System.IO.Ports.SerialPort "COM5",921600
+$port = New-Object System.IO.Ports.SerialPort "COM4",921600
 $port.Open(); $port.Close(); Write-Host "Port is free"
 ```
 
@@ -173,7 +174,7 @@ idf.py build
 
 ```powershell
 cd apps/esp32-firmware
-idf.py -p COM5 flash
+idf -p COM4 flash
 ```
 
 **What happens:**
@@ -199,8 +200,8 @@ Done
 
 ```powershell
 # ⚠️ DESTROYS ALL BONDING KEYS AND NVS DATA
-idf.py erase-flash
-idf.py -p COM5 flash
+idf -p COM4 erase-flash
+idf -p COM4 flash
 ```
 
 **When to use:**
@@ -223,7 +224,7 @@ After flash completes, verify:
 
 If flash fails mid-way:
 - Check USB cable (must be data cable, not charge-only)
-- Lower baud rate: `idf.py -p COM5 -b 115200 flash`
+- Lower baud rate: `idf -p COM4 -b 115200 flash`
 - Press BOOT button during "Connecting..." if auto-reset fails
 
 ---
@@ -234,7 +235,7 @@ If flash fails mid-way:
 
 ```powershell
 cd apps/esp32-bridge
-$env:ESP32_SERIAL_PATH="COM5"
+$env:ESP32_SERIAL_PATH="COM4"
 $env:ESP32_TARGET_MACS="fc:e3:27:df:34:61"
 npm run dev
 ```
@@ -328,7 +329,7 @@ python validate-esp32-lsl.py --duration 30
 
 ```powershell
 cd apps/esp32-firmware
-idf.py -p COM5 monitor
+idf -p COM4 monitor
 ```
 
 **Use when:**
@@ -444,13 +445,13 @@ User asks: "Прошей ESP" / "Flash ESP" / "Update firmware"
 
 | Task | Command |
 |------|---------|
-| Activate IDF | `. $env:IDF_PATH/export.ps1` |
-| Clean build | `idf.py fullclean && idf.py set-target esp32c5 && idf.py build` |
-| Incremental build | `idf.py build` |
-| Flash | `idf.py -p COM5 flash` |
-| Monitor | `idf.py -p COM5 monitor` |
-| Full erase | `idf.py erase-flash && idf.py -p COM5 flash` |
-| Bridge dev | `cd apps/esp32-bridge; $env:ESP32_SERIAL_PATH="COM5"; npm run dev` |
+| Activate IDF | `. .\scripts\esp-idf-env.ps1` |
+| Clean build | `idf fullclean && idf set-target esp32c5 && idf build` |
+| Incremental build | `idf build` |
+| Flash | `idf -p COM4 flash` |
+| Monitor | `idf -p COM4 monitor` |
+| Full erase | `idf -p COM4 erase-flash && idf -p COM4 flash` |
+| Bridge dev | `cd apps/esp32-bridge; $env:ESP32_SERIAL_PATH="COM4"; npm run dev` |
 | LSL validate | `python apps/cli/src/tools/validation/validate-esp32-lsl.py --duration 30` |
 | Hotswap status | `python apps/cli/src/tools/hotswap/hotswap.py status` |
 | Hotswap pair | `python apps/cli/src/tools/hotswap/hotswap.py pair --device <MAC> --adapter esp32_c5` |

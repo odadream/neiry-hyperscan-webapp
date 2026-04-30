@@ -16,7 +16,7 @@
 ## Запуск
 
 ```powershell
-# По умолчанию COM5 и SN 821654 (mac c0:33:3e:e4:e5:1c)
+# По умолчанию COM4 и SN 821654 (mac c0:33:3e:e4:e5:1c)
 npm run esp:auto
 
 # Кастомный порт и несколько гарнитур
@@ -25,9 +25,9 @@ pwsh -File .\scripts\esp-auto.ps1 -Port COM7 -TargetMacs "c0:33:3e:e4:e5:1c,fc:e
 
 ## Что делает авто-режим
 
-1. `idf.py build`
-2. `idf.py -p <COM> flash`
-3. `idf.py -p <COM> monitor` (опционально)
+1. `idf build`
+2. `idf -p <COM> flash`
+3. `idf -p <COM> monitor` (опционально)
 4. Запускает `apps/esp32-bridge` в auto-mode
 5. Оркеструет scan/connect/stream и heartbeat
 6. Сохраняет диагностику в `var/logs/esp32-bridge/run_<timestamp>/`

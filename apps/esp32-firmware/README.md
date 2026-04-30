@@ -26,9 +26,10 @@
 
 ```bash
 cd apps/esp32-firmware
-idf.py set-target esp32c5
-idf.py build
-idf.py -p COM5 flash monitor
+. .\..\..\scripts\esp-idf-env.ps1
+idf set-target esp32c5
+idf build
+idf -p COM4 flash
 ```
 
 ## Протокол

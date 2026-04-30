@@ -12,8 +12,9 @@
 
 ```powershell
 cd apps/esp32-firmware
-idf.py build
-idf.py -p COM5 flash
+. .\..\..\scripts\esp-idf-env.ps1
+idf build
+idf -p COM4 flash
 ```
 
 **Expected:** Build succeeds, flash completes, blue LED on ESP32 (waiting).
@@ -24,7 +25,7 @@ idf.py -p COM5 flash
 
 ```powershell
 cd apps/esp32-bridge
-$env:ESP32_SERIAL_PATH="COM5"
+$env:ESP32_SERIAL_PATH="COM4"
 $env:ESP32_TARGET_MACS="fc:e3:27:df:34:61"
 npm run dev
 ```
@@ -160,7 +161,7 @@ python apps/cli/src/tools/validation/lsl-eeg-recorder.py --duration 60 --out cli
 #### ESP32 Recorder (via LSL)
 ```powershell
 # Terminal 1: start bridge
-$env:ESP32_SERIAL_PATH="COM5"
+$env:ESP32_SERIAL_PATH="COM4"
 npm run dev --prefix apps/esp32-bridge
 
 # Terminal 2: record LSL

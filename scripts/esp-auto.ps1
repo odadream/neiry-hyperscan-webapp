@@ -1,5 +1,5 @@
 param(
-  [string]$Port = "COM5",
+  [string]$Port = "COM4",
   [string]$TargetMacs = "c0:33:3e:e4:e5:1c",
   [switch]$NoMonitor
 )
