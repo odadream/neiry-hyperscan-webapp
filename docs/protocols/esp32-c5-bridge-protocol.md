@@ -1,10 +1,13 @@
-# ESP32-C5 Bridge Protocol (JSONL over Serial)
+# ESP32-C5 Bridge Protocol (Mixed JSONL + Binary over Serial)
 
 ## Transport
 
 - Physical: USB CDC (Serial)
-- Framing: 1 JSON object per line (`\n`)
-- Encoding: UTF-8
+- Baud: 921600
+- Framing: **Mixed mode**
+  - JSONL events: 1 JSON object per line (`\n`), UTF-8
+  - Binary stream packets: fixed 112-byte frames, raw bytes
+- DTR/RTS: must be asserted on Windows for TX path to flow (`set({ dtr: true, rts: true })`)
 
 ## Command envelope (Node -> ESP32)
 
@@ -27,6 +30,8 @@
 - `stream.stop`
 - `ping`
 - `diag.snapshot`
+- `bond.clear`
+- `config.binary` — toggle binary stream mode (`payload.enabled: boolean`)
 
 ## Event envelope (ESP32 -> Node)
 
@@ -58,6 +63,35 @@
 - `diag.recovery`
 - `diag.state`
 - `diag.command`
+
+## Binary Stream Packet Format (v1.0)
+
+Sent by firmware when `binary_stream_enabled == true` (activated via `config.binary`).
+
+```
+[0]      0xAA                 — magic byte
+[1..6]   MAC (6 bytes)        — little-endian raw MAC
+[7..10]  sequence (uint32 LE)
+[11..14] timestamp_ms (uint32 LE)
+[15..110] frames (96 bytes)   — 8 frames × 4 channels × 3 bytes int24 LE
+[111]    checksum             — XOR of bytes 0..110
+```
+
+**Total size:** 112 bytes (vs ~450 bytes JSONL). **Reduction: 4×.**
+
+### int24 LE encoding
+
+Per channel sample:
+```c
+pkt[offset]   = val & 0xFF;
+pkt[offset+1] = (val >> 8) & 0xFF;
+pkt[offset+2] = (val >> 16) & 0xFF;
+```
+
+Node.js parser:
+```js
+const raw = buf.readIntLE(offset, 3);
+```
 
 ## Error event payload
 

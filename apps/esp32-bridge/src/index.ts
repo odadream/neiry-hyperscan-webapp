@@ -1,6 +1,7 @@
 import { loadConfig } from './config.js';
 import { Logger } from './logger.js';
 import type { BridgeEvent, BridgeCommand } from './protocol.js';
+import { createCommandId } from './utils/ids.js';
 import { AutoRunner } from './services/auto-runner.js';
 import { DiagnosticsReporter } from './services/diagnostics-reporter.js';
 import { HealthMonitor } from './services/health-monitor.js';
@@ -78,6 +79,8 @@ async function main(): Promise<void> {
   });
 
   await waitForBridgeReady(serial, manager, logger);
+  await serial.send({ id: createCommandId(), type: 'config.binary', payload: { enabled: true } });
+  logger.info('Binary stream mode enabled');
 
   const initialCommands = manager.buildInitialCommands();
   for (const command of initialCommands) {
@@ -221,6 +224,11 @@ async function handleEvent(
 ): Promise<void> {
   gateway.sendEvent(event);
   await reporter.onEvent(event);
+  if (event.type === 'bridge.ready') {
+    logger.info('Bridge ready');
+    await serial.send({ id: createCommandId(), type: 'config.binary', payload: { enabled: true } });
+    logger.info('Binary stream mode enabled');
+  }
   if (event.type === 'stream.packet') {
     monitor.onPacket();
     const payload = event.payload;

@@ -27,6 +27,12 @@ DEVICE_REGISTRY = {
     "C3:D3:02:0E:6A:A8": {
         "serial": "820976", "name": "Headband", "color": "1", "paired_adapters": [],
     },
+    "C1:B9:9B:4E:88:70": {
+        "serial": "822222", "name": "Headband Pro", "color": "5", "paired_adapters": [],
+    },
+    "D3:78:F1:2D:93:BD": {
+        "serial": "822273", "name": "Headband Pro", "color": "6", "paired_adapters": [],
+    },
 }
 
 ADAPTER_REGISTRY = {

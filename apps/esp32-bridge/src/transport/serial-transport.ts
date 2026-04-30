@@ -1,7 +1,10 @@
 import { EventEmitter } from 'node:events';
 import { SerialPort } from 'serialport';
-import { ReadlineParser } from '@serialport/parser-readline';
 import type { BridgeCommand, BridgeEvent } from '../protocol.js';
+
+const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
+const BINARY_PACKET_SIZE = 112;
+const BINARY_MAGIC = 0xaa;
 
 interface SerialTransportEvents {
   event: (event: BridgeEvent) => void;
@@ -14,13 +17,14 @@ type EventKey = keyof SerialTransportEvents;
 export class SerialTransport {
   private readonly emitter = new EventEmitter();
   private readonly port: SerialPort;
-  private parser: ReadlineParser | null = null;
+  private buffer = Buffer.alloc(0);
 
   constructor(path: string, baudRate: number) {
     this.port = new SerialPort({
       path,
       baudRate,
       autoOpen: false,
+      highWaterMark: 256 * 1024,
     });
 
     this.port.on('error', (error: Error) => {
@@ -33,6 +37,11 @@ export class SerialTransport {
 
     this.port.on('disconnect', (error: Error | null) => {
       this.emitter.emit('error', error ?? new Error('Serial port disconnected'));
+    });
+
+    this.port.on('data', (chunk: Buffer) => {
+      this.buffer = Buffer.concat([this.buffer, chunk]);
+      this.processBuffer();
     });
   }
 
@@ -60,35 +69,9 @@ export class SerialTransport {
         resolve();
       });
     });
-
-    this.parser = this.port.pipe(new ReadlineParser({ delimiter: '\r\n' }));
-    this.parser.on('data', (line: string) => {
-      const trimmed = line.trim();
-      if (trimmed.length === 0) return;
-      this.emitter.emit('rawLine', trimmed);
-      try {
-        const event = JSON.parse(trimmed) as BridgeEvent;
-        if (
-          event.type === 'diag.state' ||
-          event.type === 'diag.tick' ||
-          event.type === 'diag.alert' ||
-          event.type === 'diag.recovery' ||
-          event.type === 'stream.packet' ||
-          event.type === 'error'
-        ) {
-        }
-        this.emitter.emit('event', event);
-      } catch {
-        this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
-      }
-    });
   }
 
   async close(): Promise<void> {
-    if (this.parser) {
-      this.parser.destroy();
-      this.parser = null;
-    }
     if (!this.port.isOpen) return;
     await new Promise<void>((resolve, reject) => {
       this.port.close((error: Error | null | undefined) => {
@@ -112,5 +95,100 @@ export class SerialTransport {
         resolve();
       });
     });
+  }
+
+  private processBuffer(): void {
+    while (this.buffer.length > 0) {
+      // Binary packet
+      if (this.buffer[0] === BINARY_MAGIC) {
+        if (this.buffer.length < BINARY_PACKET_SIZE) return;
+        const packet = this.buffer.subarray(0, BINARY_PACKET_SIZE);
+        this.buffer = this.buffer.subarray(BINARY_PACKET_SIZE);
+        this.handleBinaryPacket(packet);
+        continue;
+      }
+
+      // JSONL line
+      if (this.buffer[0] === 0x7b /* '{' */) {
+        const newlineIndex = this.buffer.indexOf('\n');
+        if (newlineIndex === -1) return;
+        const line = this.buffer.subarray(0, newlineIndex).toString('utf-8');
+        this.buffer = this.buffer.subarray(newlineIndex + 1);
+        this.handleJsonLine(line);
+        continue;
+      }
+
+      // Skip garbage until next valid start byte
+      const nextMagic = this.buffer.indexOf(BINARY_MAGIC);
+      const nextBrace = this.buffer.indexOf(0x7b);
+      let nextValid = -1;
+      if (nextMagic !== -1 && nextBrace !== -1) {
+        nextValid = Math.min(nextMagic, nextBrace);
+      } else if (nextMagic !== -1) {
+        nextValid = nextMagic;
+      } else if (nextBrace !== -1) {
+        nextValid = nextBrace;
+      }
+
+      if (nextValid === -1) {
+        this.buffer = Buffer.alloc(0);
+        return;
+      }
+      this.buffer = this.buffer.subarray(nextValid);
+    }
+  }
+
+  private handleJsonLine(line: string): void {
+    this.emitter.emit('rawLine', line);
+    console.log('[SerialTransport] JSONL:', line.slice(0, 200));
+    try {
+      const event = JSON.parse(line) as BridgeEvent;
+      this.emitter.emit('event', event);
+    } catch {
+      this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${line}`));
+    }
+  }
+
+  private handleBinaryPacket(buf: Buffer): void {
+    // Validate checksum (XOR of first 106 bytes)
+    let checksum = 0;
+    for (let i = 0; i < BINARY_PACKET_SIZE - 1; i++) {
+      checksum ^= buf[i];
+    }
+    if (checksum !== buf[BINARY_PACKET_SIZE - 1]) {
+      this.emitter.emit('error', new Error(`Binary packet checksum mismatch: ${checksum} vs ${buf[BINARY_PACKET_SIZE - 1]}`));
+      return;
+    }
+
+    const macBytes = buf.subarray(1, 7);
+    const mac = Array.from(macBytes)
+      .map((b) => b.toString(16).padStart(2, '0'))
+      .join(':');
+    const sequence = buf.readUInt32LE(7);
+    const ts = buf.readUInt32LE(11);
+
+    const frames: number[][] = [];
+    for (let i = 0; i < 8; i++) {
+      const frame: number[] = [];
+      for (let ch = 0; ch < 4; ch++) {
+        const offset = 15 + i * 12 + ch * 3;
+        const raw = buf.readIntLE(offset, 3);
+        frame.push(raw);
+      }
+      frames.push(frame);
+    }
+
+    const event: BridgeEvent = {
+      type: 'stream.packet',
+      ts: String(ts),
+      deviceMac: mac,
+      payload: {
+        sequence,
+        sampleRate: 250,
+        frames,
+      },
+    };
+
+    this.emitter.emit('event', event);
   }
 }

@@ -134,6 +134,13 @@ export class HeadbandSessionManager {
 
   trackCommand(cmd: BridgeCommand): void {
     if (cmd.type !== 'device.connect' && cmd.type !== 'stream.start') return;
+    if (cmd.type === 'device.connect' && cmd.deviceMac) {
+      for (const [id, inflight] of this.inflightCommands) {
+        if (inflight.type === 'device.connect' && inflight.deviceMac === cmd.deviceMac) {
+          this.inflightCommands.delete(id);
+        }
+      }
+    }
     const deadline = cmd.type === 'device.connect' ? 15_000 : 5_000;
     this.inflightCommands.set(cmd.id, {
       id: cmd.id,
@@ -195,9 +202,10 @@ export class HeadbandSessionManager {
   }
 
   private hasInflightConnect(mac: string): boolean {
+    const now = Date.now();
     for (const inflight of this.inflightCommands.values()) {
       if (inflight.type === 'device.connect' && inflight.deviceMac === mac) {
-        return true;
+        if (now - inflight.sentAt < 5_000) return true;
       }
     }
     return false;
@@ -218,9 +226,11 @@ export class HeadbandSessionManager {
     const remainingSlots =
       this.options.maxDevices - this.connected.size - this.inflightConnectCount();
     if (remainingSlots <= 0) return commands;
-    const candidates = this.options.targetMacs.length > 0
-      ? this.options.targetMacs
-      : Array.from(this.discovered.keys());
+    const discoveredMacs = Array.from(this.discovered.keys());
+    const preferredTargets = this.options.targetMacs.filter((mac) => this.discovered.has(mac));
+    const candidates = preferredTargets.length > 0
+      ? preferredTargets
+      : discoveredMacs;
 
     for (const mac of candidates) {
       if (commands.length >= remainingSlots) break;

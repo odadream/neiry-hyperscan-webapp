@@ -283,9 +283,43 @@ Lab inventory colors (`white`, `new`, `onboarded`) replaced with user-assigned n
 | `fc:e3:27:df:34:61` | 822058 | **2** |
 | `c1:ce:e2:e5:3b:a8` | 822204 | **3** |
 | `c0:33:3e:e4:e5:1c` | 821654 | **4** |
+| `c1:b9:9b:4e:88:70` | 822222 | **5** |
+| `d3:78:f1:2d:93:bd` | 822273 | **6** |
 
 Updated in: `packages/neiry-ble-core/src/devices.ts`, `apps/cli/src/tools/hotswap/lib/state.py`.
 
+---
+
+## BLE Advertisement Serial Decoding (2026-04-30)
+
+Headband Pro broadcasts factory serial number in BLE advertisement manufacturer data (Company ID 65535). No pairing or SDK required.
+
+### Format
+```
+[0-1] Company ID: 0xFFFF
+[2-3] Header: 0x08 0x01
+[4-6] Serial: uint24 little-endian
+[7-10] Midfix: 0x0C 0x50 0x06 0x01
+[11] Suffix: variable
+```
+
+### Python decode
+```python
+import struct
+serial = struct.unpack('<I', payload[2:5] + b'\x00')[0]
+```
+
+### Auto-scan script
+```bash
+# List all advertising Headbands with decoded serials
+python scripts/scan-and-register-devices.py
+
+# Auto-register new devices into codebase
+python scripts/scan-and-register-devices.py --register
+```
+
+Full protocol doc: `docs/protocols/ble-device-discovery.md`
+
 ## Version
 
-Current: `@neiry/cli v1.1.0`, `@neiry/dashboard v2.1.0`
+Current: `@neiry/cli v1.3.0`, `@neiry/dashboard v2.0.0`, `@neiry/esp32-bridge v0.2.0`, `@neiry/ble-core v0.2.0`
