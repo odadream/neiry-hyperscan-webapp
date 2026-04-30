@@ -110,6 +110,16 @@ export class LSLExporter {
     });
   }
 
+  pushBatch(deviceId: string, samplesBatch: Record<string, number>[]): void {
+    const config = this.configs.get(deviceId);
+    if (!config || !this.isReady || samplesBatch.length === 0) return;
+    this.sendCommand({
+      cmd: 'push_batch',
+      device_id: deviceId,
+      samples_batch: samplesBatch,
+    });
+  }
+
   destroyOutlet(deviceId: string): void {
     this.sendCommand({
       cmd: 'destroy',

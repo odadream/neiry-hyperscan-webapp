@@ -83,6 +83,22 @@ class LSLBridge:
                 outlet.push_sample(values, timestamp)
             else:
                 outlet.push_sample(values)
+
+    def push_batch(self, device_id, samples_batch):
+        """Push batch of samples to LSL stream."""
+        self.last_activity = time.time()
+
+        with self.lock:
+            if device_id not in self.outlets:
+                return
+
+            outlet_info = self.outlets[device_id]
+            outlet = outlet_info['outlet']
+            channels = outlet_info['channels']
+
+            for samples in samples_batch:
+                values = [samples.get(ch, 0.0) for ch in channels]
+                outlet.push_sample(values)
     
     def destroy_stream(self, device_id):
         """Destroy LSL outlet"""
@@ -128,6 +144,11 @@ def main():
                     msg['device_id'],
                     msg['samples'],
                     msg.get('timestamp')
+                )
+            elif cmd == 'push_batch':
+                bridge.push_batch(
+                    msg['device_id'],
+                    msg.get('samples_batch', [])
                 )
             elif cmd == 'destroy':
                 bridge.destroy_stream(msg['device_id'])

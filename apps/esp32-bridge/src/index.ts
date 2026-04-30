@@ -234,16 +234,19 @@ async function handleEvent(
         logger.debug('Stale packet skipped', { sequence: baseSeq });
         return;
       }
+      const batch: Record<string, number>[] = [];
       for (let i = 0; i < frames.length; i++) {
         const frame = frames[i];
         if (!Array.isArray(frame) || frame.length < 4) continue;
-        const sample: Record<string, number> = {
+        batch.push({
           [EEG_CHANNELS[0]]: frame[0] * UV_SCALE,
           [EEG_CHANNELS[1]]: frame[1] * UV_SCALE,
           [EEG_CHANNELS[2]]: frame[2] * UV_SCALE,
           [EEG_CHANNELS[3]]: frame[3] * UV_SCALE,
-        };
-        lslExporter.pushSample(deviceMac, sample);
+        });
+      }
+      if (batch.length > 0) {
+        lslExporter.pushBatch(deviceMac, batch);
       }
     }
   }
