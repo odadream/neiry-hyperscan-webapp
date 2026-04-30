@@ -57,7 +57,7 @@ function Write-Log($msg) {
 
 function Reset-Esp32 {
     Write-Log "=== Hard resetting ESP32 via esptool ==="
-    $proc = Start-Process -FilePath "python" -ArgumentList @("-m","esptool","--port",$SerialPort,"--chip","esp32c5","--after","hard-reset","chip-id") `
+    $proc = Start-Process -FilePath "python" -ArgumentList @("-m","esptool","--port",$SerialPort,"--chip","esp32c5","--after","hard_reset","chip_id") `
         -PassThru -NoNewWindow -Wait
     if ($proc.ExitCode -ne 0) {
         throw "esptool hard reset failed with exit code $($proc.ExitCode)"
