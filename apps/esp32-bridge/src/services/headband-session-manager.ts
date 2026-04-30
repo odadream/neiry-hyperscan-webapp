@@ -64,7 +64,7 @@ export class HeadbandSessionManager {
       this.reconnectAttempts.delete(event.deviceMac);
       this.ackInflight('device.connect', event.deviceMac);
       this.pendingStreamStart.add(event.deviceMac);
-      return [];
+      return this.buildConnectCommands();
     }
 
     if (event.type === 'device.disconnected' && event.deviceMac) {
@@ -100,6 +100,10 @@ export class HeadbandSessionManager {
     if (event.type === 'error' && event.deviceMac) {
       const code = event.payload?.code ?? '';
       if (code === 'NOT_ENCRYPTED' && this.connected.has(event.deviceMac)) {
+        this.pendingStreamStart.add(event.deviceMac);
+        return [];
+      }
+      if (code === 'NOT_CONNECTED' && this.connected.has(event.deviceMac)) {
         this.pendingStreamStart.add(event.deviceMac);
         return [];
       }
@@ -172,6 +176,8 @@ export class HeadbandSessionManager {
 
   buildPeriodicCommands(): BridgeCommand[] {
     const commands: BridgeCommand[] = [{ id: createCommandId(), type: 'ping' }];
+    commands.push(...this.buildConnectCommands());
+    commands.push(...this.buildStreamStartCommands());
     const now = Date.now();
     if (this.lastPongAt !== 0 && now - this.lastPongAt > 15_000) {
       commands.push({ id: createCommandId(), type: 'scan.start' });
@@ -188,16 +194,39 @@ export class HeadbandSessionManager {
     }
   }
 
+  private hasInflightConnect(mac: string): boolean {
+    for (const inflight of this.inflightCommands.values()) {
+      if (inflight.type === 'device.connect' && inflight.deviceMac === mac) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private inflightConnectCount(): number {
+    let count = 0;
+    for (const inflight of this.inflightCommands.values()) {
+      if (inflight.type === 'device.connect') {
+        count += 1;
+      }
+    }
+    return count;
+  }
+
   private buildConnectCommands(): BridgeCommand[] {
     const commands: BridgeCommand[] = [];
+    const remainingSlots =
+      this.options.maxDevices - this.connected.size - this.inflightConnectCount();
+    if (remainingSlots <= 0) return commands;
     const candidates = this.options.targetMacs.length > 0
       ? this.options.targetMacs
       : Array.from(this.discovered.keys());
 
     for (const mac of candidates) {
-      if (commands.length >= this.options.maxDevices) break;
+      if (commands.length >= remainingSlots) break;
       if (!this.discovered.has(mac)) continue;
       if (this.connected.has(mac)) continue;
+      if (this.hasInflightConnect(mac)) continue;
       commands.push({
         id: createCommandId(),
         type: 'device.connect',
