@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "tsx src/index.ts",
     "build": "tsc",
-    "start": "node dist/index.js"
+    "start": "node dist/index.js",
+    "ws:sniff": "tsx src/ws-sniff.ts"
   },
   "dependencies": {
     "neiry-ble-core": "^0.1.0",
