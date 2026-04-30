@@ -88,6 +88,7 @@ typedef struct {
     uint32_t reconnect_attempts;
     bool reconnect_pending;
     uint64_t reconnect_due_us;
+    uint8_t conn_param_retries;
 } device_session_t;
 
 static QueueHandle_t command_queue = NULL;
@@ -488,9 +489,8 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
         session->services_ready = (session->write_handle != 0 && session->notify_handle != 0 && session->notify_cccd_handle != 0);
         if (!session->services_ready) return 0;
         emit_diag_state("services-ready", "gatt-ready");
-        update_connection_params(session->conn_handle);
         int rc_mtu = ble_gattc_exchange_mtu(session->conn_handle, mtu_exchange_cb, NULL);
-        if (rc_mtu != 0) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
+        if (rc_mtu != 0 && rc_mtu != BLE_HS_EALREADY) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
         session->security_initiate_pending = true;
         uint8_t cccd[2] = {0x01, 0x00};
         int rc = ble_gattc_write_flat(session->conn_handle, session->notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
@@ -699,6 +699,12 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 remove_deferred_connect_target(session->mac);
                 emit_device_connected(session->mac);
                 set_led_state(LED_CONNECTED, "ble-connected");
+                emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"connect-params\",\"reason\":\"initial\",\"itvl\":%u,\"latency\":%u,\"timeout\":%u}}\n",
+                                 esp_timer_get_time(),
+                                 (unsigned)desc.conn_itvl,
+                                 (unsigned)desc.conn_latency,
+                                 (unsigned)desc.supervision_timeout);
+                update_connection_params(session->conn_handle);
                 int rc = ble_gattc_disc_svc_by_uuid(session->conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
             } else {
@@ -729,7 +735,21 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
             if (event->conn_update.status == 0) {
-                emit_diag_state("conn-updated", "connection-params-updated");
+                struct ble_gap_conn_desc desc_upd;
+                unsigned itvl = 0, lat = 0, tmo = 0;
+                if (ble_gap_conn_find(event->conn_update.conn_handle, &desc_upd) == 0) {
+                    itvl = desc_upd.conn_itvl;
+                    lat = desc_upd.conn_latency;
+                    tmo = desc_upd.supervision_timeout;
+                }
+                emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"conn-updated\",\"reason\":\"connection-params-updated\",\"itvl\":%u,\"latency\":%u,\"timeout\":%u}}\n",
+                                 esp_timer_get_time(), itvl, lat, tmo);
+                session = find_session_by_conn(event->conn_update.conn_handle);
+                if (session != NULL && itvl > 12 && session->conn_param_retries < 3) {
+                    session->conn_param_retries++;
+                    emit_diag_recovery("conn-params-retry", "peripheral-overrode-interval");
+                    update_connection_params(event->conn_update.conn_handle);
+                }
             } else {
                 emit_diag_alert_rc("CONN_UPDATE_FAILED", event->conn_update.status, "gap conn update");
             }
@@ -828,6 +848,13 @@ static void start_connect(const char *mac) {
         emit_diag_alert_rc("CONNECT_ATTEMPT_ADDR_TYPE", pending_connect_addr.type, "connect addrType");
         int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, NULL);
         if (rc != 0) {
+            if (rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY) {
+                (void)add_deferred_connect_target(mac);
+                emit_diag_recovery("connect-deferred-retry", "gap busy");
+                emit_diag_state("scanning", "retry-connect-after-busy");
+                start_scan();
+                return;
+            }
             emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
             emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
             set_led_state(LED_ERROR, "connect-start-failed");
