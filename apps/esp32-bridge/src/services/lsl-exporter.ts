@@ -54,6 +54,14 @@ export class LSLExporter {
       this.logger.info(`[LSL Bridge] ${msg}`);
     });
 
+    // Drain stdout to prevent pipe buffer fill-up causing Python to block.
+    this.pythonProcess.stdout?.on('data', (data: Buffer) => {
+      const msg = data.toString().trim();
+      if (msg) {
+        this.logger.debug(`[LSL Bridge stdout] ${msg}`);
+      }
+    });
+
     this.pythonProcess.on('error', (err) => {
       this.logger.error('Failed to start LSL bridge', { message: err.message });
     });

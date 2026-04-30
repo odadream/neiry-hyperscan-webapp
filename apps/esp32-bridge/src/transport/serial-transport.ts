@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { SerialPort } from 'serialport';
+import { Socket } from 'node:net';
 import type { BridgeCommand, BridgeEvent } from '../protocol.js';
 
 const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
@@ -16,33 +17,54 @@ type EventKey = keyof SerialTransportEvents;
 
 export class SerialTransport {
   private readonly emitter = new EventEmitter();
-  private readonly port: SerialPort;
+  private readonly port: SerialPort | null = null;
+  private readonly socket: Socket | null = null;
+  private readonly isTcp: boolean;
   private buffer = Buffer.alloc(0);
 
   constructor(path: string, baudRate: number) {
-    this.port = new SerialPort({
-      path,
-      baudRate,
-      autoOpen: false,
-      highWaterMark: 256 * 1024,
-    });
+    if (path.startsWith('tcp:')) {
+      this.isTcp = true;
+      const hostPort = path.slice(4);
+      const [host, portStr] = hostPort.split(':');
+      this.socket = new Socket();
+      this.socket.on('error', (error: Error) => {
+        this.emitter.emit('error', error);
+      });
+      this.socket.on('close', () => {
+        this.emitter.emit('error', new Error('TCP socket closed unexpectedly'));
+      });
+      this.socket.on('data', (chunk: Buffer) => {
+        this.buffer = Buffer.concat([this.buffer, chunk]);
+        this.processBuffer();
+      });
+      this.socket.connect(Number(portStr), host ?? '127.0.0.1');
+    } else {
+      this.isTcp = false;
+      this.port = new SerialPort({
+        path,
+        baudRate,
+        autoOpen: false,
+        highWaterMark: 256 * 1024,
+      });
 
-    this.port.on('error', (error: Error) => {
-      this.emitter.emit('error', error);
-    });
+      this.port.on('error', (error: Error) => {
+        this.emitter.emit('error', error);
+      });
 
-    this.port.on('close', () => {
-      this.emitter.emit('error', new Error('Serial port closed unexpectedly'));
-    });
+      this.port.on('close', () => {
+        this.emitter.emit('error', new Error('Serial port closed unexpectedly'));
+      });
 
-    this.port.on('disconnect', (error: Error | null) => {
-      this.emitter.emit('error', error ?? new Error('Serial port disconnected'));
-    });
+      this.port.on('disconnect', (error: Error | null) => {
+        this.emitter.emit('error', error ?? new Error('Serial port disconnected'));
+      });
 
-    this.port.on('data', (chunk: Buffer) => {
-      this.buffer = Buffer.concat([this.buffer, chunk]);
-      this.processBuffer();
-    });
+      this.port.on('data', (chunk: Buffer) => {
+        this.buffer = Buffer.concat([this.buffer, chunk]);
+        this.processBuffer();
+      });
+    }
   }
 
   on<K extends EventKey>(event: K, listener: SerialTransportEvents[K]): void {
@@ -50,8 +72,30 @@ export class SerialTransport {
   }
 
   async open(): Promise<void> {
+    if (this.isTcp) {
+      if (this.socket && !this.socket.connecting && this.socket.readyState === 'open') {
+        return;
+      }
+      return new Promise<void>((resolve, reject) => {
+        const onConnect = () => {
+          cleanup();
+          resolve();
+        };
+        const onError = (err: Error) => {
+          cleanup();
+          reject(err);
+        };
+        const cleanup = () => {
+          this.socket?.off('connect', onConnect);
+          this.socket?.off('error', onError);
+        };
+        this.socket?.once('connect', onConnect);
+        this.socket?.once('error', onError);
+      });
+    }
+
     await new Promise<void>((resolve, reject) => {
-      this.port.open((error: Error | null | undefined) => {
+      this.port!.open((error: Error | null | undefined) => {
         if (error) {
           reject(error);
           return;
@@ -61,7 +105,7 @@ export class SerialTransport {
     });
 
     await new Promise<void>((resolve, reject) => {
-      this.port.set({ dtr: true, rts: true }, (error: Error | null | undefined) => {
+      this.port!.set({ dtr: false, rts: false }, (error: Error | null | undefined) => {
         if (error) {
           reject(error);
           return;
@@ -72,9 +116,15 @@ export class SerialTransport {
   }
 
   async close(): Promise<void> {
-    if (!this.port.isOpen) return;
+    if (this.isTcp) {
+      if (!this.socket || this.socket.destroyed) return;
+      return new Promise<void>((resolve) => {
+        this.socket!.end(() => resolve());
+      });
+    }
+    if (!this.port || !this.port.isOpen) return;
     await new Promise<void>((resolve, reject) => {
-      this.port.close((error: Error | null | undefined) => {
+      this.port!.close((error: Error | null | undefined) => {
         if (error) {
           reject(error);
           return;
@@ -86,8 +136,19 @@ export class SerialTransport {
 
   async send(command: BridgeCommand): Promise<void> {
     const payload = `${JSON.stringify(command)}\n`;
-    await new Promise<void>((resolve, reject) => {
-      this.port.write(payload, (error: Error | null | undefined) => {
+    if (this.isTcp) {
+      return new Promise<void>((resolve, reject) => {
+        this.socket!.write(payload, (error: Error | null | undefined) => {
+          if (error) {
+            reject(error);
+            return;
+          }
+          resolve();
+        });
+      });
+    }
+    return new Promise<void>((resolve, reject) => {
+      this.port!.write(payload, (error: Error | null | undefined) => {
         if (error) {
           reject(error);
           return;
@@ -124,8 +185,8 @@ export class SerialTransport {
       }
 
       // Skip garbage until next valid start byte
-      const nextMagic = this.buffer.indexOf(BINARY_MAGIC);
-      const nextBrace = this.buffer.indexOf(0x7b);
+      const nextMagic = this.buffer.indexOf(BINARY_MAGIC, 1);
+      const nextBrace = this.buffer.indexOf(0x7b, 1);
       let nextValid = -1;
       if (nextMagic !== -1 && nextBrace !== -1) {
         nextValid = Math.min(nextMagic, nextBrace);

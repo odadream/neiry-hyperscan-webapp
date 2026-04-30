@@ -233,7 +233,7 @@ export class HeadbandSessionManager {
     const candidates = usePreferredTargets ? preferredTargets : discoveredMacs;
 
     for (const mac of candidates) {
-      if (commands.length >= 1 || commands.length >= remainingSlots) break;
+      if (commands.length >= remainingSlots) break;
       if (!usePreferredTargets && !this.discovered.has(mac)) continue;
       if (this.connected.has(mac)) continue;
       if (this.hasInflightConnect(mac)) continue;
