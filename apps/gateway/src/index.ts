@@ -34,6 +34,7 @@ async function main() {
 
   // Forward commands from dashboard
   wss.onCommand = (msg) => unifier.onCommand(msg);
+  wss.onBridgeEvent = (event) => unifier.onBridgeEvent(event);
 
   // LSL inlet — raw EEG
   const lsl = new LSLInletManager((deviceId, sample) => {

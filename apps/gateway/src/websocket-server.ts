@@ -8,6 +8,11 @@ export interface WSMessage {
   [key: string]: unknown;
 }
 
+export interface BridgeEventMessage extends WSMessage {
+  type: 'esp32.event';
+  event: WSMessage;
+}
+
 const MAX_BUFFERED_AMOUNT = 100 * 1024 * 1024; // 100 MB — give Dashboard time to startup
 const HEARTBEAT_INTERVAL_MS = 30000;
 const HEARTBEAT_TIMEOUT_MS = 60000; // 60s — don't kill slow-starting clients
@@ -128,9 +133,18 @@ export class GatewayWebSocketServer {
       console.log('[WS] Received command:', msg);
       // Commands are forwarded to the unifier for processing
       await this.onCommand?.(msg);
+      return;
+    }
+
+    if (msg.type === 'esp32.event') {
+      const bridgeEvent = (msg as BridgeEventMessage).event;
+      if (bridgeEvent && typeof bridgeEvent === 'object') {
+        await this.onBridgeEvent?.(bridgeEvent as WSMessage);
+      }
     }
   }
 
   onConnect?: (ws: WebSocket) => void;
   onCommand?: (msg: WSMessage) => void | Promise<void>;
+  onBridgeEvent?: (event: WSMessage) => void | Promise<void>;
 }

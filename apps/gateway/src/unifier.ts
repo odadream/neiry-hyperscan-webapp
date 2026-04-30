@@ -180,6 +180,60 @@ export class Unifier {
     this.wss.broadcast({ type: 'system.status', ...status });
   }
 
+  // --- ESP32 bridge events ---
+  onBridgeEvent(event: WSMessage): void {
+    const eventType = String(event.type ?? '');
+    const maybeMac = typeof event.deviceMac === 'string' ? event.deviceMac : '';
+    const deviceId = maybeMac ? maybeMac.toLowerCase() : '';
+
+    if (eventType === 'device.connected' && deviceId) {
+      this.updateDevice(deviceId, { connectionState: 'connected' });
+      this.wss.broadcast({ type: 'device.state', deviceId, state: 'connected', rssi: null });
+      return;
+    }
+
+    if (eventType === 'device.disconnected' && deviceId) {
+      this.updateDevice(deviceId, { connectionState: 'disconnected' });
+      this.wss.broadcast({ type: 'device.state', deviceId, state: 'disconnected', rssi: null });
+      return;
+    }
+
+    if (eventType === 'stream.packet' && deviceId) {
+      const payload = (event.payload ?? {}) as Record<string, unknown>;
+      const frames = Array.isArray(payload.frames) ? payload.frames : [];
+      if (frames.length > 0) {
+        const dev = this.ensureDevice(deviceId);
+        const next = dev.stats.packetsReceived + frames.length;
+        dev.stats = {
+          ...dev.stats,
+          packetsReceived: next,
+        };
+        this.wss.broadcast({ type: 'device.stats', deviceId, ...dev.stats });
+      }
+      return;
+    }
+
+    if (eventType === 'diag.state' && typeof event.payload === 'object' && event.payload !== null) {
+      const payload = event.payload as Record<string, unknown>;
+      const state = typeof payload.state === 'string' ? payload.state : '';
+      if (deviceId && (state === 'connected' || state === 'streaming' || state === 'waiting')) {
+        const mapped =
+          state === 'streaming' ? 'streaming' : state === 'connected' ? 'connected' : 'disconnected';
+        this.updateDevice(deviceId, { connectionState: mapped });
+        this.wss.broadcast({ type: 'device.state', deviceId, state: mapped, rssi: null });
+      }
+      this.wss.broadcast({ type: 'esp32.diag', event });
+      return;
+    }
+
+    if (eventType === 'error') {
+      this.wss.broadcast({ type: 'esp32.error', event });
+      return;
+    }
+
+    this.wss.broadcast({ type: 'esp32.event', event });
+  }
+
   // --- Send full state snapshot to a single client (called on connect) ---
   sendSnapshot(ws: WebSocket): void {
     // Send device.info, state, battery, stats, bandpower for all known devices
@@ -253,6 +307,16 @@ export class Unifier {
       bandpower: null,
       channelMode: 'monopolar',
     };
+  }
+
+  private ensureDevice(deviceId: string): DeviceState {
+    let dev = this.devices.get(deviceId);
+    if (!dev) {
+      dev = this.createDeviceState(deviceId);
+      this.devices.set(deviceId, dev);
+      this.broadcastDeviceInfo(dev);
+    }
+    return dev;
   }
 
   private updateDevice(deviceId: string, patch: Partial<DeviceState>): void {
