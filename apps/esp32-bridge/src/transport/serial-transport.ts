@@ -99,22 +99,27 @@ export class SerialTransport {
 
   private processBuffer(): void {
     while (this.buffer.length > 0) {
-      // Binary packet
-      if (this.buffer[0] === BINARY_MAGIC) {
-        if (this.buffer.length < BINARY_PACKET_SIZE) return;
-        const packet = this.buffer.subarray(0, BINARY_PACKET_SIZE);
-        this.buffer = this.buffer.subarray(BINARY_PACKET_SIZE);
-        this.handleBinaryPacket(packet);
-        continue;
-      }
-
       // JSONL line
-      if (this.buffer[0] === 0x7b /* '{' */) {
+      if (this.buffer[0] === 0x7b /* '{' */ && this.buffer.length > 1 && this.buffer[1] === 0x22 /* '"' */) {
         const newlineIndex = this.buffer.indexOf('\n');
         if (newlineIndex === -1) return;
         const line = this.buffer.subarray(0, newlineIndex).toString('utf-8');
         this.buffer = this.buffer.subarray(newlineIndex + 1);
         this.handleJsonLine(line);
+        continue;
+      }
+
+      // Binary packet
+      if (this.buffer[0] === BINARY_MAGIC) {
+        if (this.buffer.length < BINARY_PACKET_SIZE) return;
+        const packet = this.buffer.subarray(0, BINARY_PACKET_SIZE);
+        if (this.isValidBinaryPacket(packet)) {
+          this.buffer = this.buffer.subarray(BINARY_PACKET_SIZE);
+          this.handleBinaryPacket(packet);
+          continue;
+        }
+        // Resync conservatively: shift by one byte and keep scanning.
+        this.buffer = this.buffer.subarray(1);
         continue;
       }
 
@@ -139,27 +144,26 @@ export class SerialTransport {
   }
 
   private handleJsonLine(line: string): void {
-    this.emitter.emit('rawLine', line);
-    console.log('[SerialTransport] JSONL:', line.slice(0, 200));
+    const trimmed = line.trim();
+    if (trimmed.length === 0) return;
+    this.emitter.emit('rawLine', trimmed);
     try {
-      const event = JSON.parse(line) as BridgeEvent;
+      const event = JSON.parse(trimmed) as BridgeEvent;
       this.emitter.emit('event', event);
     } catch {
-      this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${line}`));
+      this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
     }
   }
 
-  private handleBinaryPacket(buf: Buffer): void {
-    // Validate checksum (XOR of first 106 bytes)
+  private isValidBinaryPacket(buf: Buffer): boolean {
     let checksum = 0;
     for (let i = 0; i < BINARY_PACKET_SIZE - 1; i++) {
       checksum ^= buf[i];
     }
-    if (checksum !== buf[BINARY_PACKET_SIZE - 1]) {
-      this.emitter.emit('error', new Error(`Binary packet checksum mismatch: ${checksum} vs ${buf[BINARY_PACKET_SIZE - 1]}`));
-      return;
-    }
+    return checksum === buf[BINARY_PACKET_SIZE - 1];
+  }
 
+  private handleBinaryPacket(buf: Buffer): void {
     const macBytes = buf.subarray(1, 7);
     const mac = Array.from(macBytes)
       .map((b) => b.toString(16).padStart(2, '0'))

@@ -212,10 +212,11 @@ export class HeadbandSessionManager {
   }
 
   private inflightConnectCount(): number {
+    const now = Date.now();
     let count = 0;
     for (const inflight of this.inflightCommands.values()) {
       if (inflight.type === 'device.connect') {
-        count += 1;
+        if (now - inflight.sentAt < 5_000) count += 1;
       }
     }
     return count;
@@ -227,14 +228,13 @@ export class HeadbandSessionManager {
       this.options.maxDevices - this.connected.size - this.inflightConnectCount();
     if (remainingSlots <= 0) return commands;
     const discoveredMacs = Array.from(this.discovered.keys());
-    const preferredTargets = this.options.targetMacs.filter((mac) => this.discovered.has(mac));
-    const candidates = preferredTargets.length > 0
-      ? preferredTargets
-      : discoveredMacs;
+    const preferredTargets = this.options.targetMacs;
+    const usePreferredTargets = preferredTargets.length > 0;
+    const candidates = usePreferredTargets ? preferredTargets : discoveredMacs;
 
     for (const mac of candidates) {
-      if (commands.length >= remainingSlots) break;
-      if (!this.discovered.has(mac)) continue;
+      if (commands.length >= 1 || commands.length >= remainingSlots) break;
+      if (!usePreferredTargets && !this.discovered.has(mac)) continue;
       if (this.connected.has(mac)) continue;
       if (this.hasInflightConnect(mac)) continue;
       commands.push({
