@@ -35,6 +35,13 @@ Global brightness is additionally controlled by:
 | `streaming` | Soft green pulse | `(0,10,0)` / `(0,2,0)` | EEG stream running |
 | `error` | Red blink | `(10,0,0)` on/off | Recoverable error or timeout condition |
 
+`diag.state` with `state: "error"` includes `reason` — the firmware sets it to one of:
+
+- `connect-failed` — GAP connect rejected (wrong/random address, out of range, bonding, etc.)
+- `connect-start-failed` — `ble_gap_connect` could not start
+- `startup-sequence-failed` — GATT startup writes failed before streaming
+- `stream-silence-timeout` — no EEG notifications for ~4s while stream was supposed to be on
+
 ## Event Correlation
 
 LED changes are synchronized with diagnostic events emitted over serial JSONL:

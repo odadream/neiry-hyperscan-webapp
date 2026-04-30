@@ -271,7 +271,9 @@ static void update_led_pattern(void) {
         } else if (scanning) {
             if (led_state != LED_SCANNING && led_state != LED_FOUND) set_led_state(LED_SCANNING, "aggregate-scanning");
         } else {
-            if (led_state != LED_WAITING && led_state != LED_ERROR) set_led_state(LED_WAITING, "aggregate-waiting");
+            /* Idle on-air: return to waiting blue. Include LED_ERROR so we do not stick red after host
+             * stopped sending commands (bridge closed) while firmware had latched an error state. */
+            if (led_state != LED_WAITING) set_led_state(LED_WAITING, "aggregate-waiting");
         }
     }
 
@@ -470,9 +472,7 @@ static int chr_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
 }
 
 static int svc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *error, const struct ble_gatt_svc *service, void *arg) {
-    (void)arg;
-    device_session_t *session = find_session_by_conn_handle(conn_handle);
-    if (session == NULL) return 0;
+    device_session_t *session = (device_session_t *)arg;
     if (error->status == 0 && service != NULL) {
         int rc = ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle, chr_discovery_cb, session);
         if (rc != 0) emit_diag_alert("CHR_DISCOVERY_START_FAILED", "cannot start chr discovery");
@@ -659,7 +659,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
             emit_diag_alert_rc("DISCONNECT_REASON", (int)event->disconnect.reason, "gap disconnect");
-            device_session_t *session = find_session_by_conn_handle(event->disconnect.conn_handle);
+            device_session_t *session = find_session_by_conn_handle(event->disconnect.conn.conn_handle);
             if (session != NULL) {
                 emit_device_disconnected(session->mac);
                 emit_diag_recovery("auto-reconnect", "disconnect");
@@ -877,8 +877,7 @@ static void bridge_logic_task(void *arg) {
                         break;
                     }
                     if (!session->encrypted) {
-                        emit_error("NOT_ENCRYPTED", "stream.start requested before pairing complete");
-                        break;
+                        emit_diag_alert("NOT_ENCRYPTED", "stream.start without encryption — proceeding anyway");
                     }
                     if (run_startup_sequence(session) != 0) {
                         emit_error("WRITE_ERROR", "startup sequence write failed");
