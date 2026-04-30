@@ -86,6 +86,8 @@ static uint32_t alerts_count = 0;
 static uint32_t recoveries_count = 0;
 
 #define MAX_DEVICES 3
+#define HOST_IDLE_FAILSAFE_TIMEOUT_US (15ULL * 1000ULL * 1000ULL)
+static uint64_t last_host_command_us = 0;
 
 typedef struct {
     bool active;
@@ -834,6 +836,7 @@ static void bridge_logic_task(void *arg) {
     bridge_message_t msg = {0};
     while (true) {
         if (xQueueReceive(command_queue, &msg, pdMS_TO_TICKS(200)) == pdTRUE) {
+            last_host_command_us = esp_timer_get_time();
             switch (msg.type) {
                 case CMD_SCAN_START: emit_diag_command("scan.start", msg.device_mac); break;
                 case CMD_SCAN_STOP: emit_diag_command("scan.stop", msg.device_mac); break;
@@ -960,6 +963,30 @@ static void bridge_logic_task(void *arg) {
             }
         }
 
+        // Host-side bridge may disappear (port close/crash) while firmware keeps reconnecting.
+        // If no commands arrive for a while and nothing is connected/streaming, stop autonomous
+        // reconnect loops and return to idle waiting state (blue).
+        uint64_t now = esp_timer_get_time();
+        if (last_host_command_us != 0 &&
+            (now - last_host_command_us) > HOST_IDLE_FAILSAFE_TIMEOUT_US &&
+            !any_session_streaming() &&
+            !any_session_connected_not_streaming()) {
+            bool had_pending_reconnect = false;
+            for (int i = 0; i < MAX_DEVICES; i++) {
+                if (!sessions[i].active) continue;
+                if (sessions[i].reconnect_pending) had_pending_reconnect = true;
+                sessions[i].reconnect_pending = false;
+                sessions[i].stream_enabled = false;
+                sessions[i].stream_started_us = 0;
+            }
+            connect_after_scan_target[0] = '\0';
+            if (scanning) stop_scan();
+            if (had_pending_reconnect || led_state == LED_ERROR) {
+                emit_diag_recovery("host-idle-failsafe", "stop-reconnect-and-idle");
+                set_led_state(LED_WAITING, "host-idle-failsafe");
+            }
+        }
+
         update_led_pattern();
         if ((esp_timer_get_time() % 5000000ULL) < 100000ULL) {
             for (int i = 0; i < MAX_DEVICES; i++) {
@@ -992,6 +1019,7 @@ void app_main(void) {
     }
 
     memset(sessions, 0, sizeof(sessions));
+    last_host_command_us = esp_timer_get_time();
     setvbuf(stdout, NULL, _IOLBF, 0);
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
     serial_log_mutex = xSemaphoreCreateMutex();
