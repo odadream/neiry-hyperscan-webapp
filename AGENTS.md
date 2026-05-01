@@ -9,10 +9,10 @@ Multi-device EEG streaming pipeline for Neiry Headband Pro. Collects BLE EEG dat
 ```
 neiry-hyperscan-webapp/
 ├── apps/
-│   ├── cli/                    # Main CLI application
+│   ├── cli/                    # Main CLI application (Node.js + TypeScript)
 │   │   ├── src/
-│   │   │   ├── core/           # Core modules (NEVER import from tools/)
-│   │   │   │   ├── index.ts          # Entry point
+│   │   │   ├── core/           # Production modules (NEVER import from tools/)
+│   │   │   │   ├── index.ts            # Entry point
 │   │   │   │   ├── device-manager.ts
 │   │   │   │   ├── connection-orchestrator.ts
 │   │   │   │   ├── connection-watchdog.ts
@@ -31,7 +31,13 @@ neiry-hyperscan-webapp/
 │   │   └── tsconfig.json
 │   ├── dashboard/              # React web dashboard
 │   ├── gateway/                # Gateway service
-│   └── visualizer/             # Real-time WebGL visualizer
+│   ├── visualizer/             # Real-time WebGL visualizer
+│   ├── esp32-firmware/         # ESP32-C5 BLE central firmware (ESP-IDF v5.5)
+│   │   ├── main/app_main.c     # NimBLE central, sessions[], LED v2.0
+│   │   └── managed_components/ # Vendor components (led_strip, …)
+│   └── esp32-bridge/           # Node.js bridge: ESP32 serial -> LSL/Gateway
+│       ├── src/                # TypeScript sources
+│       └── scripts/            # Python helpers (serial-relay.py, debug/)
 │
 ├── packages/
 │   └── neiry-ble-core/         # Shared BLE protocol library
@@ -39,13 +45,16 @@ neiry-hyperscan-webapp/
 ├── scripts/                    # Automation scripts
 │   ├── start-services.ps1      # Start Gateway + Dashboard + CLI
 │   ├── stop-services.ps1       # Graceful shutdown
+│   ├── com-port-guard.ps1      # Release COM4 from stale ESP processes
+│   ├── esp32-test-orchestrator.ps1
 │   └── legacy/                 # Deprecated scripts (see README)
 │
 ├── docs/                       # Documentation (ONLY here)
 │   ├── architecture/           # System design docs
 │   ├── protocols/              # BLE, OSC, LSL protocols
-│   ├── research/               # Investigation notes
-│   └── ops/                    # Runbooks and procedures
+│   ├── research/               # Investigation notes (current + archive/)
+│   ├── ops/                    # Runbooks and procedures
+│   └── devices/                # Hardware/device profiles
 │
 ├── var/                        # Runtime data (gitignored)
 │   ├── data/                   # EEG CSV sessions
@@ -90,13 +99,34 @@ neiry-hyperscan-webapp/
   - `var/captures/` — BLE ETL captures, sniffer dumps
   - `var/temp/` — Temporary files, auto-cleaned periodically
 
+### `apps/esp32-firmware/` — ESP32-C5 BLE Central Firmware
+- **What goes here**: ESP-IDF (v5.5) project for the ESP32-C5 dev kit acting as
+  BLE central for up to 3 Headband Pro devices.
+- **Entry point**: `main/app_main.c` (NimBLE central + per-device
+  `sessions[MAX_DEVICES]` + LED v2.0 state machine).
+- **Build artifacts**: `build/` is gitignored; produced by `idf.py build`.
+- **Environment**: see `docs/ops/esp32-environment-source-of-truth.md` for the
+  pinned IDF version, COM port and toolchain.
+
+### `apps/esp32-bridge/` — Node.js Bridge (ESP32 -> LSL/Gateway)
+- **What goes here**: TypeScript service that reads JSONL + 112-byte binary
+  EEG packets from the ESP32 over USB serial and republishes them as LSL
+  outlets (`Neiry-<id>`) and Gateway WebSocket events.
+- **Production source**: `src/` (compiled to `dist/`).
+- **Python helpers**: `scripts/serial-relay.py` (production TCP-to-serial
+  workaround for `serialport` v13 + USB Serial/JTAG on Windows) and
+  `scripts/debug/` (ad-hoc probes, not part of any test suite). Detailed
+  protocol notes live in `docs/research/esp32-multi-device-pipeline.md`.
+
 ### `docs/` — Documentation
 - **Rule**: ALL documentation goes here, scattered `.md` files are forbidden
 - **Subdirectories**:
   - `architecture/` — System design, audit reports
   - `protocols/` — BLE, OSC, LSL protocol specs
-  - `research/` — Investigation notes, prototypes
+  - `research/` — Investigation notes (current); `research/archive/` holds
+    superseded handoffs kept for traceability
   - `ops/` — Runbooks, procedures, pairing guides
+  - `devices/` — Hardware / firmware device profiles
 
 ### `scripts/` — Automation
 - **What goes here**: PowerShell, Python automation scripts
@@ -269,77 +299,27 @@ User asks to flash/update ESP
 - **Headband stuck after ESP32 reset:** If a headset was streaming when ESP32 resets, it may remain in a phantom "connected" state (LED solid green, no advertisements, no services). **Recovery:** power-cycle the headset (long press ~5s to turn off, short press ~2s to turn on). Pairing mode is NOT required if bonding keys are intact on the ESP32 side.
 - **Bridge crash on serial disconnect:** Prior to 2026-05-01, `ERR_STREAM_DESTROYED` would crash the bridge when the TCP/serial connection dropped. Fixed: `send()` now checks `socket.destroyed`/`port.isOpen`, and timers catch send rejections.
 
-## ESP32-C5 LED Indication v2.0 (2026-05-01)
+## ESP32-C5 LED Indication
 
-The ESP32-C5 devkit has an on-board RGB LED (WS2812) controlled by the firmware. LED state is **auto-calculated every 50 ms** from live session data — no hardcoded state transitions.
+LED state is **auto-calculated every 50 ms** from live per-session data
+(15 base states + 6 transient flash events; rainbow when all 3 devices
+stream). Full specification with the state machine, brightness profile and
+multi-device example sequence:
+[`docs/ops/esp32-led-indication.md`](docs/ops/esp32-led-indication.md).
 
-### Base States (what the system is doing)
-
-| State | Color | Pattern | Meaning |
-|-------|-------|---------|---------|
-| **IDLE** | Dark blue | Solid dim | No sessions, waiting for commands |
-| **SCANNING** | Orange | Pulse 500 ms | Scanning for devices |
-| **FOUND** | Cyan | Fast pulse 150 ms | Device found, connecting now |
-| **CONNECTING** | White | Pulse 300 ms | BLE handshake in progress |
-| **CONNECTED_1** | Green | Solid dim | 1 device connected, not streaming |
-| **CONNECTED_2** | Green | Slow pulse 1 s | 2 devices connected, not streaming |
-| **CONNECTED_3** | Green | Pulse 500 ms | 3 devices connected, not streaming |
-| **STREAMING_1** | Green | Pulse 600 ms | **1 device streaming EEG** |
-| **STREAMING_2** | Green | Faster pulse 400 ms | **2 devices streaming EEG** |
-| **STREAMING_3** | 🌈 Rainbow | Smooth cycle 2 s | **All 3 devices streaming!** |
-| **MIXED_SCAN_1** | Yellow-green | Pulse 600 ms | 1 streaming + scanning for more |
-| **MIXED_SCAN_2** | Yellow-green | Pulse 400 ms | 2 streaming + scanning for more |
-| **MIXED_CONN_1** | Amber | Pulse 600 ms | 1 streaming + 1 connected + scanning |
-| **ERROR** | Red | Fast blink 300 ms | Error (connect/stream failed) |
-| **RECOVERING** | Orange-red | Pulse 800 ms | Auto-reconnect in progress |
-
-### Flash Events (transient overrides)
-
-| Event | Color | Duration | Trigger |
-|-------|-------|----------|---------|
-| **FOUND** | White flash | 200 ms | Device discovered in scan |
-| **CONNECTED** | Bright green flash | 300 ms | BLE connect successful |
-| **STREAMING** | Very bright green flash | 300 ms | EEG stream started |
-| **DISCONNECTED** | Red flash | 400 ms | Device disconnected |
-| **ERROR** | Bright red flash | 500 ms | Connect/stream failure |
-| **RECOVERY** | Orange flash | 400 ms | Auto-reconnect initiated |
-
-### State Machine Logic
-
+Quick LED reference:
 ```
-calculate_and_set_led_state() every 50 ms:
-  connected = count sessions with conn_handle != NONE
-  streaming = count sessions with stream_enabled == true
-
-  if streaming == 3 → STREAMING_3 (rainbow)
-  if streaming == 2:
-      if scanning → MIXED_SCAN_2
-      else → STREAMING_2
-  if streaming == 1:
-      if connected > 1 → MIXED_CONN_1
-      else if scanning → MIXED_SCAN_1
-      else → STREAMING_1
-  if connected == 3 → CONNECTED_3
-  if connected == 2 → CONNECTED_2
-  if connected == 1 → CONNECTED_1
-  if scanning && has_last_scan_addr → FOUND
-  if scanning → SCANNING
-  else → IDLE
+Boot        → dark blue   (IDLE)
+Searching   → orange pulse (SCANNING)
+Found       → cyan flash   (FOUND)
+Connecting  → white pulse  (CONNECTING)
+Connected   → green solid  (CONNECTED_N)
+Streaming N → green pulse  (STREAMING_N)
+Streaming 3 → 🌈 RAINBOW   (STREAMING_3)
+Searching+  → yellow-green (MIXED_SCAN_N)
+Error       → red blink    (ERROR)
+Recovery    → orange-red   (RECOVERING)
 ```
-
-### Multi-device Example Sequence
-
-1. **Boot** → dark blue (IDLE)
-2. **Connect command for device 4** → orange pulse (SCANNING)
-3. **Found device 4** → white flash + cyan pulse (FOUND)
-4. **Connected** → bright green flash + green solid (CONNECTED_1)
-5. **Stream started** → bright green flash + green pulse 600 ms (STREAMING_1)
-6. **Connect command for device 5** → yellow-green pulse (MIXED_SCAN_1)
-   *(LED changes because scanning resumes while device 4 streams)*
-7. **Found device 5** → white flash
-8. **Device 5 connected + streaming** → green pulse 400 ms (STREAMING_2)
-9. **Connect command for device 6** → yellow-green pulse 400 ms (MIXED_SCAN_2)
-10. **All 3 streaming** → 🌈 **RAINBOW CYCLE** (STREAMING_3)
 
 ## Known Limitations
 
@@ -421,46 +401,19 @@ python scripts/scan-and-register-devices.py --register
 
 Full protocol doc: `docs/protocols/ble-device-discovery.md`
 
-## System Status Snapshot (2026-05-01)
+## ESP32 Multi-Device Pipeline Status
 
-### Current Versions
-- `@neiry/cli v1.3.0`
-- `@neiry/dashboard v2.0.0`
-- `@neiry/esp32-bridge v0.2.0`
-- `@neiry/esp32-firmware v0.3.0` (LED v2.0)
-- `@neiry/ble-core v0.2.0`
+The current state of the ESP32-C5 multi-device EEG relay (firmware + bridge),
+including fix timeline, validation results, open issues and reproduction
+recipes, is consolidated in:
+[`docs/research/esp32-multi-device-pipeline.md`](docs/research/esp32-multi-device-pipeline.md).
 
-### Verified Working
-| Component | Status | Details |
-|-----------|--------|---------|
-| 1-device streaming | ✅ Stable | 150+ sec, 2200+ packets, LSL `Neiry-8870` |
-| Bridge serial crash | ✅ Fixed | Graceful shutdown on `ECONNRESET` |
-| LED indication v2.0 | ✅ Active | 15 states + flash events + rainbow |
-| Binary protocol | ✅ Active | 112-byte packets, 4ch @ 250 Hz |
-| LSL export | ✅ Active | `Neiry-<id>` streams, 4ch @ 250 Hz |
-| Multi-device (2-3) | ⏳ Pending | Requires device 4 power-cycle |
-| 2M PHY / DLE | ❌ Reverted | Incompatible with Headband Pro |
+Quick view:
+- 1-device: stable @ 250 Hz over LSL.
+- 2-device: stable @ ~250 Hz per device.
+- 3-device: connects reliably; rate caps at ~95–125 Hz / device pending
+  conn-param-override stabilisation. See open issues in the consolidated note.
 
-### Active Branch
-`feat/esp32-multi-device` — latest: `4599aca`
-
-### Known Blockers
-- **Device 4** (`c0:33:3e:e4:e5:1c`, S/N 821654): stuck in phantom connected state after ESP32 reset. **Recovery:** power-cycle required.
-- **Device 6** (`d3:78:f1:2d:93:bd`, S/N 822273): battery status unknown. Check charge before testing.
-
-### LED Quick Reference
-```
-Boot        → dark blue   (IDLE)
-Searching   → orange pulse (SCANNING)
-Found       → cyan flash   (FOUND)
-Connecting  → white pulse  (CONNECTING)
-Connected   → green solid  (CONNECTED_N)
-Streaming 1 → green pulse  (STREAMING_1)
-Streaming 2 → green pulse  (STREAMING_2)
-Streaming 3 → 🌈 RAINBOW   (STREAMING_3)
-Searching+  → yellow-green (MIXED_SCAN_N)
-Error       → red blink    (ERROR)
-Recovery    → orange-red   (RECOVERING)
-```
+Active branch: `feat/esp32-multi-device`.
 
 ## Version

@@ -1,59 +1,122 @@
-# ESP32-C5 BLE Bridge LED Indication
+# ESP32-C5 BLE Bridge LED Indication (v2.0)
 
-This document defines onboard RGB LED behavior for `apps/esp32-firmware` on
-`ESP32-C5-DevKitC-1 v1.2` (GPIO27, WS2812-compatible).
+This document defines onboard RGB LED behaviour for `apps/esp32-firmware` on
+the `ESP32-C5-DevKitC-1 v1.2` (GPIO27, WS2812-compatible).
 
 ## Goals
 
-- Give immediate visual feedback without opening terminal logs
-- Keep night-lab brightness low (reduced luminance profile)
-- Map LED states to bridge lifecycle and diagnostic events
+- Give immediate visual feedback without opening terminal logs.
+- Keep night-lab brightness low (reduced luminance profile).
+- Map LED states to live multi-device session data, not a hard-coded sequence.
 
-## Brightness Profile
+## How it works
+
+The firmware calls `calculate_and_set_led_state()` every 50 ms. The state is
+derived from per-device session data:
+
+```
+connected = count(sessions where conn_handle != NONE)
+streaming = count(sessions where stream_enabled == true)
+scanning  = scan_active flag
+```
+
+There are no hard-coded transitions: any change in `connected` / `streaming`
+is reflected within one tick.
+
+## Brightness
 
 The firmware uses a low-brightness scale (RGB 0..255):
 
-- Idle/connectivity states: ~2..6
+- Idle / connectivity states: ~2..6
 - Active streaming pulse peak: 10
 - Error blink peak: 10
 
-This is intentionally dim compared to default development patterns.
+Global brightness is multiplied by `LED_BRIGHTNESS_SCALE_PERCENT` in
+`apps/esp32-firmware/main/app_main.c` (default `25`).
 
-Global brightness is additionally controlled by:
+## Base States
 
-- `LED_BRIGHTNESS_SCALE_PERCENT` in `apps/esp32-firmware/main/app_main.c`
-- Current default: `25` (%)
+| State | Color | Pattern | Meaning |
+|-------|-------|---------|---------|
+| IDLE | Dark blue | Solid dim | No sessions, waiting for commands |
+| SCANNING | Orange | Pulse 500 ms | Scanning for devices |
+| FOUND | Cyan | Fast pulse 150 ms | Device found, connecting now |
+| CONNECTING | White | Pulse 300 ms | BLE handshake in progress |
+| CONNECTED_1 | Green | Solid dim | 1 device connected, not streaming |
+| CONNECTED_2 | Green | Slow pulse 1 s | 2 devices connected, not streaming |
+| CONNECTED_3 | Green | Pulse 500 ms | 3 devices connected, not streaming |
+| STREAMING_1 | Green | Pulse 600 ms | 1 device streaming EEG |
+| STREAMING_2 | Green | Faster pulse 400 ms | 2 devices streaming EEG |
+| STREAMING_3 | Rainbow | Smooth cycle 2 s | All 3 devices streaming |
+| MIXED_SCAN_1 | Yellow-green | Pulse 600 ms | 1 streaming + scanning for more |
+| MIXED_SCAN_2 | Yellow-green | Pulse 400 ms | 2 streaming + scanning for more |
+| MIXED_CONN_1 | Amber | Pulse 600 ms | 1 streaming + 1 connected + scanning |
+| ERROR | Red | Fast blink 300 ms | Error (connect/stream failed) |
+| RECOVERING | Orange-red | Pulse 800 ms | Auto-reconnect in progress |
 
-## State Map
+## Flash Events (transient overrides)
 
-| Firmware state | LED pattern | RGB (approx) | Meaning |
-|---|---|---|---|
-| `waiting` | Solid blue | `(0,0,4)` | Firmware booted, waiting for commands |
-| `scanning` | Slow blink amber | `(6,3,0)` on/off | BLE scan in progress |
-| `found` | Short cyan blink burst | `(0,5,5)` burst | Headband advertisement detected |
-| `connected` | Solid green | `(0,6,0)` | BLE connected and GATT ready path active |
-| `streaming` | Soft green pulse | `(0,10,0)` / `(0,2,0)` | EEG stream running |
-| `error` | Red blink | `(10,0,0)` on/off | Recoverable error or timeout condition |
+| Event | Color | Duration | Trigger |
+|-------|-------|----------|---------|
+| FOUND | White flash | 200 ms | Device discovered in scan |
+| CONNECTED | Bright green flash | 300 ms | BLE connect successful |
+| STREAMING | Very bright green flash | 300 ms | EEG stream started |
+| DISCONNECTED | Red flash | 400 ms | Device disconnected |
+| ERROR | Bright red flash | 500 ms | Connect/stream failure |
+| RECOVERY | Orange flash | 400 ms | Auto-reconnect initiated |
 
-`diag.state` with `state: "error"` includes `reason` — the firmware sets it to one of:
+## State Machine Logic (summary)
 
-- `connect-failed` — GAP connect rejected (wrong/random address, out of range, bonding, etc.)
-- `connect-start-failed` — `ble_gap_connect` could not start
-- `startup-sequence-failed` — GATT startup writes failed before streaming
-- `stream-silence-timeout` — no EEG notifications for ~4s while stream was supposed to be on
+```
+calculate_and_set_led_state() every 50 ms:
+  connected = count(sessions with conn_handle != NONE)
+  streaming = count(sessions with stream_enabled == true)
 
-## Event Correlation
+  if streaming == 3                 -> STREAMING_3 (rainbow)
+  if streaming == 2:
+      if scanning -> MIXED_SCAN_2
+      else        -> STREAMING_2
+  if streaming == 1:
+      if connected > 1 -> MIXED_CONN_1
+      else if scanning -> MIXED_SCAN_1
+      else             -> STREAMING_1
+  if connected == 3 -> CONNECTED_3
+  if connected == 2 -> CONNECTED_2
+  if connected == 1 -> CONNECTED_1
+  if scanning && has_last_scan_addr -> FOUND
+  if scanning -> SCANNING
+  else        -> IDLE
+```
 
-LED changes are synchronized with diagnostic events emitted over serial JSONL:
+## Multi-device example sequence
 
-- `diag.state` reports state transitions (`waiting`, `scanning`, `found`, `connected`, `streaming`, `error`)
-- `diag.alert` indicates failures/timeouts
-- `diag.recovery` indicates automatic recovery actions
+1. Boot -> dark blue (IDLE)
+2. Connect command for device 4 -> orange pulse (SCANNING)
+3. Found device 4 -> white flash + cyan pulse (FOUND)
+4. Connected -> bright green flash + green solid (CONNECTED_1)
+5. Stream started -> bright green flash + green pulse 600 ms (STREAMING_1)
+6. Connect command for device 5 -> yellow-green pulse (MIXED_SCAN_1)
+7. Found device 5 -> white flash
+8. Device 5 connected + streaming -> green pulse 400 ms (STREAMING_2)
+9. Connect command for device 6 -> yellow-green pulse 400 ms (MIXED_SCAN_2)
+10. All 3 streaming -> rainbow cycle (STREAMING_3)
 
-Use LED for quick triage and JSONL events for root-cause analysis.
+## Event correlation
+
+LED changes are accompanied by structured JSONL events on the serial link:
+
+- `diag.state` — state transitions (`waiting`, `scanning`, `found`,
+  `connecting`, `connected`, `streaming`, `error`, `recovering`).
+- `diag.alert` — failures and timeouts (e.g.
+  `MTU_EXCHANGE_FAILED`, `STARTUP_SEQUENCE_FAILED`, `STREAM_SILENCE`).
+- `diag.recovery` — automatic recovery actions (e.g.
+  `connect-deferred-retry`, `conn-params-retry`).
+
+Use the LED for quick triage, the JSONL events for root-cause analysis.
 
 ## Notes
 
-- `found` is intentionally transient and returns to `scanning` if no connection follows.
-- If you need brighter output for daylight demos, tune RGB constants in
-  `apps/esp32-firmware/main/app_main.c` in `update_led_pattern()`.
+- `FOUND` is intentionally transient and returns to `SCANNING` if no
+  connection follows.
+- For brighter daylight demos, tune RGB constants in
+  `update_led_pattern()` in `apps/esp32-firmware/main/app_main.c`.
