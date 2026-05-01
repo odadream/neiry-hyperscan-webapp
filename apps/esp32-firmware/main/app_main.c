@@ -107,6 +107,22 @@ typedef struct {
 
 #define MAX_DEVICES 3
 
+/** Non-blocking stream.start handshake (was run_startup_sequence blocking delays). */
+typedef enum {
+    SETUP_IDLE = 0,
+    SETUP_STARTUP_ISSUING_PD,
+    SETUP_STARTUP_AWAIT_PD_CB,
+    SETUP_STARTUP_DELAY_PD,
+    SETUP_STARTUP_ISSUING_IDLE,
+    SETUP_STARTUP_AWAIT_IDLE_CB,
+    SETUP_STARTUP_DELAY_IDLE,
+    SETUP_STARTUP_ISSUING_SETTINGS,
+    SETUP_STARTUP_AWAIT_SETTINGS_CB,
+    SETUP_STARTUP_DELAY_SETTINGS,
+    SETUP_STARTUP_ISSUING_START,
+    SETUP_STARTUP_AWAIT_START_CB,
+} setup_state_t;
+
 typedef struct {
     bool in_use;
     char mac[32];
@@ -124,6 +140,8 @@ typedef struct {
     bool reconnect_pending;
     uint64_t reconnect_due_us;
     uint8_t conn_param_retries;
+    setup_state_t setup_state;
+    uint64_t setup_due_us;
 } device_session_t;
 
 static QueueHandle_t command_queue = NULL;
@@ -582,8 +600,49 @@ static void invalidate_scan_addr_cache(void) {
     memset(&last_scan_addr, 0, sizeof(last_scan_addr));
 }
 
+static bool setup_state_is_await_gatt_cb(setup_state_t s) {
+    return s == SETUP_STARTUP_AWAIT_PD_CB || s == SETUP_STARTUP_AWAIT_IDLE_CB || s == SETUP_STARTUP_AWAIT_SETTINGS_CB ||
+           s == SETUP_STARTUP_AWAIT_START_CB;
+}
+
 static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg) {
-    (void)conn_handle; (void)attr; (void)arg;
+    (void)attr; (void)arg;
+    device_session_t *session = find_session_by_conn(conn_handle);
+    if (session != NULL && error->status != 0 && setup_state_is_await_gatt_cb(session->setup_state)) {
+        emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
+        emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+        emit_error("WRITE_ERROR", "startup sequence write failed");
+        led_flash_event(FLASH_ERROR, 500);
+        session->setup_state = SETUP_IDLE;
+        return 0;
+    }
+    if (session != NULL && error->status == 0) {
+        uint64_t now = esp_timer_get_time();
+        switch (session->setup_state) {
+            case SETUP_STARTUP_AWAIT_PD_CB:
+                session->setup_state = SETUP_STARTUP_DELAY_PD;
+                session->setup_due_us = now + 1200000ULL;
+                return 0;
+            case SETUP_STARTUP_AWAIT_IDLE_CB:
+                session->setup_state = SETUP_STARTUP_DELAY_IDLE;
+                session->setup_due_us = now + 50000ULL;
+                return 0;
+            case SETUP_STARTUP_AWAIT_SETTINGS_CB:
+                session->setup_state = SETUP_STARTUP_DELAY_SETTINGS;
+                session->setup_due_us = now + 50000ULL;
+                return 0;
+            case SETUP_STARTUP_AWAIT_START_CB:
+                session->setup_state = SETUP_IDLE;
+                session->stream_enabled = true;
+                session->stream_started_us = now;
+                session->last_packet_us = 0;
+                emit_diag_recovery("startup-sequence", "completed");
+                led_flash_event(FLASH_STREAMING, 300);
+                return 0;
+            default:
+                break;
+        }
+    }
     if (error->status != 0) emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
     return 0;
 }
@@ -611,31 +670,88 @@ static void update_connection_params(uint16_t conn_handle) {
     if (rc != 0) emit_diag_alert_rc("CONN_PARAMS_UPDATE_FAILED", rc, "ble_gap_update_params");
 }
 
-static int run_startup_sequence(device_session_t *session) {
-    if (session == NULL || !session->services_ready || session->write_handle == 0) return -1;
-    emit_diag_command("startup-seq","power-down-pre");
-    int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, NULL);
-    if (rc != 0) {
-        emit_diag_alert_rc("STARTUP_WRITE_POWER_DOWN_RC", rc, "ble_gattc_write_flat");
-        return rc;
+/** Drive startup writes and inter-write delays (~1.35 s wall time, non-blocking for other sessions). */
+static void startup_fsm_tick(device_session_t *session, uint64_t now) {
+    if (session == NULL || !session->in_use || session->setup_state == SETUP_IDLE) return;
+    if (session->conn_handle == BLE_HS_CONN_HANDLE_NONE || !session->services_ready || session->write_handle == 0) {
+        session->setup_state = SETUP_IDLE;
+        return;
     }
-    vTaskDelay(pdMS_TO_TICKS(1200));
-    emit_diag_command("startup-seq","go-idle-pre");
-    rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_GO_IDLE, 1, gatt_write_done, NULL);
-    if (rc != 0) {
-        emit_diag_alert_rc("STARTUP_WRITE_GO_IDLE_RC", rc, "ble_gattc_write_flat");
-        return rc;
+    switch (session->setup_state) {
+        case SETUP_STARTUP_ISSUING_PD: {
+            emit_diag_command("startup-seq", "power-down-pre");
+            int rc =
+                ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, NULL);
+            if (rc != 0) {
+                emit_diag_alert_rc("STARTUP_WRITE_POWER_DOWN_RC", rc, "ble_gattc_write_flat");
+                emit_error("WRITE_ERROR", "startup sequence write failed");
+                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+                led_flash_event(FLASH_ERROR, 500);
+                session->setup_state = SETUP_IDLE;
+                return;
+            }
+            session->setup_state = SETUP_STARTUP_AWAIT_PD_CB;
+            break;
+        }
+        case SETUP_STARTUP_DELAY_PD:
+            if (now < session->setup_due_us) return;
+            session->setup_state = SETUP_STARTUP_ISSUING_IDLE;
+            /* fall through */
+        case SETUP_STARTUP_ISSUING_IDLE: {
+            emit_diag_command("startup-seq", "go-idle-pre");
+            int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_GO_IDLE, 1, gatt_write_done, NULL);
+            if (rc != 0) {
+                emit_diag_alert_rc("STARTUP_WRITE_GO_IDLE_RC", rc, "ble_gattc_write_flat");
+                emit_error("WRITE_ERROR", "startup sequence write failed");
+                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+                led_flash_event(FLASH_ERROR, 500);
+                session->setup_state = SETUP_IDLE;
+                return;
+            }
+            session->setup_state = SETUP_STARTUP_AWAIT_IDLE_CB;
+            break;
+        }
+        case SETUP_STARTUP_DELAY_IDLE:
+            if (now < session->setup_due_us) return;
+            session->setup_state = SETUP_STARTUP_ISSUING_SETTINGS;
+            /* fall through */
+        case SETUP_STARTUP_ISSUING_SETTINGS: {
+            emit_diag_command("startup-seq", "settings-pre");
+            int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, SETTINGS_PACKET,
+                                        sizeof(SETTINGS_PACKET), gatt_write_done, NULL);
+            if (rc != 0) {
+                emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
+                emit_error("WRITE_ERROR", "startup sequence write failed");
+                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+                led_flash_event(FLASH_ERROR, 500);
+                session->setup_state = SETUP_IDLE;
+                return;
+            }
+            session->setup_state = SETUP_STARTUP_AWAIT_SETTINGS_CB;
+            break;
+        }
+        case SETUP_STARTUP_DELAY_SETTINGS:
+            if (now < session->setup_due_us) return;
+            session->setup_state = SETUP_STARTUP_ISSUING_START;
+            /* fall through */
+        case SETUP_STARTUP_ISSUING_START: {
+            emit_diag_command("startup-seq", "start-signal-pre");
+            int rc =
+                ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_START_SIGNAL, 1, gatt_write_done, NULL);
+            if (rc != 0) {
+                emit_diag_alert_rc("STARTUP_WRITE_START_SIGNAL_RC", rc, "ble_gattc_write_flat");
+                emit_error("WRITE_ERROR", "startup sequence write failed");
+                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+                led_flash_event(FLASH_ERROR, 500);
+                session->setup_state = SETUP_IDLE;
+                return;
+            }
+            session->setup_state = SETUP_STARTUP_AWAIT_START_CB;
+            break;
+        }
+        default:
+            break;
     }
-    vTaskDelay(pdMS_TO_TICKS(50));
-    emit_diag_command("startup-seq","settings-pre");
-    rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, SETTINGS_PACKET, sizeof(SETTINGS_PACKET), gatt_write_done, NULL);
-    if (rc != 0) {
-        emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
-        return rc;
-    }
-    vTaskDelay(pdMS_TO_TICKS(50));
-    emit_diag_command("startup-seq","start-signal-pre");
-    return ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_START_SIGNAL, 1, gatt_write_done, NULL);
 }
 
 static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg) {
@@ -899,6 +1015,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->notify_cccd_handle = 0;
                 session->services_ready = false;
                 session->encrypted = false;
+                session->setup_state = SETUP_IDLE;
+                session->setup_due_us = 0;
                 remove_deferred_connect_target(session->mac);
                 emit_device_connected(session->mac);
                 led_flash_event(FLASH_CONNECTED, 300);
@@ -927,6 +1045,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 session->stream_enabled = false;
                 session->stream_started_us = 0;
+                session->setup_state = SETUP_IDLE;
+                session->setup_due_us = 0;
                 session->services_ready = false;
                 session->encrypted = false;
                 session->security_initiate_pending = false;
@@ -1179,6 +1299,8 @@ static void bridge_logic_task(void *arg) {
                     if (session != NULL) {
                         session->stream_enabled = false;
                         session->stream_started_us = 0;
+                        session->setup_state = SETUP_IDLE;
+                        session->setup_due_us = 0;
                         disconnect_current(session);
                     }
                     led_flash_event(FLASH_DISCONNECTED, 400);
@@ -1195,17 +1317,12 @@ static void bridge_logic_task(void *arg) {
                         emit_error("NOT_ENCRYPTED", "stream.start requested before pairing complete");
                         break;
                     }
-                    if (run_startup_sequence(session) != 0) {
-                        emit_error("WRITE_ERROR", "startup sequence write failed");
-                        emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                        led_flash_event(FLASH_ERROR, 500);
-                        break;
-                    }
-                    session->stream_enabled = true;
-                    session->stream_started_us = esp_timer_get_time();
+                    if (session->setup_state != SETUP_IDLE) break;
+                    session->stream_enabled = false;
+                    session->stream_started_us = 0;
                     session->last_packet_us = 0;
-                    emit_diag_recovery("startup-sequence", "completed");
-                    led_flash_event(FLASH_STREAMING, 300);
+                    session->setup_state = SETUP_STARTUP_ISSUING_PD;
+                    session->setup_due_us = esp_timer_get_time();
                     break;
                 }
                 case CMD_STREAM_STOP:
@@ -1214,6 +1331,8 @@ static void bridge_logic_task(void *arg) {
                     if (session != NULL) {
                         session->stream_enabled = false;
                         session->stream_started_us = 0;
+                        session->setup_state = SETUP_IDLE;
+                        session->setup_due_us = 0;
                     }
                     led_flash_event(FLASH_DISCONNECTED, 300);
                     break;
@@ -1238,9 +1357,12 @@ static void bridge_logic_task(void *arg) {
             }
         }
 
+        uint64_t now_sess = esp_timer_get_time();
         for (int i = 0; i < MAX_DEVICES; i++) {
             device_session_t *session = &sessions[i];
             if (!session->in_use) continue;
+
+            startup_fsm_tick(session, now_sess);
 
             if (session->security_initiate_pending && session->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
                 session->security_initiate_pending = false;
@@ -1250,17 +1372,15 @@ static void bridge_logic_task(void *arg) {
             }
 
             if (session->reconnect_pending && session->conn_handle == BLE_HS_CONN_HANDLE_NONE && session->mac[0] != '\0') {
-                uint64_t now = esp_timer_get_time();
-                if (now >= session->reconnect_due_us) {
+                if (now_sess >= session->reconnect_due_us) {
                     session->reconnect_pending = false;
                     start_connect(session->mac);
                 }
             }
 
             if (session->stream_enabled && session->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-                uint64_t now = esp_timer_get_time();
                 uint64_t reference_us = session->last_packet_us != 0 ? session->last_packet_us : session->stream_started_us;
-                if (reference_us != 0 && ((now - reference_us) / 1000) > 4000) {
+                if (reference_us != 0 && ((now_sess - reference_us) / 1000) > 4000) {
                     if (session->last_packet_us == 0) {
                         emit_diag_alert("STREAM_NO_FIRST_PACKET_TIMEOUT", "no first notification over 4s");
                     }
@@ -1268,6 +1388,8 @@ static void bridge_logic_task(void *arg) {
                     emit_diag_recovery("reconnect", "silence timeout");
                     session->stream_enabled = false;
                     session->stream_started_us = 0;
+                    session->setup_state = SETUP_IDLE;
+                    session->setup_due_us = 0;
                     led_flash_event(FLASH_ERROR, 500);
                     disconnect_current(session);
                 }
