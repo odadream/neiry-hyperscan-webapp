@@ -56,14 +56,49 @@ typedef enum {
     CMD_UNKNOWN
 } bridge_cmd_t;
 
+/* ===== LED State Machine v2.0 — Multi-device aware indication ===== */
+
 typedef enum {
-    LED_WAITING = 0,
-    LED_SCANNING = 1,
-    LED_FOUND = 2,
-    LED_CONNECTED = 3,
-    LED_STREAMING = 4,
-    LED_ERROR = 5
-} led_state_t;
+    SYS_IDLE = 0,
+    SYS_SCANNING,
+    SYS_FOUND,
+    SYS_CONNECTING,
+    SYS_CONNECTED_1,
+    SYS_CONNECTED_2,
+    SYS_CONNECTED_3,
+    SYS_STREAMING_1,
+    SYS_STREAMING_2,
+    SYS_STREAMING_3,
+    SYS_MIXED_SCAN_1,
+    SYS_MIXED_SCAN_2,
+    SYS_MIXED_CONN_1,
+    SYS_ERROR,
+    SYS_RECOVERING,
+    SYS_STATE_COUNT
+} sys_state_t;
+
+typedef enum {
+    FLASH_NONE = 0,
+    FLASH_FOUND,
+    FLASH_CONNECTED,
+    FLASH_STREAMING,
+    FLASH_DISCONNECTED,
+    FLASH_ERROR,
+    FLASH_RECOVERY,
+    FLASH_EVENT_COUNT
+} flash_event_t;
+
+typedef struct {
+    uint8_t r, g, b;
+    bool pulse;
+    uint16_t pulse_period_ms;
+} led_pattern_t;
+
+typedef struct {
+    flash_event_t event;
+    uint64_t started_us;
+    uint16_t duration_ms;
+} led_flash_t;
 
 typedef struct {
     bridge_cmd_t type;
@@ -107,9 +142,41 @@ static uint32_t alerts_count = 0;
 static uint32_t recoveries_count = 0;
 static led_strip_handle_t led_strip = NULL;
 static SemaphoreHandle_t serial_log_mutex = NULL;
-static led_state_t led_state = LED_WAITING;
-static uint64_t led_state_since_us = 0;
+static sys_state_t sys_state = SYS_IDLE;
+static uint64_t sys_state_since_us = 0;
+static led_flash_t current_flash = {FLASH_NONE, 0, 0};
+static uint32_t rainbow_phase = 0;
 static device_session_t sessions[MAX_DEVICES] = {0};
+
+/* Pattern lookup: base RGB, pulse enable, pulse period ms */
+static const led_pattern_t PATTERNS[SYS_STATE_COUNT] = {
+    [SYS_IDLE]         = {0,   4,  16,  false, 0},
+    [SYS_SCANNING]     = {24, 12,  0,   true,  500},
+    [SYS_FOUND]        = {0,  24,  24,  true,  150},
+    [SYS_CONNECTING]   = {16, 16,  16,  true,  300},
+    [SYS_CONNECTED_1]  = {0,  24,  0,   false, 0},
+    [SYS_CONNECTED_2]  = {0,  24,  0,   true,  1000},
+    [SYS_CONNECTED_3]  = {0,  24,  0,   true,  500},
+    [SYS_STREAMING_1]  = {0,  40,  0,   true,  600},
+    [SYS_STREAMING_2]  = {0,  40,  0,   true,  400},
+    [SYS_STREAMING_3]  = {0,  0,   0,   false, 0},   /* special: rainbow */
+    [SYS_MIXED_SCAN_1] = {32, 32,  0,   true,  600},
+    [SYS_MIXED_SCAN_2] = {24, 32,  0,   true,  400},
+    [SYS_MIXED_CONN_1] = {32, 24,  0,   true,  600},
+    [SYS_ERROR]        = {40, 0,   0,   true,  300},
+    [SYS_RECOVERING]   = {40, 20,  0,   true,  800},
+};
+
+/* Flash patterns: bright RGB for transient events */
+static const led_pattern_t FLASH_PATTERNS[FLASH_EVENT_COUNT] = {
+    [FLASH_NONE]         = {0,  0,  0},
+    [FLASH_FOUND]        = {24, 24, 24},
+    [FLASH_CONNECTED]    = {0,  64, 0},
+    [FLASH_STREAMING]    = {0,  80, 0},
+    [FLASH_DISCONNECTED] = {64, 0,  0},
+    [FLASH_ERROR]        = {80, 0,  0},
+    [FLASH_RECOVERY]     = {64, 32, 0},
+};
 
 static const char *KNOWN_MACS[] = {
     "c0:33:3e:e4:e5:1c",
@@ -262,54 +329,139 @@ static void led_apply_rgb(uint8_t r, uint8_t g, uint8_t b) {
     (void)led_strip_refresh(led_strip);
 }
 
-static void set_led_state(led_state_t state, const char *reason) {
-    led_state = state;
-    led_state_since_us = esp_timer_get_time();
+static const char *sys_state_name(sys_state_t state) {
     switch (state) {
-        case LED_WAITING: emit_diag_state("waiting", reason); break;
-        case LED_SCANNING: emit_diag_state("scanning", reason); break;
-        case LED_FOUND: emit_diag_state("found", reason); break;
-        case LED_CONNECTED: emit_diag_state("connected", reason); break;
-        case LED_STREAMING: emit_diag_state("streaming", reason); break;
-        case LED_ERROR: emit_diag_state("error", reason); break;
-        default: break;
+        case SYS_IDLE: return "idle";
+        case SYS_SCANNING: return "scanning";
+        case SYS_FOUND: return "found";
+        case SYS_CONNECTING: return "connecting";
+        case SYS_CONNECTED_1: return "connected-1";
+        case SYS_CONNECTED_2: return "connected-2";
+        case SYS_CONNECTED_3: return "connected-3";
+        case SYS_STREAMING_1: return "streaming-1";
+        case SYS_STREAMING_2: return "streaming-2";
+        case SYS_STREAMING_3: return "streaming-3";
+        case SYS_MIXED_SCAN_1: return "mixed-scan-1";
+        case SYS_MIXED_SCAN_2: return "mixed-scan-2";
+        case SYS_MIXED_CONN_1: return "mixed-conn-1";
+        case SYS_ERROR: return "error";
+        case SYS_RECOVERING: return "recovering";
+        default: return "unknown";
+    }
+}
+
+/* Trigger a brief flash event (overrides base pattern for duration_ms) */
+static void led_flash_event(flash_event_t event, uint16_t duration_ms) {
+    if (event >= FLASH_EVENT_COUNT || event == FLASH_NONE) return;
+    current_flash.event = event;
+    current_flash.started_us = esp_timer_get_time();
+    current_flash.duration_ms = duration_ms;
+}
+
+/* Rainbow color for STREAMING_3 — phase 0..255 */
+static void get_rainbow_color(uint8_t phase, uint8_t *r, uint8_t *g, uint8_t *b) {
+    uint8_t pos = phase % 85;
+    uint8_t inv = 84 - pos;
+    if (phase < 85) {
+        *r = (uint8_t)((inv * 48) / 84);
+        *g = (uint8_t)((pos * 48) / 84);
+        *b = 0;
+    } else if (phase < 170) {
+        *r = 0;
+        *g = (uint8_t)((inv * 48) / 84);
+        *b = (uint8_t)((pos * 48) / 84);
+    } else {
+        *r = (uint8_t)((pos * 48) / 84);
+        *g = 0;
+        *b = (uint8_t)((inv * 48) / 84);
+    }
+}
+
+/* Square-wave pulse intensity: returns 32..255 */
+static uint8_t pulse_intensity(uint16_t period_ms, uint64_t elapsed_ms) {
+    uint32_t half = period_ms / 2;
+    uint32_t phase = (uint32_t)(elapsed_ms % period_ms);
+    if (phase < half) {
+        return (uint8_t)(32 + (223U * phase) / half);
+    } else {
+        return (uint8_t)(32 + (223U * (period_ms - phase)) / half);
+    }
+}
+
+/* Auto-calculate system state from session + scan status */
+static void calculate_and_set_led_state(void) {
+    int connected = 0;
+    int streaming = 0;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (!sessions[i].in_use) continue;
+        if (sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+            connected++;
+            if (sessions[i].stream_enabled) streaming++;
+        }
+    }
+
+    sys_state_t new_state = SYS_IDLE;
+    if (streaming >= 3) {
+        new_state = SYS_STREAMING_3;
+    } else if (streaming == 2) {
+        new_state = scanning ? SYS_MIXED_SCAN_2 : SYS_STREAMING_2;
+    } else if (streaming == 1) {
+        if (connected > streaming) {
+            new_state = scanning ? SYS_MIXED_CONN_1 : SYS_MIXED_CONN_1;
+        } else {
+            new_state = scanning ? SYS_MIXED_SCAN_1 : SYS_STREAMING_1;
+        }
+    } else if (connected >= 3) {
+        new_state = SYS_CONNECTED_3;
+    } else if (connected == 2) {
+        new_state = SYS_CONNECTED_2;
+    } else if (connected == 1) {
+        new_state = SYS_CONNECTED_1;
+    } else if (scanning && has_last_scan_addr) {
+        new_state = SYS_FOUND;
+    } else if (scanning) {
+        new_state = SYS_SCANNING;
+    } else {
+        new_state = SYS_IDLE;
+    }
+
+    if (new_state != sys_state) {
+        sys_state = new_state;
+        sys_state_since_us = esp_timer_get_time();
+        emit_diag_state(sys_state_name(new_state), "auto-calc");
     }
 }
 
 static void update_led_pattern(void) {
+    if (led_strip == NULL) return;
     uint64_t now = esp_timer_get_time();
-    uint64_t elapsed_ms = (now - led_state_since_us) / 1000;
-    switch (led_state) {
-        case LED_WAITING:
-            led_apply_rgb(0, 0, 16);
-            break;
-        case LED_SCANNING:
-            if ((elapsed_ms / 250) % 2 == 0) led_apply_rgb(24, 12, 0);
-            else led_apply_rgb(0, 0, 0);
-            break;
-        case LED_FOUND:
-            if (elapsed_ms < 900) {
-                if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 20, 20);
-                else led_apply_rgb(0, 0, 0);
-            } else {
-                set_led_state(LED_SCANNING, "resume-scan");
-            }
-            break;
-        case LED_CONNECTED:
-            led_apply_rgb(0, 24, 0);
-            break;
-        case LED_STREAMING:
-            if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 40, 0);
-            else led_apply_rgb(0, 8, 0);
-            break;
-        case LED_ERROR:
-            if ((elapsed_ms / 150) % 2 == 0) led_apply_rgb(40, 0, 0);
-            else led_apply_rgb(0, 0, 0);
-            break;
-        default:
-            led_apply_rgb(0, 0, 0);
-            break;
+
+    /* Flash event takes priority */
+    if (current_flash.event != FLASH_NONE) {
+        uint64_t flash_elapsed_ms = (now - current_flash.started_us) / 1000;
+        if (flash_elapsed_ms < current_flash.duration_ms) {
+            const led_pattern_t *fp = &FLASH_PATTERNS[current_flash.event];
+            led_apply_rgb(fp->r, fp->g, fp->b);
+            return;
+        }
+        current_flash.event = FLASH_NONE;
     }
+
+    const led_pattern_t *p = &PATTERNS[sys_state];
+    uint8_t r = p->r, g = p->g, b = p->b;
+
+    if (sys_state == SYS_STREAMING_3) {
+        rainbow_phase = (rainbow_phase + 2) & 0xFF;
+        get_rainbow_color((uint8_t)rainbow_phase, &r, &g, &b);
+    } else if (p->pulse && p->pulse_period_ms > 0) {
+        uint64_t elapsed_ms = (now - sys_state_since_us) / 1000;
+        uint8_t intensity = pulse_intensity(p->pulse_period_ms, elapsed_ms);
+        r = (uint8_t)((p->r * intensity) / 255);
+        g = (uint8_t)((p->g * intensity) / 255);
+        b = (uint8_t)((p->b * intensity) / 255);
+    }
+
+    led_apply_rgb(r, g, b);
 }
 
 static int32_t parse_int24_le(const uint8_t *p) {
@@ -653,7 +805,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 format_mac_from_ble_addr(&event->disc.addr, last_scan_mac, sizeof(last_scan_mac));
                 last_scan_addr = event->disc.addr;
                 has_last_scan_addr = true;
-                set_led_state(LED_FOUND, "scan-result");
+                led_flash_event(FLASH_FOUND, 200);
                 for (int i = 0; i < MAX_DEVICES; i++) {
                     if (deferred_connect_targets[i][0] != '\0' && strcmp(last_scan_mac, deferred_connect_targets[i]) == 0) {
                         char mac_copy[32];
@@ -698,7 +850,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->encrypted = false;
                 remove_deferred_connect_target(session->mac);
                 emit_device_connected(session->mac);
-                set_led_state(LED_CONNECTED, "ble-connected");
+                led_flash_event(FLASH_CONNECTED, 300);
                 emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"connect-params\",\"reason\":\"initial\",\"itvl\":%u,\"latency\":%u,\"timeout\":%u}}\n",
                                  esp_timer_get_time(),
                                  (unsigned)desc.conn_itvl,
@@ -711,7 +863,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 invalidate_scan_addr_cache();
                 emit_diag_alert_rc("CONNECT_FAILED", event->connect.status, "gap connect");
                 emit_error("CONNECT_FAILED", "BLE connect failed");
-                set_led_state(LED_ERROR, "connect-failed");
+                led_flash_event(FLASH_ERROR, 500);
             }
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
@@ -731,7 +883,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             }
             invalidate_scan_addr_cache();
             emit_diag_recovery("auto-reconnect", "disconnect");
-            set_led_state(LED_WAITING, "disconnected");
+            led_flash_event(FLASH_DISCONNECTED, 400);
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
             if (event->conn_update.status == 0) {
@@ -827,7 +979,7 @@ static void start_scan(void) {
     int rc = ble_gap_disc(own_addr_type, BLE_HS_FOREVER, &params, gap_event_handler, NULL);
     if (rc != 0) { emit_error("SCAN_START_FAILED", "ble_gap_disc failed"); return; }
     scanning = true;
-    set_led_state(LED_SCANNING, "scan-start");
+    /* scanning state auto-detected */
 }
 
 static void start_connect(const char *mac) {
@@ -858,7 +1010,7 @@ static void start_connect(const char *mac) {
             }
             emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
             emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
-            set_led_state(LED_ERROR, "connect-start-failed");
+            led_flash_event(FLASH_ERROR, 500);
         }
         return;
     }
@@ -967,7 +1119,7 @@ static void bridge_logic_task(void *arg) {
                         session->stream_started_us = 0;
                         disconnect_current(session);
                     }
-                    set_led_state(LED_WAITING, "device-disconnect");
+                    led_flash_event(FLASH_DISCONNECTED, 400);
                     break;
                 }
                 case CMD_STREAM_START:
@@ -984,14 +1136,14 @@ static void bridge_logic_task(void *arg) {
                     if (run_startup_sequence(session) != 0) {
                         emit_error("WRITE_ERROR", "startup sequence write failed");
                         emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                        set_led_state(LED_ERROR, "startup-sequence-failed");
+                        led_flash_event(FLASH_ERROR, 500);
                         break;
                     }
                     session->stream_enabled = true;
                     session->stream_started_us = esp_timer_get_time();
                     session->last_packet_us = 0;
                     emit_diag_recovery("startup-sequence", "completed");
-                    set_led_state(LED_STREAMING, "stream-started");
+                    led_flash_event(FLASH_STREAMING, 300);
                     break;
                 }
                 case CMD_STREAM_STOP:
@@ -1001,7 +1153,7 @@ static void bridge_logic_task(void *arg) {
                         session->stream_enabled = false;
                         session->stream_started_us = 0;
                     }
-                    set_led_state(LED_CONNECTED, "stream-stopped");
+                    led_flash_event(FLASH_DISCONNECTED, 300);
                     break;
                 }
                 case CMD_PING: emit_pong_event(); break;
@@ -1054,11 +1206,12 @@ static void bridge_logic_task(void *arg) {
                     emit_diag_recovery("reconnect", "silence timeout");
                     session->stream_enabled = false;
                     session->stream_started_us = 0;
-                    set_led_state(LED_ERROR, "stream-silence-timeout");
+                    led_flash_event(FLASH_ERROR, 500);
                     disconnect_current(session);
                 }
             }
         }
+        calculate_and_set_led_state();
         update_led_pattern();
         if ((esp_timer_get_time() % 5000000ULL) < 100000ULL) emit_diag_tick();
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -1127,7 +1280,7 @@ void app_main(void) {
     if (led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip) != ESP_OK) {
         ESP_LOGW(TAG, "RGB LED init failed");
     } else {
-        set_led_state(LED_WAITING, "boot");
+        /* idle state auto-detected after boot */
     }
 
     emit_ready_event();
