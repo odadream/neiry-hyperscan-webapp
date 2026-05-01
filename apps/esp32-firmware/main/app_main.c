@@ -131,6 +131,7 @@ static bool ble_ready = false;
 static bool scanning = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
 static ble_addr_t pending_connect_addr = {0};
+static bool connect_inflight = false;
 static ble_addr_t last_scan_addr = {0};
 static char last_scan_mac[18] = {0};
 static bool has_last_scan_addr = false;
@@ -138,6 +139,7 @@ static bool has_last_scan_addr = false;
 static char deferred_connect_targets[MAX_DEVICES][32] = {{0}};
 static uint32_t sequence = 0;
 static bool binary_stream_enabled = false;
+static bool stream_json_truncated_reported = false;
 static uint32_t alerts_count = 0;
 static uint32_t recoveries_count = 0;
 static led_strip_handle_t led_strip = NULL;
@@ -177,20 +179,6 @@ static const led_pattern_t FLASH_PATTERNS[FLASH_EVENT_COUNT] = {
     [FLASH_ERROR]        = {80, 0,  0},
     [FLASH_RECOVERY]     = {64, 32, 0},
 };
-
-static const char *KNOWN_MACS[] = {
-    "c0:33:3e:e4:e5:1c",
-    "fc:e3:27:df:34:61",
-    "c1:ce:e2:e5:3b:a8",
-    "c3:d3:02:0e:6a:a8",
-};
-
-static bool is_known_mac(const char *mac) {
-    for (size_t i = 0; i < sizeof(KNOWN_MACS) / sizeof(KNOWN_MACS[0]); i++) {
-        if (strcmp(KNOWN_MACS[i], mac) == 0) return true;
-    }
-    return false;
-}
 
 static device_session_t *find_session_by_conn(uint16_t conn_handle) {
     for (int i = 0; i < MAX_DEVICES; i++) {
@@ -401,7 +389,7 @@ static void calculate_and_set_led_state(void) {
     }
 
     sys_state_t new_state = SYS_IDLE;
-    bool connecting = (pending_connect_addr.type != 0);
+    bool connecting = connect_inflight;
 
     if (streaming >= 3) {
         new_state = SYS_STREAMING_3;
@@ -478,17 +466,37 @@ static void emit_stream_packet_json(const char *mac, uint32_t seq, const int32_t
     char buf[768];
     char *p = buf;
     int remaining = sizeof(buf);
-    int n = snprintf(p, remaining, "{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), mac, seq);
-    p += n; remaining -= n;
+    bool truncated = false;
+
+#define APPEND_JSON_CHUNK(...)                                                                     \
+    do {                                                                                           \
+        int n = snprintf(p, remaining, __VA_ARGS__);                                               \
+        if (n < 0) {                                                                               \
+            truncated = true;                                                                      \
+        } else if (n >= remaining) {                                                               \
+            p += remaining > 0 ? (remaining - 1) : 0;                                              \
+            remaining = 1;                                                                         \
+            truncated = true;                                                                      \
+        } else {                                                                                   \
+            p += n;                                                                                \
+            remaining -= n;                                                                        \
+        }                                                                                          \
+    } while (0)
+
+    APPEND_JSON_CHUNK("{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), mac, seq);
     for (int i = 0; i < frame_count; i++) {
-        n = snprintf(p, remaining, "%s[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
+        APPEND_JSON_CHUNK("%s[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
             i > 0 ? "," : "",
             frames[i * 4 + 0], frames[i * 4 + 1], frames[i * 4 + 2], frames[i * 4 + 3]);
-        p += n; remaining -= n;
     }
-    n = snprintf(p, remaining, "]}}\n");
-    p += n; remaining -= n;
-    (void)remaining;
+    APPEND_JSON_CHUNK("]}}\n");
+
+#undef APPEND_JSON_CHUNK
+
+    if (truncated && !stream_json_truncated_reported) {
+        stream_json_truncated_reported = true;
+        emit_diag_alert("STREAM_JSON_TRUNCATED", "stream packet json was truncated");
+    }
     emit_serial_json("%s", buf);
 }
 
@@ -790,6 +798,38 @@ static void stop_scan(void) {
 
 static void start_connect(const char *mac);
 
+/** Emit at most one scan.result per second per MAC (3 slots; evict LRU). */
+static bool scan_result_rate_allow_emit(const char *mac, uint64_t now) {
+    typedef struct {
+        char mac[18];
+        uint64_t last_emit_us;
+    } scan_rate_slot_t;
+    static scan_rate_slot_t slots[MAX_DEVICES];
+    int empty = -1;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (slots[i].mac[0] == '\0') {
+            if (empty < 0) empty = i;
+            continue;
+        }
+        if (strcmp(slots[i].mac, mac) == 0) {
+            if ((now - slots[i].last_emit_us) < 1000000ULL) return false;
+            slots[i].last_emit_us = now;
+            return true;
+        }
+    }
+    int idx = empty;
+    if (idx < 0) {
+        idx = 0;
+        for (int i = 1; i < MAX_DEVICES; i++) {
+            if (slots[i].last_emit_us < slots[idx].last_emit_us) idx = i;
+        }
+    }
+    strncpy(slots[idx].mac, mac, sizeof(slots[idx].mac) - 1);
+    slots[idx].mac[sizeof(slots[idx].mac) - 1] = '\0';
+    slots[idx].last_emit_us = now;
+    return true;
+}
+
 static int gap_event_handler(struct ble_gap_event *event, void *arg) {
     (void)arg;
     device_session_t *session = NULL;
@@ -805,10 +845,16 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 name[len] = '\0';
             }
             if (name[0] != '\0' && strstr(name, "Headband") != NULL) {
-                emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
-                format_mac_from_ble_addr(&event->disc.addr, last_scan_mac, sizeof(last_scan_mac));
+                char discovered_mac[18] = {0};
+                format_mac_from_ble_addr(&event->disc.addr, discovered_mac, sizeof(discovered_mac));
+                strncpy(last_scan_mac, discovered_mac, sizeof(last_scan_mac) - 1);
+                last_scan_mac[sizeof(last_scan_mac) - 1] = '\0';
                 last_scan_addr = event->disc.addr;
                 has_last_scan_addr = true;
+                uint64_t now_adv = esp_timer_get_time();
+                if (scan_result_rate_allow_emit(discovered_mac, now_adv)) {
+                    emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
+                }
                 led_flash_event(FLASH_FOUND, 200);
                 for (int i = 0; i < MAX_DEVICES; i++) {
                     if (deferred_connect_targets[i][0] != '\0' && strcmp(last_scan_mac, deferred_connect_targets[i]) == 0) {
@@ -832,6 +878,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             scanning = false;
             return 0;
         case BLE_GAP_EVENT_CONNECT:
+            connect_inflight = false;
             if (event->connect.status == 0) {
                 struct ble_gap_conn_desc desc;
                 char mac[32] = {0};
@@ -873,6 +920,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             }
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
+            connect_inflight = false;
             emit_diag_alert_rc("DISCONNECT_REASON", (int)event->disconnect.reason, "gap disconnect");
             session = find_session_by_conn(event->disconnect.conn.conn_handle);
             if (session != NULL) {
@@ -974,6 +1022,9 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
 static void start_scan(void) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
     int cancel_rc = ble_gap_conn_cancel();
+    if (cancel_rc == 0) {
+        connect_inflight = false;
+    }
     if (cancel_rc != 0 && cancel_rc != BLE_HS_EALREADY) {
         emit_diag_alert_rc("CONNECT_CANCEL_FAILED", cancel_rc, "ble_gap_conn_cancel");
     }
@@ -1000,6 +1051,7 @@ static void start_connect(const char *mac) {
         return;
     }
     stop_scan();
+    connect_inflight = false;
     device_session_t *session = find_session_by_mac(mac);
     if (session != NULL) session->reconnect_pending = false;
     if (has_last_scan_addr && strcmp(last_scan_mac, mac) == 0) {
@@ -1018,6 +1070,8 @@ static void start_connect(const char *mac) {
             emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
             emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
             led_flash_event(FLASH_ERROR, 500);
+        } else {
+            connect_inflight = true;
         }
         return;
     }
@@ -1093,6 +1147,7 @@ static void command_rx_task(void *arg) {
 static void bridge_logic_task(void *arg) {
     (void)arg;
     bridge_message_t msg = {0};
+    static uint64_t next_diag_tick_us = 0;
     while (true) {
         if (xQueueReceive(command_queue, &msg, pdMS_TO_TICKS(200)) == pdTRUE) {
             switch (msg.type) {
@@ -1220,7 +1275,13 @@ static void bridge_logic_task(void *arg) {
         }
         calculate_and_set_led_state();
         update_led_pattern();
-        if ((esp_timer_get_time() % 5000000ULL) < 100000ULL) emit_diag_tick();
+        {
+            uint64_t now = esp_timer_get_time();
+            if (now >= next_diag_tick_us) {
+                emit_diag_tick();
+                next_diag_tick_us = now + 5000000ULL;
+            }
+        }
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 }
