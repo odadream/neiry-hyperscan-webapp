@@ -705,6 +705,9 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                                  (unsigned)desc.conn_latency,
                                  (unsigned)desc.supervision_timeout);
                 update_connection_params(session->conn_handle);
+                /* Request 2M PHY for this connection (fallback to 1M if peripheral rejects) */
+                int rc_phy_conn = ble_gap_set_prefered_le_phy(session->conn_handle, BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK, 0);
+                if (rc_phy_conn != 0) emit_diag_alert_rc("PHY_CONN_FAILED", rc_phy_conn, "ble_gap_set_preferred_le_phy");
                 int rc = ble_gattc_disc_svc_by_uuid(session->conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
             } else {
@@ -763,6 +766,22 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             emit_diag_recovery("repeat-pairing", "old bond deleted, retrying");
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
+        case BLE_GAP_EVENT_PHY_UPDATE_COMPLETE:
+            if (event->phy_updated.status == 0) {
+                emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"phy-updated\",\"tx_phy\":%u,\"rx_phy\":%u}}\n",
+                                 esp_timer_get_time(),
+                                 (unsigned)event->phy_updated.tx_phy,
+                                 (unsigned)event->phy_updated.rx_phy);
+            } else {
+                emit_diag_alert_rc("PHY_UPDATE_FAILED", event->phy_updated.status, "gap phy update");
+            }
+            return 0;
+        case BLE_GAP_EVENT_DATA_LEN_CHG:
+            emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"data-len-changed\",\"max_tx_octets\":%u,\"max_tx_time\":%u}}\n",
+                             esp_timer_get_time(),
+                             (unsigned)event->data_len_chg.max_tx_octets,
+                             (unsigned)event->data_len_chg.max_tx_time);
+            return 0;
         case BLE_GAP_EVENT_ENC_CHANGE:
             session = find_session_by_conn(event->enc_change.conn_handle);
             if (session == NULL) return 0;
@@ -1108,6 +1127,12 @@ void app_main(void) {
     ble_store_config_init();
     ble_svc_gap_init();
     ble_svc_gatt_init();
+    /* Prefer 2M PHY for higher throughput; peripheral negotiates fallback if unsupported */
+    int rc_phy = ble_gap_set_prefered_default_le_phy(BLE_GAP_LE_PHY_2M_MASK, BLE_GAP_LE_PHY_2M_MASK);
+    if (rc_phy != 0) emit_diag_alert_rc("PHY_DEFAULT_FAILED", rc_phy, "ble_gap_set_preferred_default_le_phy");
+    /* Maximize data length for new connections (BLE 4.2+) */
+    int rc_dle = ble_gap_write_sugg_def_data_len(251, 2120);
+    if (rc_dle != 0) emit_diag_alert_rc("DLE_DEFAULT_FAILED", rc_dle, "ble_gap_write_sugg_def_data_len");
     nimble_port_freertos_init(host_task);
 
     led_strip_config_t strip_config = {

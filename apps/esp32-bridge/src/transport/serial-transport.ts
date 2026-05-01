@@ -212,7 +212,16 @@ export class SerialTransport {
       const event = JSON.parse(trimmed) as BridgeEvent;
       this.emitter.emit('event', event);
     } catch {
-      this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
+      // Detect binary corruption: lines that contain null bytes or many control chars
+      // are likely interleaved binary packet fragments, not genuine JSON errors.
+      const nullBytes = (trimmed.match(/\0/g) ?? []).length;
+      const controlChars = (trimmed.match(/[\x00-\x08\x0b-\x0c\x0e-\x1f]/g) ?? []).length;
+      const isBinaryCorruption = nullBytes > 0 || controlChars > trimmed.length * 0.1;
+      if (isBinaryCorruption) {
+        this.emitter.emit('rawLine', `[binary-resync] ${trimmed.slice(0, 80)}`);
+      } else {
+        this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
+      }
     }
   }
 

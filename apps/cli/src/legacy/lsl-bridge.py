@@ -24,7 +24,7 @@ class LSLBridge:
             if device_id in self.outlets:
                 return
                 
-            stream_name = f"Neiry-{device_name}"
+            stream_name = device_name
             info = pylsl.StreamInfo(
                 stream_name,
                 "EEG",

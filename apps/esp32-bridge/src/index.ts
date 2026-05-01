@@ -53,8 +53,8 @@ async function main(): Promise<void> {
   }
 
   const serial = new SerialTransport(config.serialPath, config.baudRate);
-  const gateway = new GatewayClient(config.gatewayUrl);
-  gateway.connect();
+  const gateway = config.gatewayUrl ? new GatewayClient(config.gatewayUrl) : null;
+  gateway?.connect();
 
   serial.on('event', (event) => {
     handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter).catch((error: unknown) => {
@@ -75,7 +75,7 @@ async function main(): Promise<void> {
   logger.info('Serial connected', {
     serialPath: config.serialPath,
     baudRate: config.baudRate,
-    gatewayUrl: config.gatewayUrl,
+    gatewayUrl: config.gatewayUrl || '(disabled)',
   });
 
   await waitForBridgeReady(serial, manager, logger);
@@ -115,7 +115,7 @@ async function main(): Promise<void> {
     clearInterval(timeoutCheckTimer);
     controlServer.close();
     await softStopBridge(serial, manager, logger);
-    gateway.close();
+    gateway?.close();
     autoRunner.stop();
     lslExporter.destroyAll();
     await serial.close();
@@ -216,13 +216,13 @@ async function handleEvent(
   event: BridgeEvent,
   manager: HeadbandSessionManager,
   monitor: HealthMonitor,
-  gateway: GatewayClient,
+  gateway: GatewayClient | null,
   serial: SerialTransport,
   logger: Logger,
   reporter: DiagnosticsReporter,
   lslExporter: LSLExporter,
 ): Promise<void> {
-  gateway.sendEvent(event);
+  gateway?.sendEvent(event);
   await reporter.onEvent(event);
   if (event.type === 'bridge.ready') {
     logger.info('Bridge ready');

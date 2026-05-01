@@ -14,7 +14,8 @@ export interface BridgeConfig {
 export function loadConfig(): BridgeConfig {
   const serialPath = process.env.ESP32_SERIAL_PATH ?? 'COM4';
   const baudRate = Number(process.env.ESP32_BAUD_RATE ?? 921600);
-  const gatewayUrl = process.env.ESP32_GATEWAY_URL ?? 'ws://127.0.0.1:8081';
+  const gatewayUrlEnv = process.env.ESP32_GATEWAY_URL ?? 'ws://127.0.0.1:8081';
+  const gatewayUrl = gatewayUrlEnv === '' || gatewayUrlEnv === 'none' ? '' : gatewayUrlEnv;
   const scanIntervalMs = Number(process.env.ESP32_SCAN_INTERVAL_MS ?? 10_000);
   const scanWindowMs = Number(process.env.ESP32_SCAN_WINDOW_MS ?? 6_000);
   const maxDevices = Number(process.env.ESP32_MAX_DEVICES ?? 3);
