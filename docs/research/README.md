@@ -13,8 +13,15 @@ Older handoffs that have been folded into a current document live under [archive
 
 Historical handoffs and audits superseded by the current notes. Kept for traceability of decisions and root-cause analyses.
 
+### ESP32 multi-device handoffs
+
 - [archive/esp32-multi-device-audit-2026-04-29.md](archive/esp32-multi-device-audit-2026-04-29.md) — original multi-device readiness audit (NimBLE limits, single-device global state, optimisation roadmap).
 - [archive/esp32-multi-device-handoff-2026-04-30.md](archive/esp32-multi-device-handoff-2026-04-30.md) — handoff after P0.2 + P1.3 (binary protocol, 3-device validation).
 - [archive/esp32-multi-device-relay-update-2026-04-30.md](archive/esp32-multi-device-relay-update-2026-04-30.md) — P0 connection-interval execution log and binary checksum blocker.
 - [archive/esp32-conn-param-override-fix-2026-04-30.md](archive/esp32-conn-param-override-fix-2026-04-30.md) — root-cause analysis of the peripheral conn-param override + retry implementation.
 - [archive/retrospective-esp32-bridge-fixes-2026-05-01.md](archive/retrospective-esp32-bridge-fixes-2026-05-01.md) — bridge multi-device fixes (parser infinite loop, DTR/RTS, multi-connect scheduling).
+
+### System-wide snapshots
+
+- [archive/status-report-2026-04-25.md](archive/status-report-2026-04-25.md) — system status report from the `restructure/monorepo` era (CLI v1.1.0).
+- [archive/device-diagnostics-2026-04-25.md](archive/device-diagnostics-2026-04-25.md) — Capsule SDK vs custom BLE validation across 4 Headband Pro units.
