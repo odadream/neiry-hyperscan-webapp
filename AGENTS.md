@@ -260,6 +260,78 @@ User asks to flash/update ESP
 - **Headband stuck after ESP32 reset:** If a headset was streaming when ESP32 resets, it may remain in a phantom "connected" state (LED solid green, no advertisements, no services). **Recovery:** power-cycle the headset (long press ~5s to turn off, short press ~2s to turn on). Pairing mode is NOT required if bonding keys are intact on the ESP32 side.
 - **Bridge crash on serial disconnect:** Prior to 2026-05-01, `ERR_STREAM_DESTROYED` would crash the bridge when the TCP/serial connection dropped. Fixed: `send()` now checks `socket.destroyed`/`port.isOpen`, and timers catch send rejections.
 
+## ESP32-C5 LED Indication v2.0 (2026-05-01)
+
+The ESP32-C5 devkit has an on-board RGB LED (WS2812) controlled by the firmware. LED state is **auto-calculated every 50 ms** from live session data — no hardcoded state transitions.
+
+### Base States (what the system is doing)
+
+| State | Color | Pattern | Meaning |
+|-------|-------|---------|---------|
+| **IDLE** | Dark blue | Solid dim | No sessions, waiting for commands |
+| **SCANNING** | Orange | Pulse 500 ms | Scanning for devices |
+| **FOUND** | Cyan | Fast pulse 150 ms | Device found, connecting now |
+| **CONNECTING** | White | Pulse 300 ms | BLE handshake in progress |
+| **CONNECTED_1** | Green | Solid dim | 1 device connected, not streaming |
+| **CONNECTED_2** | Green | Slow pulse 1 s | 2 devices connected, not streaming |
+| **CONNECTED_3** | Green | Pulse 500 ms | 3 devices connected, not streaming |
+| **STREAMING_1** | Green | Pulse 600 ms | **1 device streaming EEG** |
+| **STREAMING_2** | Green | Faster pulse 400 ms | **2 devices streaming EEG** |
+| **STREAMING_3** | 🌈 Rainbow | Smooth cycle 2 s | **All 3 devices streaming!** |
+| **MIXED_SCAN_1** | Yellow-green | Pulse 600 ms | 1 streaming + scanning for more |
+| **MIXED_SCAN_2** | Yellow-green | Pulse 400 ms | 2 streaming + scanning for more |
+| **MIXED_CONN_1** | Amber | Pulse 600 ms | 1 streaming + 1 connected + scanning |
+| **ERROR** | Red | Fast blink 300 ms | Error (connect/stream failed) |
+| **RECOVERING** | Orange-red | Pulse 800 ms | Auto-reconnect in progress |
+
+### Flash Events (transient overrides)
+
+| Event | Color | Duration | Trigger |
+|-------|-------|----------|---------|
+| **FOUND** | White flash | 200 ms | Device discovered in scan |
+| **CONNECTED** | Bright green flash | 300 ms | BLE connect successful |
+| **STREAMING** | Very bright green flash | 300 ms | EEG stream started |
+| **DISCONNECTED** | Red flash | 400 ms | Device disconnected |
+| **ERROR** | Bright red flash | 500 ms | Connect/stream failure |
+| **RECOVERY** | Orange flash | 400 ms | Auto-reconnect initiated |
+
+### State Machine Logic
+
+```
+calculate_and_set_led_state() every 50 ms:
+  connected = count sessions with conn_handle != NONE
+  streaming = count sessions with stream_enabled == true
+
+  if streaming == 3 → STREAMING_3 (rainbow)
+  if streaming == 2:
+      if scanning → MIXED_SCAN_2
+      else → STREAMING_2
+  if streaming == 1:
+      if connected > 1 → MIXED_CONN_1
+      else if scanning → MIXED_SCAN_1
+      else → STREAMING_1
+  if connected == 3 → CONNECTED_3
+  if connected == 2 → CONNECTED_2
+  if connected == 1 → CONNECTED_1
+  if scanning && has_last_scan_addr → FOUND
+  if scanning → SCANNING
+  else → IDLE
+```
+
+### Multi-device Example Sequence
+
+1. **Boot** → dark blue (IDLE)
+2. **Connect command for device 4** → orange pulse (SCANNING)
+3. **Found device 4** → white flash + cyan pulse (FOUND)
+4. **Connected** → bright green flash + green solid (CONNECTED_1)
+5. **Stream started** → bright green flash + green pulse 600 ms (STREAMING_1)
+6. **Connect command for device 5** → yellow-green pulse (MIXED_SCAN_1)
+   *(LED changes because scanning resumes while device 4 streams)*
+7. **Found device 5** → white flash
+8. **Device 5 connected + streaming** → green pulse 400 ms (STREAMING_2)
+9. **Connect command for device 6** → yellow-green pulse 400 ms (MIXED_SCAN_2)
+10. **All 3 streaming** → 🌈 **RAINBOW CYCLE** (STREAMING_3)
+
 ## Known Limitations
 
 - **Abrupt kill** (`kill -9`, power loss) leaves device in streaming mode. Recovery requires `--release` or power-cycle headset.
