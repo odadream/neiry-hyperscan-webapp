@@ -23,6 +23,19 @@ npm run esp:auto
 pwsh -File .\scripts\esp-auto.ps1 -Port COM7 -TargetMacs "c0:33:3e:e4:e5:1c,fc:e3:27:df:34:61"
 ```
 
+## Освобождение COM-порта
+
+Перед запуском flash или оркестратора убедись, что `COM4` свободен. Скрипт
+аккуратно завершает процессы bridge / orchestrator (без убийства сторонних
+программ) и проверяет, что порт открывается.
+
+```powershell
+pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -Port COM4 -ControlPort 18777
+```
+
+Exit code `0` — порт свободен; `1` — порт держит внешний процесс (IDE,
+serial-терминал и т. п.). Полный протокол: `docs/ops/com-port-lock-protocol.md`.
+
 ## Что делает авто-режим
 
 1. `idf build`

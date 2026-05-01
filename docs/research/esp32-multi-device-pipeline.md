@@ -21,7 +21,7 @@ Headband Pro (BLE) -> ESP32-C5 (NimBLE central, 3 sessions) -> USB Serial -> esp
 | Serial transport | [apps/esp32-bridge/src/transport/serial-transport.ts](../../apps/esp32-bridge/src/transport/serial-transport.ts) | Mixed JSONL + 112-byte binary parser, resync logic |
 | Session manager | [apps/esp32-bridge/src/services/headband-session-manager.ts](../../apps/esp32-bridge/src/services/headband-session-manager.ts) | Discovery/connect orchestration, per-device retry policy |
 | LSL exporter | [apps/esp32-bridge/src/services/lsl-exporter.ts](../../apps/esp32-bridge/src/services/lsl-exporter.ts) | Spawns Python LSL bridge, per-device outlet `Neiry-<suffix>` |
-| Optional relay | [apps/esp32-bridge/serial-relay.py](../../apps/esp32-bridge/serial-relay.py) | Python TCP-to-serial workaround for `serialport` v13 + USB Serial/JTAG on Windows |
+| Optional relay | [apps/esp32-bridge/scripts/serial-relay.py](../../apps/esp32-bridge/scripts/serial-relay.py) | Python TCP-to-serial workaround for `serialport` v13 + USB Serial/JTAG on Windows |
 
 ### Hard limits (NimBLE on ESP32-C5)
 
