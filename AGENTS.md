@@ -256,6 +256,9 @@ User asks to flash/update ESP
 - **NVS & bonding:** Standard `idf.py flash` preserves NVS. `erase-flash` destroys it. If bonding is lost after flash, it's usually because the headband was bonded elsewhere, not because of the flash itself.
 - **Serial corruption:** If JSONL lines appear concatenated/broken (e.g. `{"type":"diag.state"...{"type":"diag.tick"...}}`), this is a firmware-level `vprintf`/`fflush` race under rapid `emit_serial_json()` calls. Fix requires firmware change + reflash.
 - **Bridge ready timeout:** Bridge waits 10s for `bridge.ready`, then falls back to ping. If both fail, use `idf.py monitor` to see boot log.
+- **USB Serial/JTAG COM4 reset:** Opening COM4 (even with DTR=False, RTS=False) triggers `rst:0x15 (USB_UART_HPSYS)`, resetting the ESP32. This disconnects all connected headsets and may leave them in a **stuck state** (LED solid green, no data, won't reconnect).
+- **Headband stuck after ESP32 reset:** If a headset was streaming when ESP32 resets, it may remain in a phantom "connected" state (LED solid green, no advertisements, no services). **Recovery:** power-cycle the headset (long press ~5s to turn off, short press ~2s to turn on). Pairing mode is NOT required if bonding keys are intact on the ESP32 side.
+- **Bridge crash on serial disconnect:** Prior to 2026-05-01, `ERR_STREAM_DESTROYED` would crash the bridge when the TCP/serial connection dropped. Fixed: `send()` now checks `socket.destroyed`/`port.isOpen`, and timers catch send rejections.
 
 ## Known Limitations
 
@@ -263,11 +266,27 @@ User asks to flash/update ESP
 - **Windows BLE** disconnect may throw non-fatal errors — caught and logged as warnings.
 - **Multi-device** max tested: 3 simultaneous headbands.
 - **Per-device connect** requires the device to have been discovered in the current CLI session. If CLI was restarted, run **Scan / Restart** first.
+- **ESP32 reset disconnects all headsets:** Any COM4 open/close or ESP32 reboot drops all BLE connections. Headbands may need power-cycling to recover.
+- **2M PHY / DLE incompatible:** Headband Pro does not support 2M PHY or Data Length Extension negotiation. Attempting to enable these causes connection failures. Firmware uses 1M PHY only.
 
 ## Gateway WebSocket API
 
 Full protocol documentation for third-party clients (visualizers, TD, custom agents):  
 **`docs/protocols/gateway-websocket-api.md`**
+
+## Recent Fixes (2026-05-01)
+
+### Bridge serial disconnect crash
+`ERR_STREAM_DESTROYED` crashed the bridge when the TCP relay or serial connection dropped.
+
+**Fix:**
+- `serial-transport.ts`: `send()` checks `socket.destroyed` / `port.isOpen` before writing, rejecting gracefully instead of throwing.
+- `index.ts`: `serial.on('error')` triggers `shutdown()` to stop timers cleanly. Timer callbacks catch `send()` rejections.
+
+### Reverted PHY/DLE optimizations
+Firmware changes to enable 2M PHY + Data Length Extension broke Headband Pro compatibility (connection failures, bonding issues).
+
+**Fix:** Reverted `ble_gap_set_prefered_le_phy()` and `ble_gap_write_sugg_def_data_len()` calls. Firmware uses default 1M PHY. Stable 1-device streaming confirmed at 250 Hz.
 
 ## Recent Fixes (2026-04-26)
 
