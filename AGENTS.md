@@ -412,6 +412,46 @@ python scripts/scan-and-register-devices.py --register
 
 Full protocol doc: `docs/protocols/ble-device-discovery.md`
 
-## Version
+## System Status Snapshot (2026-05-01)
 
-Current: `@neiry/cli v1.3.0`, `@neiry/dashboard v2.0.0`, `@neiry/esp32-bridge v0.2.0`, `@neiry/ble-core v0.2.0`
+### Current Versions
+- `@neiry/cli v1.3.0`
+- `@neiry/dashboard v2.0.0`
+- `@neiry/esp32-bridge v0.2.0`
+- `@neiry/esp32-firmware v0.3.0` (LED v2.0)
+- `@neiry/ble-core v0.2.0`
+
+### Verified Working
+| Component | Status | Details |
+|-----------|--------|---------|
+| 1-device streaming | ✅ Stable | 150+ sec, 2200+ packets, LSL `Neiry-8870` |
+| Bridge serial crash | ✅ Fixed | Graceful shutdown on `ECONNRESET` |
+| LED indication v2.0 | ✅ Active | 15 states + flash events + rainbow |
+| Binary protocol | ✅ Active | 112-byte packets, 4ch @ 250 Hz |
+| LSL export | ✅ Active | `Neiry-<id>` streams, 4ch @ 250 Hz |
+| Multi-device (2-3) | ⏳ Pending | Requires device 4 power-cycle |
+| 2M PHY / DLE | ❌ Reverted | Incompatible with Headband Pro |
+
+### Active Branch
+`feat/esp32-multi-device` — latest: `4599aca`
+
+### Known Blockers
+- **Device 4** (`c0:33:3e:e4:e5:1c`, S/N 821654): stuck in phantom connected state after ESP32 reset. **Recovery:** power-cycle required.
+- **Device 6** (`d3:78:f1:2d:93:bd`, S/N 822273): battery status unknown. Check charge before testing.
+
+### LED Quick Reference
+```
+Boot        → dark blue   (IDLE)
+Searching   → orange pulse (SCANNING)
+Found       → cyan flash   (FOUND)
+Connecting  → white pulse  (CONNECTING)
+Connected   → green solid  (CONNECTED_N)
+Streaming 1 → green pulse  (STREAMING_1)
+Streaming 2 → green pulse  (STREAMING_2)
+Streaming 3 → 🌈 RAINBOW   (STREAMING_3)
+Searching+  → yellow-green (MIXED_SCAN_N)
+Error       → red blink    (ERROR)
+Recovery    → orange-red   (RECOVERING)
+```
+
+## Version
