@@ -401,6 +401,8 @@ static void calculate_and_set_led_state(void) {
     }
 
     sys_state_t new_state = SYS_IDLE;
+    bool connecting = (pending_connect_addr.type != 0);
+
     if (streaming >= 3) {
         new_state = SYS_STREAMING_3;
     } else if (streaming == 2) {
@@ -417,6 +419,8 @@ static void calculate_and_set_led_state(void) {
         new_state = SYS_CONNECTED_2;
     } else if (connected == 1) {
         new_state = SYS_CONNECTED_1;
+    } else if (connecting) {
+        new_state = SYS_CONNECTING;
     } else if (scanning && has_last_scan_addr) {
         new_state = SYS_FOUND;
     } else if (scanning) {
@@ -857,9 +861,11 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                                  (unsigned)desc.conn_latency,
                                  (unsigned)desc.supervision_timeout);
                 update_connection_params(session->conn_handle);
+                pending_connect_addr = (ble_addr_t){0};
                 int rc = ble_gattc_disc_svc_by_uuid(session->conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
             } else {
+                pending_connect_addr = (ble_addr_t){0};
                 invalidate_scan_addr_cache();
                 emit_diag_alert_rc("CONNECT_FAILED", event->connect.status, "gap connect");
                 emit_error("CONNECT_FAILED", "BLE connect failed");
@@ -881,6 +887,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->reconnect_attempts++;
                 emit_device_disconnected(session->mac);
             }
+            pending_connect_addr = (ble_addr_t){0};
             invalidate_scan_addr_cache();
             emit_diag_recovery("auto-reconnect", "disconnect");
             led_flash_event(FLASH_DISCONNECTED, 400);

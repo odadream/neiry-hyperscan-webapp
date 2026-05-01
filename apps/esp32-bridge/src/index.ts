@@ -275,6 +275,12 @@ async function handleEvent(
     lslExporter.destroyOutlet(event.deviceMac);
   }
 
+  if (event.type === 'diag.state') {
+    const state = event.payload?.state ?? 'unknown';
+    const reason = event.payload?.reason ?? '';
+    logger.info('esp-state-change', { state, reason });
+  }
+
   const commands = manager.handleEvent(event);
   if (commands.length === 0) return;
 
