@@ -36,6 +36,31 @@ pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -Port COM4 -ControlPort 18777
 Exit code `0` — порт свободен; `1` — порт держит внешний процесс (IDE,
 serial-терминал и т. п.). Полный протокол: `docs/ops/com-port-lock-protocol.md`.
 
+## Очистка runtime-данных
+
+`var/` гитнорится, но локально может разрастаться (десятки run_*-директорий,
+скаченные ad-hoc python-скрипты в `var/temp`). Скрипт `clean-runtime.ps1`
+аккуратно удаляет старое:
+
+- `var/logs/esp32-bridge/run_*` старше `-KeepDays`
+- `var/logs/capsule_logs/*` старше `-KeepDays`
+- `var/temp/*` (всегда, кроме `.gitkeep`)
+- `var/data/session_*` старше `-KeepDays` (только при `-IncludeData`)
+
+```powershell
+# Предпросмотр (по умолчанию KeepDays=7)
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -DryRun
+
+# Реальная очистка (логи и temp, последние 7 дней сохраняются)
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -KeepDays 7
+
+# Жёстче: с EEG-сессиями старше 3 дней
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -KeepDays 3 -IncludeData
+```
+
+EEG-сессии (`var/data/session_*`) намеренно защищены и удаляются только при
+явном `-IncludeData`.
+
 ## Что делает авто-режим
 
 1. `idf build`

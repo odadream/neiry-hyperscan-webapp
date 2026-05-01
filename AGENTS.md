@@ -204,6 +204,21 @@ pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -Port COM4 -ControlPort 18777
 ```
 Exit code `0` — port is free; `1` — held by an external holder.
 
+### Runtime cleanup (var/)
+Reclaim disk space under `var/` (logs, capsule logs, temp, optionally EEG
+sessions). Always wipes `var/temp/`; uses `-KeepDays` retention for the rest.
+EEG CSV sessions are protected unless `-IncludeData` is passed.
+```powershell
+# Preview what would be deleted (default retention: 7 days)
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -DryRun
+
+# Actually delete (logs/temp only, keep last 7 days)
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -KeepDays 7
+
+# Aggressive: also drop EEG sessions older than 3 days
+pwsh -NoProfile -File .\scripts\clean-runtime.ps1 -KeepDays 3 -IncludeData
+```
+
 ### Manual Development
 ```bash
 # Development
