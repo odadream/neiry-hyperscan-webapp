@@ -1,0 +1,215 @@
+# ESP32 Multi-Device Pipeline — Consolidated Research
+
+**Branch:** `feat/esp32-multi-device`
+**Last update:** 2026-05-01
+**Status:** 2-device streaming stable @ ~250 Hz via LSL. 3-device connects but rate degrades (95–125 Hz / device) until BLE conn-param override is fully tamed.
+
+This is the single source of truth for ESP32-C5 multi-device EEG relay work.
+Detailed historical handoffs live under [archive/](archive/).
+
+---
+
+## 1. Architecture Snapshot
+
+```
+Headband Pro (BLE) -> ESP32-C5 (NimBLE central, 3 sessions) -> USB Serial -> esp32-bridge (Node.js) -> LSL outlets / WebSocket
+```
+
+| Layer | Path | Purpose |
+|-------|------|---------|
+| Firmware | [apps/esp32-firmware/main/app_main.c](../../apps/esp32-firmware/main/app_main.c) | NimBLE central, per-device `sessions[MAX_DEVICES]`, JSONL + binary stream emit, LED v2.0 |
+| Serial transport | [apps/esp32-bridge/src/transport/serial-transport.ts](../../apps/esp32-bridge/src/transport/serial-transport.ts) | Mixed JSONL + 112-byte binary parser, resync logic |
+| Session manager | [apps/esp32-bridge/src/services/headband-session-manager.ts](../../apps/esp32-bridge/src/services/headband-session-manager.ts) | Discovery/connect orchestration, per-device retry policy |
+| LSL exporter | [apps/esp32-bridge/src/services/lsl-exporter.ts](../../apps/esp32-bridge/src/services/lsl-exporter.ts) | Spawns Python LSL bridge, per-device outlet `Neiry-<suffix>` |
+| Optional relay | [apps/esp32-bridge/serial-relay.py](../../apps/esp32-bridge/serial-relay.py) | Python TCP-to-serial workaround for `serialport` v13 + USB Serial/JTAG on Windows |
+
+### Hard limits (NimBLE on ESP32-C5)
+
+```
+CONFIG_BT_NIMBLE_MAX_CONNECTIONS = 3
+CONFIG_BT_NIMBLE_MAX_BONDS       = 3
+CONFIG_BT_NIMBLE_ACL_BUF_COUNT   = 24
+CONFIG_BT_NIMBLE_ACL_BUF_SIZE    = 255
+CONFIG_BT_NIMBLE_ATT_PREFERRED_MTU = 256
+```
+
+ACL buffer headroom (24 × 255 B = 6.1 KB) is sufficient for 3 simultaneous slaves at 108-byte notifications.
+
+---
+
+## 2. Fix Timeline
+
+### P0.1 — Per-device firmware state ([archive/esp32-multi-device-audit-2026-04-29.md](archive/esp32-multi-device-audit-2026-04-29.md))
+
+Replaced the single-device global state (`active_mac`, `current_conn_handle`, `notify_handle`, `stream_enabled`, `sequence`, …) with `device_session_t sessions[MAX_DEVICES]` and routed all GAP/GATT callbacks through `find_session_by_conn(conn_handle)`. Without this, a second connection corrupted the first device's notify routing.
+
+### P0.2 — Drop `fflush(stdout)` per JSONL line
+
+`fflush` after every `emit_serial_json()` call forced UART FIFO drains and consumed ~16 % CPU per active device (49 % at 3 devices). Replaced with a single `setvbuf(stdout, NULL, _IOLBF, 0)` at boot. Confirmed in [archive/esp32-multi-device-handoff-2026-04-30.md](archive/esp32-multi-device-handoff-2026-04-30.md).
+
+### P1.3 — Binary stream protocol
+
+Added a 112-byte binary frame (magic `0xAA`, sequence, timestamp, 8 frames × 4 ch int24, XOR checksum) plus a `CMD_CONFIG_BINARY` command. Bridge auto-enables binary after `bridge.ready` and validates checksum on the parser side. JSONL drops from ~450 B → 112 B per packet.
+
+### P0 — BLE connection interval
+
+`update_connection_params()` requests `itvl_min=6` (7.5 ms), `itvl_max=12` (15 ms), `latency=0`, `supervision_timeout=100` immediately on `BLE_GAP_EVENT_CONNECT`. The audit confirmed this fits 3 devices at 250 Hz on 1 Mbps PHY.
+
+### P0 — Conn-param override retry ([archive/esp32-conn-param-override-fix-2026-04-30.md](archive/esp32-conn-param-override-fix-2026-04-30.md))
+
+The smoking gun in `run_2026-04-30T16-44-30-905Z`:
+
+```jsonl
+{"state":"connect-params","reason":"initial","itvl":40,"latency":0,"timeout":256}
+{"state":"conn-updated","reason":"connection-params-updated","itvl":12,"latency":0,"timeout":100}
+{"state":"conn-updated","reason":"connection-params-updated","itvl":48,"latency":0,"timeout":300}
+```
+
+Headband Pro sends an L2CAP Connection Parameter Update Request after encryption that pushes the interval back to ~60 ms. The fix: in `BLE_GAP_EVENT_CONN_UPDATE`, if `itvl > 12` and `session->conn_param_retries < 3`, call `update_connection_params()` again. Tracked per-session via `conn_param_retries`.
+
+### P0 — Connect "busy" deferred retry
+
+`ble_gap_connect()` returns `BLE_HS_EBUSY` / `BLE_HS_EALREADY` (rc=9) when a connect is already in flight. Old code emitted a hard `CONNECT_START_FAILED` and burned the slot. New behaviour: `add_deferred_connect_target(mac)` + `start_scan()`, plus a `diag.recovery` event with `connect-deferred-retry`.
+
+### Bridge — Multi-device connect scheduling ([archive/retrospective-esp32-bridge-fixes-2026-05-01.md](archive/retrospective-esp32-bridge-fixes-2026-05-01.md))
+
+`buildConnectCommands()` previously had `commands.length >= 1` which serialised all connections. Replaced with `>= remainingSlots`. `targetMacs` are now prioritised over `discoveredMacs` so connections start without waiting for a full scan. `inflightConnect` is only counted when `now - sentAt < 5 000 ms`, so stale records do not block new attempts.
+
+### Bridge — Serial parser hardening
+
+Three fixes landed together:
+
+1. **`ReadlineParser` delimiter** changed from `\r\n` to `\n` (firmware emits `\n` only).
+2. **JSON guard** requires the line to start with `{"`. Random binary that happens to begin with `{` no longer enters `JSON.parse`.
+3. **Binary resync** on a corrupted 112-byte frame shifts the buffer by **1 byte** instead of discarding the whole frame, restoring sync after partial corruption.
+4. **Infinite loop fix** in `processBuffer()`: `Buffer.indexOf(0x7b)` returned `0` on an invalid `{` byte, `subarray(0)` was a no-op, the `while` loop spun at 100 % CPU. Switched to `indexOf(BINARY_MAGIC, 1)` / `indexOf(0x7b, 1)`.
+
+### Bridge — DTR/RTS policy
+
+`DTR=true, RTS=true` after open used to push the ESP32 into download mode via the auto-reset circuit (`waiting for download`). Set to `DTR=false, RTS=false`. The earlier AGENTS.md guidance ("DTR=true required for USB CDC TX on Windows") is incorrect for ESP32 dev kits.
+
+### Bridge — LSL stdout drain
+
+`lsl-bridge.py` stdout was not drained; under load the pipe could deadlock. `lsl-exporter.ts` now consumes both stdout and stderr.
+
+### Firmware — LED v2.0
+
+The on-board WS2812 is now driven by an auto-calculated state machine that aggregates per-session status every 50 ms. States are documented in [docs/ops/esp32-led-indication.md](../ops/esp32-led-indication.md).
+
+### Tooling — Orchestrator + COM port guard
+
+- `scripts/esp32-test-orchestrator.ps1` updated for current `esptool.py`: `--after hard_reset` and `chip_id` (was `hard-reset` / `chip-id`).
+- `scripts/com-port-guard.ps1` and [docs/ops/com-port-lock-protocol.md](../ops/com-port-lock-protocol.md) added to release `COM4` from stale bridge / orchestrator processes without killing unrelated software.
+
+---
+
+## 3. Current Validation Results
+
+### 1-device (label 4 / `c0:33:3e:e4:e5:1c`)
+
+| Metric | Value |
+|--------|-------|
+| Effective rate | 250.2 Hz |
+| Disconnects | 0 |
+| Verdict | PASS |
+
+### 2-device (labels 4 + 5)
+
+| Metric | Value |
+|--------|-------|
+| Stream packets in 3+ min | 10 000+ |
+| Silence | < 50 ms |
+| LSL outlets | `Neiry-e51c`, `Neiry-8870` |
+| Verdict | PASS |
+
+### 3-device (labels 4 + 5 + 6, binary, 286 s)
+
+| Label | MAC | Packets | pkt/s | Equiv. Hz |
+|-------|-----|---------|-------|-----------|
+| 4 | `c0:33:3e:e4:e5:1c` | 4 478 | 15.6 | 125 |
+| 5 | `c1:b9:9b:4e:88:70` | 4 036 | 14.1 | 113 |
+| 6 | `d3:78:f1:2d:93:bd` | 3 408 | 11.9 | 95 |
+| Target | — | — | ~30 | 250 |
+
+Connects reliably; rate caps at ~95–125 Hz / device. Conn-param retry logic helps but Headband Pro overrides the request after encryption. See "Open issues" below.
+
+---
+
+## 4. Open Issues
+
+| Issue | Severity | Notes |
+|-------|----------|-------|
+| 3-device sustained rate < 250 Hz | P0 | Conn-param retry lands the interval at 12, but the peripheral can re-override it later. Need to either (a) log every CONN_UPDATE and resend until stable, or (b) accept ~15 ms interval as ceiling and instrument actual radio time per slot. |
+| MTU exchange occasional `rc=2` | P1 | Limits payload per connection event; happens only on subset of headbands. |
+| Device 6 connects intermittently | P1 | Battery low? Connection drops correlate with the conn-param flap. |
+| Phantom connected state on Device 4 after ESP reset | P2 | Recovery: power-cycle headband. |
+| `serialport` v13 reads zero bytes from ESP32-C5 USB Serial/JTAG on Windows | P2 | Workaround: `apps/esp32-bridge/serial-relay.py` (Python TCP relay). Long-term: try `serialport` v12 or `bindings-cpp` directly. |
+
+---
+
+## 5. Recommended Next Steps
+
+1. **Stabilise conn interval at 12 across the whole session.** Add a watchdog: if the negotiated `itvl` ever drifts above 12 outside the 3-retry window, treat as recoverable and retry with a backoff, or log a `diag.alert` so the bridge can react.
+2. **Per-device LSL throughput dashboard.** Today the only signal is `runtime.jsonl`; surface `pkt/s` per `deviceMac` in the bridge health endpoint to detect rate regressions in real time.
+3. **Parser unit tests.** Add fixtures for fragmented / corrupted streams to lock in the resync behaviour.
+4. **Decide the serial path for production.** Either commit to the Python relay or invest in fixing the Node.js path. Document the chosen path in [docs/ops/esp32-auto-bridge-runbook.md](../ops/esp32-auto-bridge-runbook.md).
+
+---
+
+## 6. Reproduction Recipes
+
+### Free COM4 and run a 3-device test
+
+```powershell
+pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -Port COM4 -ControlPort 18777
+
+pwsh -NoProfile -File .\scripts\esp32-test-orchestrator.ps1 `
+  -Duration 30 -SlaSeconds 120 -MaxDevices 3 `
+  -TargetMacs "c0:33:3e:e4:e5:1c,c1:b9:9b:4e:88:70,d3:78:f1:2d:93:bd" `
+  -SerialPort COM4
+```
+
+### Per-device packet count from runtime log
+
+```powershell
+$latest = (Get-ChildItem var\logs\esp32-bridge | Sort-Object LastWriteTime -Descending)[0]
+Get-Content "$($latest.FullName)\runtime.jsonl" |
+  Where-Object { $_ -match 'stream.packet' } |
+  ForEach-Object { ($_ | Select-String '"deviceMac":"([^"]+)"').Matches[0].Groups[1].Value } |
+  Group-Object | Sort-Object Count -Descending
+```
+
+### LSL validation (single device)
+
+```powershell
+cd apps/cli/src/tools/validation
+python validate-esp32-lsl.py --duration 30
+```
+
+---
+
+## 7. Environment Reference
+
+| Component | Pinned value |
+|-----------|--------------|
+| ESP-IDF | `v5.5` @ `C:\esp\v5.5\esp-idf` |
+| Activate IDF | `.\scripts\esp-idf-env.ps1` |
+| Target chip | `esp32c5` |
+| Serial port | `COM4` |
+| Baud rate | `921600` |
+| Bridge default config | [apps/esp32-bridge/src/config.ts](../../apps/esp32-bridge/src/config.ts) |
+| Capsule SDK | `v2.0.40` |
+
+Full canonical environment lives in [docs/ops/esp32-environment-source-of-truth.md](../ops/esp32-environment-source-of-truth.md).
+
+---
+
+## Appendix — Archive Index
+
+The following documents were superseded by this consolidated note and moved to [archive/](archive/) for historical reference:
+
+- `esp32-multi-device-audit-2026-04-29.md` — original audit and bottleneck analysis.
+- `esp32-multi-device-handoff-2026-04-30.md` — P0.2 + P1.3 handoff with 3-device validation.
+- `esp32-multi-device-relay-update-2026-04-30.md` — P0 conn-interval execution log.
+- `esp32-conn-param-override-fix-2026-04-30.md` — root-cause analysis of the peripheral conn-param override.
+- `retrospective-esp32-bridge-fixes-2026-05-01.md` — bridge multi-device fixes and strategy correction.

@@ -1,8 +1,20 @@
 # Research Index
 
-Curated research and investigation notes for BLE/ESP32/gateway reliability work.
+Curated research and investigation notes for BLE / ESP32 / gateway reliability work.
+Older handoffs that have been folded into a current document live under [archive/](archive/).
 
-- `esp32-multi-device-audit-2026-04-29.md` - multi-device readiness audit, bottleneck analysis, optimization roadmap.
-- `esp32-multi-device-handoff-2026-04-30.md` - post-audit status, P0.2 and P1.3 implementation notes, validation plan.
-- `esp32-sdk-cli-baseline-2026-04-29.md` - baseline comparison and validation context (SDK vs CLI/ESP32 pipeline).
-- `ble-seamless-handover.md` - bond portability and handover research across Windows/Linux/ESP32.
+## Current
+
+- [esp32-multi-device-pipeline.md](esp32-multi-device-pipeline.md) — consolidated source of truth for the ESP32-C5 multi-device EEG relay (firmware + bridge), with fix timeline, validation results, open issues, and reproduction recipes.
+- [esp32-sdk-cli-baseline-2026-04-29.md](esp32-sdk-cli-baseline-2026-04-29.md) — three-way baseline comparison of SDK vs CLI vs ESP32 pipeline against a fixed Headband Pro.
+- [ble-seamless-handover.md](ble-seamless-handover.md) — research notes on bond portability and seamless adapter handover (Windows / Linux / ESP32). Implementation deferred.
+
+## Archive
+
+Historical handoffs and audits superseded by the current notes. Kept for traceability of decisions and root-cause analyses.
+
+- [archive/esp32-multi-device-audit-2026-04-29.md](archive/esp32-multi-device-audit-2026-04-29.md) — original multi-device readiness audit (NimBLE limits, single-device global state, optimisation roadmap).
+- [archive/esp32-multi-device-handoff-2026-04-30.md](archive/esp32-multi-device-handoff-2026-04-30.md) — handoff after P0.2 + P1.3 (binary protocol, 3-device validation).
+- [archive/esp32-multi-device-relay-update-2026-04-30.md](archive/esp32-multi-device-relay-update-2026-04-30.md) — P0 connection-interval execution log and binary checksum blocker.
+- [archive/esp32-conn-param-override-fix-2026-04-30.md](archive/esp32-conn-param-override-fix-2026-04-30.md) — root-cause analysis of the peripheral conn-param override + retry implementation.
+- [archive/retrospective-esp32-bridge-fixes-2026-05-01.md](archive/retrospective-esp32-bridge-fixes-2026-05-01.md) — bridge multi-device fixes (parser infinite loop, DTR/RTS, multi-connect scheduling).
