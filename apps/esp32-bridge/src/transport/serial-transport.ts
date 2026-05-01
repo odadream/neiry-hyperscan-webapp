@@ -137,6 +137,9 @@ export class SerialTransport {
   async send(command: BridgeCommand): Promise<void> {
     const payload = `${JSON.stringify(command)}\n`;
     if (this.isTcp) {
+      if (!this.socket || this.socket.destroyed || !this.socket.writable) {
+        return Promise.reject(new Error('TCP socket destroyed'));
+      }
       return new Promise<void>((resolve, reject) => {
         this.socket!.write(payload, (error: Error | null | undefined) => {
           if (error) {
@@ -146,6 +149,9 @@ export class SerialTransport {
           resolve();
         });
       });
+    }
+    if (!this.port || !this.port.isOpen) {
+      return Promise.reject(new Error('Serial port closed'));
     }
     return new Promise<void>((resolve, reject) => {
       this.port!.write(payload, (error: Error | null | undefined) => {

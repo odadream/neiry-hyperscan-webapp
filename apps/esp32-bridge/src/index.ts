@@ -65,6 +65,7 @@ async function main(): Promise<void> {
 
   serial.on('error', (error) => {
     logger.error('serial error', { message: error.message });
+    void shutdown();
   });
 
   serial.on('rawLine', (line) => {
@@ -94,7 +95,7 @@ async function main(): Promise<void> {
     const periodic = manager.buildPeriodicCommands();
     for (const command of periodic) {
       manager.trackCommand(command);
-      void serial.send(command);
+      serial.send(command).catch(() => {});
     }
   }, config.scanIntervalMs).unref();
 
@@ -102,7 +103,7 @@ async function main(): Promise<void> {
     const timeouts = manager.checkTimeouts();
     for (const command of timeouts) {
       manager.trackCommand(command);
-      void serial.send(command);
+      serial.send(command).catch(() => {});
     }
   }, 1_000).unref();
 
