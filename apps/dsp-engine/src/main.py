@@ -36,7 +36,8 @@ class DevicePipeline:
             bandpass_high=config.filters.bandpass_high,
         )
         self.bandpower = BandPowerEngine(
-            fs=config.bandpower.window_sec,
+            fs=config.filters.sample_rate,
+            window_sec=config.bandpower.window_sec,
             bands=config.bandpower.bands,
             ema_alpha=config.bandpower.ema_alpha,
         )

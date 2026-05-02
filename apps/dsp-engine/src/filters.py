@@ -5,7 +5,7 @@ from typing import Tuple
 
 
 class EEGFilter:
-    """Notch + bandpass filter for EEG channels."""
+    """Notch + bandpass filter for EEG channels using SOS (stable for streaming)."""
     
     def __init__(
         self,
@@ -17,34 +17,38 @@ class EEGFilter:
         bandpass_order: int = 4,
     ):
         self.fs = fs
+        self.bandpass_order = bandpass_order
         
-        # Notch filter (remove powerline interference)
-        self._notch_b, self._notch_a = signal.iirnotch(
-            w0=notch_freq, Q=notch_q, fs=fs
-        )
+        # Notch filter: iirnotch gives b,a — convert to sos for stability
+        b_notch, a_notch = signal.iirnotch(w0=notch_freq, Q=notch_q, fs=fs)
+        self._notch_sos = signal.tf2sos(b_notch, a_notch)
         
-        # Bandpass filter (EEG relevant frequencies)
-        self._bp_b, self._bp_a = signal.butter(
+        # Bandpass filter as SOS (more stable than ba)
+        self._bp_sos = signal.butter(
             N=bandpass_order,
             Wn=[bandpass_low, bandpass_high],
             btype='band',
             fs=fs,
+            output='sos',
         )
         
-        # State for streaming (zero initial conditions)
+        # State for streaming sosfilt
         self._notch_zi = None
         self._bp_zi = None
         self._channels = 0
+        # Minimum samples needed: 2 * order for sosfilt safety margin
+        self._min_samples = 2 * bandpass_order + 1
     
     def reset(self, n_channels: int):
         """Reset filter state for given number of channels."""
         self._channels = n_channels
-        # scipy.signal.lfilter_zi returns shape compatible with sos or ba
-        self._notch_zi = signal.lfilter_zi(self._notch_b, self._notch_a)
-        self._notch_zi = np.tile(self._notch_zi, (n_channels, 1)).T  # shape: (order, channels)
+        # sosfilt_zi returns shape (n_sections, 2)
+        # Need to expand for n_channels
+        notch_zi = signal.sosfilt_zi(self._notch_sos)
+        self._notch_zi = np.tile(notch_zi[:, :, np.newaxis], (1, 1, n_channels))
         
-        self._bp_zi = signal.lfilter_zi(self._bp_b, self._bp_a)
-        self._bp_zi = np.tile(self._bp_zi, (n_channels, 1)).T
+        bp_zi = signal.sosfilt_zi(self._bp_sos)
+        self._bp_zi = np.tile(bp_zi[:, :, np.newaxis], (1, 1, n_channels))
     
     def process(self, samples: np.ndarray) -> np.ndarray:
         """
@@ -63,14 +67,18 @@ class EEGFilter:
         if n_channels != self._channels:
             self.reset(n_channels)
         
+        # If chunk is too small for the filter, just return as-is
+        if samples.shape[0] < self._min_samples:
+            return samples
+        
         # Notch filter
-        notch_out, self._notch_zi = signal.lfilter(
-            self._notch_b, self._notch_a, samples, axis=0, zi=self._notch_zi
+        notch_out, self._notch_zi = signal.sosfilt(
+            self._notch_sos, samples, axis=0, zi=self._notch_zi
         )
         
         # Bandpass filter
-        bp_out, self._bp_zi = signal.lfilter(
-            self._bp_b, self._bp_a, notch_out, axis=0, zi=self._bp_zi
+        bp_out, self._bp_zi = signal.sosfilt(
+            self._bp_sos, notch_out, axis=0, zi=self._bp_zi
         )
         
         return bp_out

@@ -103,21 +103,47 @@ class JawClenchDetector:
         self._baseline_energy = 1.0
         self._alpha = 0.02
     
+    def __init__(self, fs: float = 250.0, hf_band: tuple = (50, 100),
+                 threshold_factor: float = 2.0, min_duration_ms: float = 200):
+        self.fs = fs
+        self.hf_low, self.hf_high = hf_band
+        self.threshold_factor = threshold_factor
+        self.min_samples = int(min_duration_ms * fs / 1000)
+        
+        # Running baseline for HF energy
+        self._baseline_energy = 1.0
+        self._alpha = 0.02
+        
+        # Create SOS filter and state
+        from scipy import signal as sp_signal
+        self._sos = sp_signal.butter(4, [self.hf_low, min(self.hf_high, self.fs/2 - 1)], 
+                                     btype='band', fs=self.fs, output='sos')
+        self._zi = None
+        self._n_channels = 0
+    
+    def _reset_state(self, n_channels: int):
+        """Reset filter state for given number of channels."""
+        from scipy import signal as sp_signal
+        self._n_channels = n_channels
+        zi = sp_signal.sosfilt_zi(self._sos)
+        self._zi = np.tile(zi[:, :, np.newaxis], (1, 1, n_channels))
+    
     def detect(self, samples: np.ndarray, channel_names: List[str]) -> List[ArtifactEvent]:
         """Detect jaw clenches."""
-        # Compute HF energy across all channels
         from scipy import signal as sp_signal
         
-        # Bandpass HF
-        sos = sp_signal.butter(4, [self.hf_low, min(self.hf_high, self.fs/2 - 1)], 
-                               btype='band', fs=self.fs, output='sos')
+        n_channels = samples.shape[1]
+        if n_channels != self._n_channels or self._zi is None:
+            self._reset_state(n_channels)
+        
+        # Bandpass HF using streaming sosfilt
+        hf, self._zi = sp_signal.sosfilt(self._sos, samples, axis=0, zi=self._zi)
         
         hf_energy = np.zeros(samples.shape[0])
-        for i in range(samples.shape[1]):
-            hf = sp_signal.sosfiltfilt(sos, samples[:, i])
-            hf_energy += hf ** 2
+        for i in range(n_channels):
+            hf_energy += hf[:, i] ** 2
         
-        hf_energy /= samples.shape[1]  # average across channels
+        hf_energy /= n_channels  # average across channels
         
         # Update baseline
         self._baseline_energy = (1 - self._alpha) * self._baseline_energy + self._alpha * np.mean(hf_energy)

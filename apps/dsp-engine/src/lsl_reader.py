@@ -100,11 +100,22 @@ class LSLMultiReader:
         if self._global_callback:
             self._global_callback(label, timestamp, samples)
     
-    def connect_all(self, timeout: float = 10.0) -> Dict[str, bool]:
-        """Connect to all streams. Returns {label: success}."""
+    def connect_all(self, timeout: float = 3.0) -> Dict[str, bool]:
+        """Connect to all streams in parallel. Returns {label: success}."""
         results = {}
-        for label, reader in self.readers.items():
+        threads = []
+        
+        def try_connect(label, reader):
             results[label] = reader.connect(timeout=timeout)
+        
+        for label, reader in self.readers.items():
+            t = threading.Thread(target=try_connect, args=(label, reader))
+            t.start()
+            threads.append(t)
+        
+        for t in threads:
+            t.join(timeout=timeout + 1)
+        
         return results
     
     def start_all(self):

@@ -1,17 +1,65 @@
 {
   "devices": [
-    {"label": "1", "serial": "820976", "mac": "c3:d3:02:0e:6a:a8"},
-    {"label": "2", "serial": "822058", "mac": "fc:e3:27:df:34:61"},
-    {"label": "3", "serial": "822204", "mac": "c1:ce:e2:e5:3b:a8"},
-    {"label": "4", "serial": "821654", "mac": "c0:33:3e:e4:e5:1c"},
-    {"label": "5", "serial": "822222", "mac": "c1:b9:9b:4e:88:70"},
-    {"label": "6", "serial": "822273", "mac": "d3:78:f1:2d:93:bd"},
-    {"label": "7", "serial": "TBD", "mac": "00:00:00:00:00:07"},
-    {"label": "8", "serial": "TBD", "mac": "00:00:00:00:00:08"},
-    {"label": "9", "serial": "TBD", "mac": "00:00:00:00:00:09"},
-    {"label": "10", "serial": "TBD", "mac": "00:00:00:00:00:0a"},
-    {"label": "11", "serial": "TBD", "mac": "00:00:00:00:00:0b"},
-    {"label": "12", "serial": "TBD", "mac": "00:00:00:00:00:0c"}
+    {
+      "label": "1",
+      "serial": "820976",
+      "mac": "c3:d3:02:0e:6a:a8"
+    },
+    {
+      "label": "2",
+      "serial": "822058",
+      "mac": "fc:e3:27:df:34:61"
+    },
+    {
+      "label": "3",
+      "serial": "822204",
+      "mac": "c1:ce:e2:e5:3b:a8"
+    },
+    {
+      "label": "4",
+      "serial": "821654",
+      "mac": "c0:33:3e:e4:e5:1c"
+    },
+    {
+      "label": "5",
+      "serial": "822222",
+      "mac": "c1:b9:9b:4e:88:70"
+    },
+    {
+      "label": "6",
+      "serial": "822273",
+      "mac": "d3:78:f1:2d:93:bd"
+    },
+    {
+      "label": "7",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:07"
+    },
+    {
+      "label": "8",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:08"
+    },
+    {
+      "label": "9",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:09"
+    },
+    {
+      "label": "10",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:0a"
+    },
+    {
+      "label": "11",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:0b"
+    },
+    {
+      "label": "12",
+      "serial": "TBD",
+      "mac": "00:00:00:00:00:0c"
+    }
   ],
   "filters": {
     "sample_rate": 250.0,
@@ -25,10 +73,22 @@
     "window_sec": 4.0,
     "overlap": 0.5,
     "bands": {
-      "theta": [4.0, 8.0],
-      "alpha": [8.0, 13.0],
-      "beta": [13.0, 30.0],
-      "gamma": [30.0, 45.0]
+      "theta": [
+        4.0,
+        8.0
+      ],
+      "alpha": [
+        8.0,
+        13.0
+      ],
+      "beta": [
+        13.0,
+        30.0
+      ],
+      "gamma": [
+        30.0,
+        45.0
+      ]
     },
     "ema_alpha": 0.3
   },
@@ -48,8 +108,12 @@
   },
   "sync": {
     "enabled": false,
-    "metrics": ["plv"],
-    "bands": ["alpha"],
+    "metrics": [
+      "plv"
+    ],
+    "bands": [
+      "alpha"
+    ],
     "window_sec": 4.0,
     "update_interval_sec": 2.0
   },

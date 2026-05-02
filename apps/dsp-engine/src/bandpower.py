@@ -104,6 +104,7 @@ class BandPowerEngine:
             channel_names = ['O1', 'T3', 'T4', 'O2']
         
         result = {}
+        result = {}
         for i, name in enumerate(channel_names):
             if i < samples.shape[1]:
                 result[name] = self.compute(samples[:, i])
