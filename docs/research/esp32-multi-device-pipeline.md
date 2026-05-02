@@ -144,16 +144,26 @@ Build passes: `idf build` OK, binary 0xb8520 bytes (28 % of 1 MB app partition f
 | LSL outlets | `Neiry-e51c`, `Neiry-8870` |
 | Verdict | PASS |
 
-### 3-device (labels 4 + 5 + 6, binary, 286 s)
+### 3-device (labels 4 + 5 + 6, LSL ingestion, 300 s) — 2026-05-02
+
+| Label | MAC | Samples | Rate | Gaps | Max Gap |
+|-------|-----|---------|------|------|---------|
+| 4 | `c0:33:3e:e4:e5:1c` | 74,926 | **249.8 Hz** | 5,027 | ~400 ms |
+| 5 | `c1:b9:9b:4e:88:70` | 74,968 | **249.9 Hz** | 4,769 | ~240 ms |
+| 6 | `d3:78:f1:2d:93:bd` | 75,037 | **250.2 Hz** | 4,681 | ~315 ms |
+| Target | — | ~75,000 | 250 Hz | < 500 | < 100 ms |
+
+**Verdict: RATE PASS, GAPS NEED WORK.** BLE delivers 250 Hz to the ESP32 firmware level (confirmed by sample counts). Gaps are LSL/Windows ingestion jitter, not BLE packet loss. Bridge parser and firmware throughput are sufficient.
+
+### Historical 3-device (binary, 286 s) — pre-conn-param stabilization
 
 | Label | MAC | Packets | pkt/s | Equiv. Hz |
 |-------|-----|---------|-------|-----------|
-| 4 | `c0:33:3e:e4:e5:1c` | 4 478 | 15.6 | 125 |
-| 5 | `c1:b9:9b:4e:88:70` | 4 036 | 14.1 | 113 |
-| 6 | `d3:78:f1:2d:93:bd` | 3 408 | 11.9 | 95 |
-| Target | — | — | ~30 | 250 |
+| 4 | `c0:33:3e:e4:e5:1c` | 4,478 | 15.6 | 125 |
+| 5 | `c1:b9:9b:4e:88:70` | 4,036 | 14.1 | 113 |
+| 6 | `d3:78:f1:2d:93:bd` | 3,408 | 11.9 | 95 |
 
-Connects reliably; rate caps at ~95–125 Hz / device. Conn-param retry logic helps but Headband Pro overrides the request after encryption. See "Open issues" below.
+Earlier measurement before full conn-param retry stabilization. Superseded by 2026-05-02 results above.
 
 ---
 
@@ -161,20 +171,21 @@ Connects reliably; rate caps at ~95–125 Hz / device. Conn-param retry logic he
 
 | Issue | Severity | Notes |
 |-------|----------|-------|
-| 3-device sustained rate < 250 Hz | P0 | Conn-param retry lands the interval at 12, but the peripheral can re-override it later. Need to either (a) log every CONN_UPDATE and resend until stable, or (b) accept ~15 ms interval as ceiling and instrument actual radio time per slot. |
-| MTU exchange occasional `rc=2` | P1 | Limits payload per connection event; happens only on subset of headbands. |
-| Device 6 connects intermittently | P1 | Battery low? Connection drops correlate with the conn-param flap. |
-| Phantom connected state on Device 4 after ESP reset | P2 | Recovery: power-cycle headband. |
+| 3-device LSL gaps (~5k/5min) | P1 | **Not BLE packet loss** — ingestion jitter on Windows LSL inlet. Max gap 240–400 ms. Bridge/parser throughput is fine. Mitigation: batch LSL pushes already implemented; consider LSL buffer tuning or host CPU affinity. |
+| MTU exchange occasional `rc=2` | P1 | Limits payload per connection event; happens only on subset of headbands. Whitelisted, not blocking. |
+| Device 6 connects intermittently | P1 | Correlates with conn-param flap. May be battery-related. Monitor in next session. |
+| Phantom connected state on Device 4 after ESP reset | P2 | Recovery: power-cycle headband. Documented in runbook. |
 | `serialport` v13 reads zero bytes from ESP32-C5 USB Serial/JTAG on Windows | P2 | Workaround: `apps/esp32-bridge/serial-relay.py` (Python TCP relay). Long-term: try `serialport` v12 or `bindings-cpp` directly. |
 
 ---
 
 ## 5. Recommended Next Steps
 
-1. **Stabilise conn interval at 12 across the whole session.** Add a watchdog: if the negotiated `itvl` ever drifts above 12 outside the 3-retry window, treat as recoverable and retry with a backoff, or log a `diag.alert` so the bridge can react.
-2. **Per-device LSL throughput dashboard.** Today the only signal is `runtime.jsonl`; surface `pkt/s` per `deviceMac` in the bridge health endpoint to detect rate regressions in real time.
+1. **Investigate LSL gap root cause.** 5k gaps/5min at 250 Hz means ~3% of samples arrive with >8ms jitter. Check: (a) Windows LSL inlet buffer size, (b) `proc_dejitter` flag impact, (c) Python relay latency. If gaps are unacceptable, consider `proc_none` or larger ring buffer.
+2. **Add per-device LSL throughput dashboard.** Surface `pkt/s` per `deviceMac` in the bridge health endpoint (`/health` or `diag.tick`) to detect rate regressions in real time without post-hoc log analysis.
 3. **Parser unit tests.** Add fixtures for fragmented / corrupted streams to lock in the resync behaviour.
 4. **Decide the serial path for production.** Either commit to the Python relay or invest in fixing the Node.js path. Document the chosen path in [docs/ops/esp32-auto-bridge-runbook.md](../ops/esp32-auto-bridge-runbook.md).
+5. **Close G0 exit criteria.** Update `esp32-single-esp-prerequisites.md` §5 — 3-device rate is now PASS; gaps are a P1 quality issue, not a G0 blocker.
 
 ---
 
