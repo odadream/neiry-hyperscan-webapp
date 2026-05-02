@@ -20,6 +20,7 @@ param(
     [int]$MinStreams = 3,
     [string]$NamePattern = $null,
     [int]$MaxGaps = 0,
+    [switch]$StrictAmplitude,
     [switch]$SkipComGuard
 )
 
@@ -53,6 +54,9 @@ if ($NamePattern) {
 }
 if ($MaxGaps -gt 0) {
     $args += @('--max-gaps', "$MaxGaps")
+}
+if ($StrictAmplitude) {
+    $args += @('--strict-amplitude')
 }
 
 Write-Host "[E0] python validate-esp32-lsl.py (min-streams=$MinStreams, duration=${Duration}s)..." -ForegroundColor Cyan

@@ -38,6 +38,7 @@ python validate-esp32-lsl.py --duration 30 --min-streams 3
 - **Exit 0:** все разрешённые потоки прошли rate/channel проверки; число потоков ≥ `--min-streams`.
 - **Exit 1:** нет потоков, мало потоков, или rate/channels/амплитуды вне допуска.
 - **Gaps:** по умолчанию только предупреждение; жёсткий лимит — `validate-esp32-lsl.py --max-gaps N` (и в обёртке `-MaxGaps N` в `e0-edge-gate.ps1`).
+- **Амплитуда по каналам:** по умолчанию только `WARN` (тихий канал не валит E0). Старый строгий режим: `validate-esp32-lsl.py --strict-amplitude` или `e0-edge-gate.ps1 -StrictAmplitude`.
 
 Полный чеклист P0–P5 и качественные критерии (блокировки прошивки, serial) остаются в [esp32-single-esp-prerequisites.md](../architecture/esp32-single-esp-prerequisites.md).
 

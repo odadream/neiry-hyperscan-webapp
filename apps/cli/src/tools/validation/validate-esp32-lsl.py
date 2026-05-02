@@ -114,6 +114,7 @@ def validate_all_streams(
     name_pattern: str = None,
     min_streams: Optional[int] = None,
     max_gaps: Optional[int] = None,
+    strict_amplitude: bool = False,
 ):
     stream_infos = resolve_all_neiry_streams(name_pattern=name_pattern)
     if not stream_infos:
@@ -166,7 +167,8 @@ def validate_all_streams(
             span = maxv - minv
             status = "PASS" if span > 10 and span < 300_000 else "WARN"
             print(f"    {ch}: {minv:8.1f} .. {maxv:8.1f} µV  [{status}]")
-            if status == "WARN":
+            # Quiet channels are common on real hardware; E0 gate keys off rate + ch count.
+            if strict_amplitude and status == "WARN":
                 all_ok = False
         
         if stats['gaps'] > 0:
@@ -202,6 +204,11 @@ def main():
         default=None,
         help="Exit 1 if any stream exceeds this count of >15ms inter-sample gaps (optional strict gate)",
     )
+    parser.add_argument(
+        "--strict-amplitude",
+        action="store_true",
+        help="Fail if any channel span is outside the heuristic band (legacy; default is warn-only)",
+    )
     args = parser.parse_args()
     sys.exit(
         validate_all_streams(
@@ -209,6 +216,7 @@ def main():
             args.name_pattern,
             min_streams=args.min_streams,
             max_gaps=args.max_gaps,
+            strict_amplitude=args.strict_amplitude,
         )
     )
 

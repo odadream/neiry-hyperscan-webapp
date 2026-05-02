@@ -240,6 +240,7 @@ flowchart LR
 |------|-----------|
 | 2026-05-02 | Первая версия: консолидация spectacle, roadmap, gateway-v2, разруливание ingress. |
 | 2026-05-03 | **E0:** добавлены `scripts/e0-edge-gate.ps1`, `docs/ops/e0-edge-gate.md`, флаги `--min-streams` / `--max-gaps` в `validate-esp32-lsl.py` для повторяемой проверки 1×ESP×3 по LSL. |
+| 2026-05-03 | **E0:** `validate-esp32-lsl.py` — амплитуда по каналам по умолчанию warn-only; `--strict-amplitude` / `e0-edge-gate -StrictAmplitude` для прежнего строгого режима. |
 | 2026-05-03 | G0 (Phase 0) выполнено: DSP шлёт OSC bundle на Gateway (порт 7000) с частотой `osc.frame_rate_hz` (default 30 Hz, флаг `osc.bundle_mode`); один кадр для 12 устройств автоматически разбивается на несколько bundle ≤ MTU 1400 B (`MAX_BUNDLE_BYTES` в `osc_sender.py`). Unifier coalescит `dsp.bandpower` и `sync.matrix` через `GATEWAY_FRAME_INTERVAL_MS` (default 33). TD-канал остаётся per-message на 7002. Конфликт OSC-портов между `apps/dsp-engine/config.json` и `scripts/start-services.ps1` снят. Smoke: `apps/dsp-engine/tests/smoke_g0_bundle.py`. |
 
 ---
