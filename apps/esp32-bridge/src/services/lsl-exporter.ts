@@ -12,6 +12,7 @@ export interface LSLOutletConfig {
   channels: string[];
   sampleRate: number;
   serial?: string;
+  moduleId?: string;
 }
 
 export class LSLExporter {
@@ -97,6 +98,7 @@ export class LSLExporter {
         channels: config.channels,
         sample_rate: config.sampleRate,
         serial: config.serial,
+        module_id: config.moduleId,
       });
       this.configs.set(config.deviceId, config);
       this.logger.info(`Registered LSL outlet: ${config.deviceName}`);

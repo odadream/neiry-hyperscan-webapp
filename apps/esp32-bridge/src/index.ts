@@ -36,7 +36,7 @@ async function main(): Promise<void> {
     targetMacs,
   });
   const reporter = new DiagnosticsReporter(
-    join(process.cwd(), '..', '..', 'var', 'logs', 'esp32-bridge', `run_${new Date().toISOString().replace(/[:.]/g, '-')}`),
+    join(process.cwd(), '..', '..', 'var', 'logs', 'esp32-bridge', config.moduleId, `run_${new Date().toISOString().replace(/[:.]/g, '-')}`),
   );
   await reporter.init();
 
@@ -57,7 +57,7 @@ async function main(): Promise<void> {
   gateway?.connect();
 
   serial.on('event', (event) => {
-    handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter).catch((error: unknown) => {
+    handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter, config.moduleId).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       logger.error('event handler failed', { message });
     });
@@ -226,6 +226,7 @@ async function handleEvent(
   logger: Logger,
   reporter: DiagnosticsReporter,
   lslExporter: LSLExporter,
+  moduleId: string,
 ): Promise<void> {
   gateway?.sendEvent(event);
   await reporter.onEvent(event);
@@ -269,7 +270,7 @@ async function handleEvent(
     logger.info('Creating LSL outlet for device', { mac });
     await lslExporter.createOutlet({
       deviceId: mac,
-      deviceName: `Neiry-${mac.slice(-5).replace(/:/g, '')}`,
+      deviceName: `Neiry-${moduleId}-${mac.slice(-5).replace(/:/g, '')}`,
       channels: EEG_CHANNELS,
       sampleRate: EEG_SAMPLE_RATE,
     });
