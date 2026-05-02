@@ -214,20 +214,55 @@ export class SerialTransport {
     const trimmed = line.trim();
     if (trimmed.length === 0) return;
     this.emitter.emit('rawLine', trimmed);
+
+    // Try parse as single JSON first
     try {
       const event = JSON.parse(trimmed) as BridgeEvent;
       this.emitter.emit('event', event);
+      return;
     } catch {
-      // Detect binary corruption: lines that contain null bytes or many control chars
-      // are likely interleaved binary packet fragments, not genuine JSON errors.
-      const nullBytes = (trimmed.match(/\0/g) ?? []).length;
-      const controlChars = (trimmed.match(/[\x00-\x08\x0b-\x0c\x0e-\x1f]/g) ?? []).length;
-      const isBinaryCorruption = nullBytes > 0 || controlChars > trimmed.length * 0.1;
-      if (isBinaryCorruption) {
-        this.emitter.emit('rawLine', `[binary-resync] ${trimmed.slice(0, 80)}`);
-      } else {
-        this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
+      // fall through to split-by-nested-JSON recovery
+    }
+
+    // Firmware race condition: multiple JSON objects concatenated without newline.
+    // Try to extract each top-level JSON object by bracket matching.
+    const events: BridgeEvent[] = [];
+    let depth = 0;
+    let start = -1;
+    for (let i = 0; i < trimmed.length; i++) {
+      if (trimmed[i] === '{') {
+        if (depth === 0) start = i;
+        depth++;
+      } else if (trimmed[i] === '}') {
+        depth--;
+        if (depth === 0 && start !== -1) {
+          const candidate = trimmed.slice(start, i + 1);
+          try {
+            events.push(JSON.parse(candidate) as BridgeEvent);
+          } catch {
+            // ignore malformed nested candidate
+          }
+          start = -1;
+        }
       }
+    }
+
+    if (events.length > 0) {
+      for (const event of events) {
+        this.emitter.emit('event', event);
+      }
+      return;
+    }
+
+    // Detect binary corruption: lines that contain null bytes or many control chars
+    // are likely interleaved binary packet fragments, not genuine JSON errors.
+    const nullBytes = (trimmed.match(/\0/g) ?? []).length;
+    const controlChars = (trimmed.match(/[\x00-\x08\x0b-\x0c\x0e-\x1f]/g) ?? []).length;
+    const isBinaryCorruption = nullBytes > 0 || controlChars > trimmed.length * 0.1;
+    if (isBinaryCorruption) {
+      this.emitter.emit('rawLine', `[binary-resync] ${trimmed.slice(0, 80)}`);
+    } else {
+      this.emitter.emit('error', new Error(`Invalid JSON from ESP32: ${trimmed}`));
     }
   }
 

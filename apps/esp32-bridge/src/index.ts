@@ -108,7 +108,7 @@ async function main(): Promise<void> {
   }, 1_000).unref();
 
   let shuttingDown = false;
-  const shutdown = async (): Promise<void> => {
+  async function shutdown(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.warn('Stopping bridge');
@@ -127,7 +127,7 @@ async function main(): Promise<void> {
       pass: result.pass,
     });
     process.exit(0);
-  };
+  }
 
   const controlServer = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/shutdown') {
