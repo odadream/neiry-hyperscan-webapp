@@ -2,6 +2,8 @@
 
 > **🚨 AGENT MUST READ FIRST:** [`docs/ops/GOLDEN_RULES.md`](docs/ops/GOLDEN_RULES.md) — hard-won rules, anti-patterns, checklists, and decision trees. Reading this prevents 80% of repeat mistakes.
 
+> **Planned architecture (single entry):** [`docs/architecture/planned-architecture-master.md`](docs/architecture/planned-architecture-master.md) — target system, current vs hall, consolidated implementation roadmap (tracks E/G/D/C/O). Use this when planning or changing ingestion, Gateway, DSP, or fleet layout.
+
 ## Project Overview
 
 Multi-device EEG streaming pipeline for Neiry Headband Pro. Collects BLE EEG data, processes it with FFT bandpower DSP, and streams via LSL/OSC/WebSocket.
@@ -52,7 +54,7 @@ neiry-hyperscan-webapp/
 │   └── legacy/                 # Deprecated scripts (see README)
 │
 ├── docs/                       # Documentation (ONLY here)
-│   ├── architecture/           # System design docs
+│   ├── architecture/           # System design docs (start: planned-architecture-master.md)
 │   ├── protocols/              # BLE, OSC, LSL protocols
 │   ├── research/               # Investigation notes (current + archive/)
 │   ├── ops/                    # Runbooks and procedures

@@ -1,0 +1,246 @@
+# Планируемая архитектура — единая точка входа (master)
+
+**Назначение:** один файл, к которому можно обратиться **в любой момент** и с **любым контекстом**: что строим, что уже есть, какие две линии развития согласованы, в каком порядке внедрять.  
+**Аудитория:** разработчики, операторы зала, агенты IDE.  
+**Статус:** живой консолидированный план; детали алгоритмов и протоколов — в связанных документах ниже.
+
+---
+
+## 1. Как пользоваться этим документом
+
+| Если вы… | Действие |
+|-----------|----------|
+| **Новый агент / нет контекста** | Прочитайте §2–§4, затем §7 (дорожная карта). Остальное — по ссылкам. |
+| **Меняете Gateway** | §4.2, §5 (роли ingress), [gateway-v2-tech-design.md](gateway-v2-tech-design.md). |
+| **Меняете ESP / bridge / оркестратор** | §4.1, [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md), [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md). |
+| **Готовите спектакль (live)** | [spectacle-target-architecture.md](spectacle-target-architecture.md) + §5 + §7. |
+| **Нужны жёсткие правила Windows / LSL** | [../ops/GOLDEN_RULES.md](../ops/GOLDEN_RULES.md), `AGENTS.md`. |
+
+Обязательно к прочтению для любых изменений в пайплайне: [`../ops/GOLDEN_RULES.md`](../ops/GOLDEN_RULES.md).
+
+---
+
+## 2. Контекст за 60 секунд
+
+- **Устройство:** Neiry Headband Pro, EEG по BLE.  
+- **Два пути ingestion (репозиторий):**  
+  1. **CLI** (`apps/cli`) + Windows BLE — лаб, parity, **не** целевой критический контур для зала.  
+  2. **ESP32 fleet** (`apps/esp32-firmware`) → USB serial → **`esp32-bridge`** → **LSL** — **целевой контур для спектакля и масштаба до 12 гарнитур** (несколько ESP × до 3 BLE ACL).  
+- **Верхний слой:** `apps/gateway` (WebSocket, агрегация, команды), `apps/dashboard`, TouchDesigner и прочие клиенты.  
+- **DSP:** bandpower, sync-метрики и т.д. — сегодня в основном отдельные Python-процессы / скрипты; **целевое состояние зала** — **один процесс DSP Engine** с множеством LSL inlet (см. §5).
+
+---
+
+## 3. Две картины: «как сейчас» и «целевой зал»
+
+| Аспект | Как сейчас (репо + практика 2026-Q2) | Целевой зал (спектакль + согласованный план) |
+|--------|--------------------------------------|---------------------------------------------|
+| BLE → сырьё | ESP path реализован; лимиты 3 ACL/ESP изучаются | Только ESP path в критическом контуре |
+| LSL outlets | N процессов `esp32-bridge`, префиксы `ESP32_MODULE_ID` | То же + предсказуемые имена для 12 потоков |
+| Кто читает сырой LSL | **Gateway** поднимает дочерние Python `lsl-bridge.py` на потоки ([`apps/gateway/src/lsl-inlet.ts`](../../apps/gateway/src/lsl-inlet.ts)) + отдельные DSP-скрипты в лабе | **Один DSP Engine** (один процесс Python / один родитель `pylsl` для всех 12 inlet); **Gateway не конкурирует за сырой LSL** в зале |
+| Признаки → Gateway | OSC / разрозненные пути; шторм событий — известная проблема | Батч 30 Hz (или эквивалент): см. Gateway v2 Phase 0 |
+| TD | Несколько контрактов (legacy WS, OSC) | **Один выбранный канон на шоу**: `td.frame.v1` **или** согласованный OSC+WS; не оба без явного правила |
+| Команды на устройства | Dashboard → Gateway → IPC CLI **или** сценарии bridge | Dashboard → Gateway → **маршрут на нужный bridge** (fleet / оркестратор HTTP) → serial JSON на ESP |
+
+**Важно:** строка «Gateway читает LSL» — это **текущая реализация и фаза G1 roadmap**, а не финальное состояние зала. Оба утверждения в документации **корректны в своей фазе**; переход описан в §7.
+
+---
+
+## 4. Целевая логическая архитектура (единая схема)
+
+Ниже — **целевое** состояние после rollout (см. §7). Промежуточные этапы могут временно совмещать legacy ingress.
+
+```mermaid
+flowchart TB
+  subgraph edge [Периферия]
+    HB[Headband до 12]
+    ESP[ESP32-C5 fleet 4x3]
+    HB --> ESP
+  end
+
+  subgraph ingest [Ingestion host]
+    ORCH[Orchestrator PowerShell + profile JSON]
+    REL[serial-relay TCP optional]
+    BR[esp32-bridge x N]
+    ESP --> REL
+    REL --> BR
+    ORCH --> BR
+    ORCH --> REL
+  end
+
+  subgraph raw [Сырой сигнал]
+    LSL[LSL outlets Neiry-mX-*]
+    BR --> LSL
+  end
+
+  subgraph compute [Вычисления зала]
+    DSP[DSP Engine single Python pylsl 12 inlets]
+    LSL --> DSP
+  end
+
+  subgraph app [Приложения]
+    GW[Gateway Node state QoS commands]
+    DASH[Dashboard]
+    TD[TouchDesigner]
+    DSP -->|batched features OSC or internal| GW
+    DSP -->|optional direct OSC policy| TD
+    GW --> DASH
+    GW --> TD
+    DASH -->|WS commands| GW
+    GW -->|route to module| ORCH
+  end
+
+  subgraph obs [Наблюдаемость]
+    VAR[var/logs var/data]
+    GW --> VAR
+    BR --> VAR
+    DSP --> VAR
+  end
+```
+
+### 4.1 Плоскость данных (кратко)
+
+1. ESP → (опционально relay) → bridge → **LSL сырья**.  
+2. **DSP Engine** забирает все нужные LSL-потоки, считает качество / bandpower / neurosync, пишет сессии при необходимости.  
+3. В Gateway попадают **уже агрегированные** данные (не per-sample шторм), плюс статусы от bridge/fleet.  
+4. TD и Dashboard получают данные по **выбранному** контракту (§3).
+
+### 4.2 Плоскость управления
+
+- Оператор / сцена: **Dashboard** → WebSocket → **Gateway** → **HTTP fleet / оркестратор** → нужный **bridge** → serial JSON → **ESP**.  
+- Здоровье fleet: агрегированный endpoint (например `http://127.0.0.1:18888/health`) — см. [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md).
+
+### 4.3 Идентичность и конфиг
+
+- Сквозной `deviceId` / label; LSL имена с модулем (`ESP32_MODULE_ID`).  
+- Группы пар для sync (например `var/config/sync-groups.json`) — читает DSP, чтобы не считать полный граф на сцене; см. [spectacle-target-architecture.md](spectacle-target-architecture.md) §0.
+
+---
+
+## 5. Зафиксированные архитектурные решения (разруливание противоречий)
+
+1. **LSL и Windows:** не запускать несколько потребителей `liblsl` из **одного родителя Python** через `subprocess` так, как это ломает multicast; для Node — отдельные дочерние процессы Python допустимы, но **в зале** целимся в **один** DSP-процесс на весь сырой EEG — см. `AGENTS.md`.  
+2. **Gateway v2 чертёж** показывает `LSLIngress` — это отражает **текущий и переходный** дизайн агрегации в Node. **Финальный зал:** сырой LSL **не** является обязательным входом Gateway; ingress признаков — батч от DSP (и статусы от bridge). Документ v2 остаётся источником по **кадру, QoS, `td.frame.v1`**; источник сырья эволюционирует.  
+3. **Два канала в TD (DSP→TD и Gateway→TD):** по умолчанию на шоу выбирается **один** канонический путь; второй только как явно включённый fallback для репетиции.  
+4. **CLI path** остаётся для лаба и диагностики, не объявляется устаревшим кодом в этом master-документе; **SLO спектакля** к нему не привязывается.
+
+---
+
+## 6. План реализации (rollup)
+
+Фазы сгруппированы по **дорожкам**. Порядок внутри дорожки — логический; часть работ можно параллелить, если не нарушены зависимости внизу таблицы.
+
+### 6.1 Дорожка E — Edge (ESP + bridge + fleet)
+
+| ID | Содержание | Критерий выхода | Детали |
+|----|------------|-----------------|--------|
+| **E0** | Стабилизация **1 ESP × 3** гарнитуры: метрики Hz, reconnect, serial | Критерии из [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) §5 | [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md) G0 |
+| **E1** | Multi-bridge: N COM, `ESP32_MODULE_ID`, оркестратор, fleet `/health` | 12 потоков LSL без коллизий имён на одной машине (тест по возможности) | G1 в roadmap |
+| **E2** | Наблюдаемость edge: diag, runbooks, preflight COM | Документированный старт/стоп, минимальный автотест | G2 |
+| **E3** | Политики деградации при обрыве одной гарнитуры / модуля | Сценарий «один выпал» не валит весь кадр | G3 + spectacle SLO |
+
+### 6.2 Дорожка G — Gateway (транспорт, кадр, QoS)
+
+Источник фаз: [gateway-v2-tech-design.md](gateway-v2-tech-design.md) §Implementation plan.
+
+| ID | Содержание | Критерий выхода |
+|----|------------|-----------------|
+| **G0** _(done 2026-05-03)_ | Ingress normalization: OSC bundles 30 Hz от DSP, coalescing в Unifier (33 ms), `osc-listener.parseAll`. Порты согласованы: DSP → Gateway `7000`, DSP → TD `7002`. `GatewayClient` reconnect — переносится в G-A. | Нет шторма per-sample на WS; bundles доходят до Gateway без `Parse error` |
+| **G-A** | `FrameClock` + `FrameAssembler`, флаг `GATEWAY_V2_FRAME_MODE`; устойчивость `esp32-bridge → Gateway` (reconnect) | `td.frame.v1` доступен клиентам |
+| **G-A.5** | Per-client latest-only WS queue, лимиты буфера | Заметное снижение лагов при burst |
+| **G-B** | Планировщик P0/P1/P2, OSC compact (opt-in) | Деградация предсказуема |
+| **G-C** | `gateway.health.v1`, логи в `var/logs/` | Dashboard / оператор видят здоровье |
+| **G-D** | Валидация 12 устройств / пересмотр топологии | Отчёт в `var/logs/`, критерии DoD v2 |
+
+**Зависимость:** **G0** логически блокирует смысл G-A, если вход остаётся event-driven штормом.
+
+### 6.3 Дорожка D — DSP Engine (целевой зал)
+
+| ID | Содержание | Критерий выхода |
+|----|------------|-----------------|
+| **D0** | Репозиторий / пакет `apps/dsp-engine/` (или согласованное имя): один процесс, множественные LSL inlet, конфиг устройств | 12 inlet в одном процессе в тесте; запись в `var/` по политике |
+| **D1** | Модули признаков: качество, bandpower, артефакты (минимум для сцены) | Выход на батч 30 Hz к Gateway |
+| **D2** | Neurosync (PLV / wPLI / coherence по политике), чтение `sync-groups.json` | Sync matrix без полного O(n²) если не нужно |
+| **D3** | Интеграция с Gateway: замена разрозненных скриптов на один продакшен-процесс в `start-services` / runbook | Документированный один процесс в зале |
+
+**Зависимость:** **D0–D1** можно начинать параллельно с **G-A**, но **полный зал без сырого LSL в Gateway** завершится после **D3** и переключения ingress.
+
+### 6.4 Дорожка C — Контракты и клиенты
+
+| ID | Содержание | Критерий выхода |
+|----|------------|-----------------|
+| **C0** | Зафиксировать **один** TD-контракт на шоу в доке + флаги | Страница в `docs/protocols/` или ссылка из [gateway-websocket-api.md](../protocols/gateway-websocket-api.md) |
+| **C1** | Dashboard: команды на правильный модуль в fleet | E2E тест руками по runbook |
+| **C2** | TouchDesigner: патч под выбранный контракт | Репетиция ≥60 мин @30 FPS |
+
+### 6.5 Дорожка O — Операции и безопасность
+
+| ID | Содержание | Критерий выхода |
+|----|------------|-----------------|
+| **O0** | Preflight: fleet health + «DSP видит N потоков» + один кадр TD | Один скрипт или чеклист в `docs/ops/` |
+| **O1** | Threat model: WS, fleet HTTP, bind localhost в зале | Короткий документ в `docs/ops/` или секция здесь + ссылка |
+
+---
+
+## 7. Зависимости между дорожками (порядок «когда что»)
+
+```mermaid
+flowchart LR
+  E0[E0 Edge 1x3] --> E1[E1 Multi-bridge]
+  E1 --> G0[G0 Gateway batch ingress]
+  E1 --> D0[D0 DSP Engine skeleton]
+  D0 --> D1[D1 DSP features]
+  G0 --> GA[G-A Frame pipeline]
+  D1 --> G0
+  D1 --> D2[D2 Neurosync]
+  GA --> GC[G-C Observability]
+  D2 --> D3[D3 Replace fragmented DSP]
+  D3 --> O0[O0 Preflight]
+  GC --> O0
+  E2[E2 Edge ops] -.-> E1
+  C0[C0 Contracts] -.-> GA
+```
+
+**Минимальный критический путь к первому «гладкому» залу:** `E0 → E1 → G0 → D0/D1 → G-A`, затем наблюдаемость и preflight.
+
+---
+
+## 8. Definition of Done (архитектура зала)
+
+Считаем архитектуру **внедрённой для спектакля**, когда одновременно:
+
+1. **Edge:** топология 4×3 (или утверждённая альтернатива после E0) держит сессию по критериям E3.  
+2. **DSP:** один процесс забирает все сырые LSL спектакля; Gateway **не** требует собственных inlet сырого EEG для этого сеанса.  
+3. **Gateway:** работает кадровый контур (≥30 FPS фактически) с QoS; есть health-сигналы.  
+4. **Клиенты:** Dashboard и TD работают по **задокументированному** одному канону.  
+5. **Ops:** preflight пройден, логи в `var/logs/` подтверждают прогон.
+
+Полный чеклист Gateway v2: [gateway-v2-tech-design.md](gateway-v2-tech-design.md) §Definition of done.
+
+---
+
+## 9. Указатель документации (глубина)
+
+| Тема | Документ |
+|------|----------|
+| Сценический SLO, принципы зала | [spectacle-target-architecture.md](spectacle-target-architecture.md) |
+| Масштаб 12, G0–G3, fleet | [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md) |
+| Кадр, QoS, фазы Gateway | [gateway-v2-tech-design.md](gateway-v2-tech-design.md) |
+| Абстрактный dataflow + legacy CLI | [system-dataflow.md](system-dataflow.md) |
+| Статус измерений ESP32 multi-device | [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md) |
+| WebSocket API | [gateway-websocket-api.md](../protocols/gateway-websocket-api.md) |
+| Золотые правила | [../ops/GOLDEN_RULES.md](../ops/GOLDEN_RULES.md) |
+| Внешний детальный план Kimi (модули A–E, порты UI) | Сводка в [spectacle-target-architecture.md](spectacle-target-architecture.md) §0; полный текст — у автора в `.kimi/plans/` — рекомендуется копия в `docs/research/` для git |
+
+---
+
+## 10. История изменений (master)
+
+| Дата | Изменение |
+|------|-----------|
+| 2026-05-02 | Первая версия: консолидация spectacle, roadmap, gateway-v2, разруливание ingress. |
+| 2026-05-03 | G0 (Phase 0) выполнено: DSP шлёт OSC bundle на Gateway (порт 7000) с частотой `osc.frame_rate_hz` (default 30 Hz, флаг `osc.bundle_mode`); один кадр для 12 устройств автоматически разбивается на несколько bundle ≤ MTU 1400 B (`MAX_BUNDLE_BYTES` в `osc_sender.py`). Unifier coalescит `dsp.bandpower` и `sync.matrix` через `GATEWAY_FRAME_INTERVAL_MS` (default 33). TD-канал остаётся per-message на 7002. Конфликт OSC-портов между `apps/dsp-engine/config.json` и `scripts/start-services.ps1` снят. Smoke: `apps/dsp-engine/tests/smoke_g0_bundle.py`. |
+
+---
+
+*При существенном изменении целевой топологии или фаз — обновляйте этот файл и строку в §10 в том же PR.*

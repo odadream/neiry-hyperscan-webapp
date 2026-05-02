@@ -136,6 +136,8 @@ neiry-hyperscan-webapp/
 
 ## Architecture
 
+**Planned system (ESP fleet, Gateway v2, DSP engine, rollout phases):** [`docs/architecture/planned-architecture-master.md`](docs/architecture/planned-architecture-master.md).
+
 ```
 Headband (BLE) → CLI (TypeScript) → LSL Bridge (Python) → OSC → Visualizer
                                     ↓

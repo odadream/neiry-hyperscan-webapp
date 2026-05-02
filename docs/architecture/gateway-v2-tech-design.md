@@ -4,6 +4,8 @@
 > **Updated:** 2026-04-28  
 > **Status:** Draft — pending Phase 0 completion
 
+**Контекст всей системы и порядок фаз относительно Edge/DSP:** см. [planned-architecture-master.md](planned-architecture-master.md) (дорожки G vs D vs E).
+
 ## Goal
 
 Build `Gateway v2` for stable real-time delivery from up to 12 Neiry HeadBand Pro devices to TouchDesigner and Dashboard with:
@@ -211,17 +213,18 @@ Dashboard must show:
 
 ## Implementation plan
 
-### Phase 0: Ingress normalization (Prerequisite)
+### Phase 0: Ingress normalization (Prerequisite) — _done 2026-05-03_
 
-> **Blocking for Phase A.** Without this, `FrameAssembler` will still be fed by an event storm from Python DSP.
+> **Blocking for Phase A.** Without this, `FrameAssembler` would still be fed by an event storm from Python DSP.
 
-1. **Batch protocol from Python DSP to Gateway.**
-   - Replace OSC per-value broadcast from `lsl-bandpower-osc.py` and `lsl-intersync-osc.py` with a **batched JSONL stream** (TCP or UDP bundle) sent at 30 Hz.
-   - Each batch contains bandpower for all devices + sync matrix snapshot.
-   - Add `apps/cli/src/tools/dsp-batch-sender.py` as a drop-in replacement for the two legacy scripts.
-   - Fallback: keep OSC ingress for legacy mode, but mark it deprecated.
+1. **Batch protocol from Python DSP to Gateway.** _Implemented via OSC bundles, 30 Hz._
+   - `apps/dsp-engine/src/main.py` runs the update loop at `osc.frame_rate_hz` (default 30) and emits **one OSC bundle per tick** to Gateway via `OSCSender.send_frame_to_gateway` (`apps/dsp-engine/src/osc_sender.py`). The bundle carries bandpower, quality, status (and sync pairs when enabled) for all devices.
+   - Gateway parses every message in the bundle: see `parseAll` in `apps/gateway/src/osc-listener.ts` (previously the parser only delivered the first message of a bundle).
+   - Gateway `Unifier` coalesces `dsp.bandpower` and `sync.matrix` updates into one broadcast per tick (`GATEWAY_FRAME_INTERVAL_MS`, default 33) — see `flushFrame()` in `apps/gateway/src/unifier.ts`.
+   - Ports: DSP → Gateway `7000`, DSP → TD `7002` (TD stays per-message because `OSC In CHOP` does not reliably parse bundles). Topology recorded in `docs/architecture/planned-architecture-master.md` §6.2.
+   - Fallback: `osc.bundle_mode = false` reverts the Gateway channel to per-message OSC for debug.
 
-2. **ESP32-bridge GatewayClient resilience.**
+2. **ESP32-bridge GatewayClient resilience.** _Moved to Phase A._
    - Add exponential backoff reconnect in `apps/esp32-bridge/src/transport/gateway-client.ts`.
    - Handle `close` / `error` events with retry cap (max 30s interval).
    - Add `gatewayClient.state: connecting | open | closed` metric for health reporting.

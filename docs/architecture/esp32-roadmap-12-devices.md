@@ -1,7 +1,9 @@
 # Roadmap: от 3 к 12 гаджетам (Neiry Headband Pro → LSL)
 
 **Audience:** любой агент/разработчик с нулевым контекстом по репозиторию.  
-**Scope:** ingestion через ESP32 BLE central + `esp32-bridge` + LSL/Gateway.  
+**Scope:** ingestion через ESP32 BLE central + `esp32-bridge` + LSL/Gateway.
+
+**Единый план архитектуры и реализации (включая Gateway и DSP):** [planned-architecture-master.md](planned-architecture-master.md).  
 **Baseline (2026-05):** один ESP32-C5 в роли NimBLE central держит до **3** одновременных BLE-соединений (лимит `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`). Три девайса уже подключаются; устойчивый **250 Hz на каждом** при трёх одновременно — открытый вопрос (см. [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md)).
 
 ---
@@ -97,6 +99,7 @@
 
 ## 5. Связанные документы
 
+- [spectacle-target-architecture.md](spectacle-target-architecture.md) — **целевая архитектура для спектакля** (live): ingestion fleet, Gateway, TD, SLO.  
 - [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) — **локальный** план одного ESP.  
 - [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md) — текущие измерения и open issues.  
 - [esp32-c5-ble-bridge-architecture.md](esp32-c5-ble-bridge-architecture.md) — черновой архитектурный контекст моста.

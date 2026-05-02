@@ -1,5 +1,9 @@
 # System Dataflow
 
+**Планируемая архитектура и порядок внедрения (master):** [planned-architecture-master.md](planned-architecture-master.md).
+
+**Спектакль (live, целевой контур):** см. [spectacle-target-architecture.md](spectacle-target-architecture.md) — канонический путь ingestion и роли узлов.
+
 ```mermaid
 flowchart LR
   neiryDevices[NeiryDevices] --> gatewayIngress[GatewayIngress]
@@ -45,4 +49,4 @@ When perception, media, and effects services exist, extend this diagram with the
 
 ---
 
-*Updated: 2026-04-25*
+*Updated: 2026-05-02*
