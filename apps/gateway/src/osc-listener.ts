@@ -1,4 +1,4 @@
-// OSC UDP listener on port 7002 — parses bandpower, battery, sync messages.
+// OSC UDP listener — parses bandpower, battery, sync messages (port from env, default 7002).
 
 import { createSocket, type RemoteInfo } from 'dgram';
 
@@ -17,10 +17,11 @@ export class OSCListener {
 
   start(): void {
     this.running = true;
-    this.socket.on('message', (buf: Buffer, rinfo: RemoteInfo) => {
+    this.socket.on('message', (buf: Buffer, _rinfo: RemoteInfo) => {
       try {
-        const msg = this.parse(buf);
-        if (msg) this.onMessage(msg);
+        for (const msg of this.parseAll(buf)) {
+          this.onMessage(msg);
+        }
       } catch (err) {
         console.error('[OSC] Parse error:', err);
       }
@@ -35,28 +36,25 @@ export class OSCListener {
     this.socket.close();
   }
 
-  private parse(buf: Buffer): OSCMessage | null {
-    // Simple OSC bundle/message parser
-    let offset = 0;
-
-    // Check for bundle
+  /** Parse one datagram: a single OSC message, or every message inside an OSC bundle. */
+  private parseAll(buf: Buffer): OSCMessage[] {
     if (buf.subarray(0, 8).toString() === '#bundle\0') {
-      offset = 16; // skip #bundle\0 + timetag
+      let offset = 16; // skip #bundle\0 + timetag
       const messages: OSCMessage[] = [];
       while (offset < buf.length) {
         if (offset + 4 > buf.length) break;
         const size = buf.readInt32BE(offset);
         offset += 4;
-        if (offset + size > buf.length) break;
+        if (size < 0 || offset + size > buf.length) break;
         const msg = this.parseMessage(buf.subarray(offset, offset + size));
         if (msg) messages.push(msg);
         offset += size;
       }
-      // Return only first message for simplicity (bundles rare in our pipeline)
-      return messages[0] ?? null;
+      return messages;
     }
 
-    return this.parseMessage(buf);
+    const one = this.parseMessage(buf);
+    return one ? [one] : [];
   }
 
   private parseMessage(buf: Buffer): OSCMessage | null {

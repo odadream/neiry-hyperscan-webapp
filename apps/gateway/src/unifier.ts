@@ -47,17 +47,61 @@ export class Unifier {
   private syncPairs: SyncPair[] = [];
   private systemStatus: SystemStatus | null = null;
   private eegFlushInterval?: ReturnType<typeof setInterval>;
+  // G0: coalesce per-message OSC updates into one broadcast per frame tick.
+  // Without this, 30 Hz × 12 devices × 4 bands floods the WS layer.
+  private frameInterval?: ReturnType<typeof setInterval>;
+  private bandpowerDirty = new Set<string>();
+  private syncDirty = false;
 
   constructor(private wss: GatewayWebSocketServer, private executor: CommandExecutor) {}
 
   start(): void {
     // Flush EEG buffers every 200ms (~5 Hz WebSocket updates)
     this.eegFlushInterval = setInterval(() => this.flushEEG(), 200);
+    const frameMs = Number(process.env.GATEWAY_FRAME_INTERVAL_MS) || 33;
+    this.frameInterval = setInterval(() => this.flushFrame(), frameMs);
   }
 
   stop(): void {
     if (this.eegFlushInterval) clearInterval(this.eegFlushInterval);
+    if (this.frameInterval) clearInterval(this.frameInterval);
   }
+
+  /** Drain coalesced bandpower / sync updates as one broadcast per device. */
+  private flushFrame(): void {
+    if (this.bandpowerDirty.size > 0) {
+      for (const deviceId of this.bandpowerDirty) {
+        if (deviceId === 'all') {
+          // 'all' has no DeviceState; track latest aggregate separately.
+          if (this.lastAllBandpower) {
+            this.wss.broadcast({
+              type: 'dsp.bandpower',
+              deviceId: 'all',
+              ...this.lastAllBandpower,
+            });
+          }
+          continue;
+        }
+        const dev = this.devices.get(deviceId);
+        if (!dev || !dev.bandpower) continue;
+        this.wss.broadcast({
+          type: 'dsp.bandpower',
+          deviceId,
+          ...dev.bandpower,
+        });
+      }
+      this.bandpowerDirty.clear();
+    }
+
+    if (this.syncDirty) {
+      this.wss.broadcast({ type: 'sync.matrix', pairs: this.syncPairs });
+      this.syncDirty = false;
+    }
+  }
+
+  /** Latest aggregate bandpower across devices (for `deviceId === 'all'`). */
+  private lastAllBandpower: Partial<Record<'theta' | 'alpha' | 'beta' | 'gamma', number>> | null =
+    null;
 
   // --- LSL EEG samples ---
   onEEGSample(deviceId: string, sample: EEGSample): void {
@@ -330,8 +374,12 @@ export class Unifier {
   }
 
   private updateBandpower(deviceId: string, band: string, value: number): void {
+    // G0: mutate state and mark dirty; flushFrame() emits one broadcast per
+    // device per tick instead of one per band per message.
     if (deviceId === 'all') {
-      this.wss.broadcast({ type: 'dsp.bandpower', deviceId: 'all', [band]: value });
+      if (!this.lastAllBandpower) this.lastAllBandpower = {};
+      (this.lastAllBandpower as Record<string, number>)[band] = value;
+      this.bandpowerDirty.add('all');
       return;
     }
     let dev = this.devices.get(deviceId);
@@ -342,11 +390,7 @@ export class Unifier {
     }
     if (!dev.bandpower) dev.bandpower = { theta: 0, alpha: 0, beta: 0, gamma: 0 };
     (dev.bandpower as Record<string, number>)[band] = value;
-    this.wss.broadcast({
-      type: 'dsp.bandpower',
-      deviceId,
-      ...dev.bandpower,
-    });
+    this.bandpowerDirty.add(deviceId);
   }
 
   private updateSync(pairKey: string, metric: string, band: string, value: number): void {
@@ -358,7 +402,8 @@ export class Unifier {
     }
     const target = metric === 'plv' ? pair.plv : metric === 'wpli' ? pair.wpli : pair.coherence;
     target[band] = value;
-    this.wss.broadcast({ type: 'sync.matrix', pairs: this.syncPairs });
+    // G0: mark dirty; one sync.matrix broadcast per tick, not per value.
+    this.syncDirty = true;
   }
 
   private resolveShortId(shortId: string): string {
