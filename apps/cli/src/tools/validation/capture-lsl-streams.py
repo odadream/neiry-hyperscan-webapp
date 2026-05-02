@@ -24,12 +24,14 @@ except ImportError:
 
 def resolve_eeg_streams(timeout: float = 5.0):
     print(f"[LSL] Resolving EEG streams (timeout {timeout}s)...")
-    streams = pylsl.resolve_byprop("type", "EEG", timeout=timeout)
-    if not streams:
+    # resolve_streams is more reliable than resolve_byprop on Windows
+    streams = pylsl.resolve_streams(timeout)
+    eeg_streams = [s for s in streams if s.type() == "EEG"]
+    if not eeg_streams:
         print("ERROR: No EEG streams found. Start ESP32 bridge or CLI first.")
         return []
     result = []
-    for s in streams:
+    for s in eeg_streams:
         print(f"  -> {s.name()} | {s.channel_count()}ch @ {s.nominal_srate()}Hz | source_id={s.source_id()}")
         result.append(s)
     return result
@@ -53,7 +55,7 @@ def capture(duration_sec: int, outdir: Path):
         inlet = pylsl.StreamInlet(s)
         inlet.open_stream()
         inlets.append(inlet)
-        sid = s.source_id() or s.name().replace(" ", "_")
+        sid = (s.source_id() or s.name().replace(" ", "_")).replace(":", "-")
         fname = outdir / f"{timestamp}_{sid}.csv"
         f = open(fname, "w", newline="", buffering=1)
         files[sid] = f
@@ -73,7 +75,7 @@ def capture(duration_sec: int, outdir: Path):
                 sample, ts = inlet.pull_sample(timeout=0.0)
                 if sample is None:
                     continue
-                sid = inlet.info().source_id() or inlet.info().name().replace(" ", "_")
+                sid = (inlet.info().source_id() or inlet.info().name().replace(" ", "_")).replace(":", "-")
                 w = writers[sid]
                 w.writerow([f"{ts:.6f}", idx] + [f"{v:.3f}" for v in sample])
                 st = stats[sid]

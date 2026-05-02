@@ -36,6 +36,7 @@ _list_ok = threading.Event()
 _eeg_queue: deque = deque()
 _eeg_lock = threading.Lock()
 _eeg_stats = {"pkts": 0, "samples": 0, "start_ts": 0.0}
+_target_serial: str | None = None
 
 
 def _find_dll() -> str:
@@ -75,7 +76,18 @@ def on_device_list(locator, info, fail_reason):
     if count == 0:
         _list_ok.set()
         return
-    di = info[0]
+    # Select by target serial if specified
+    di = None
+    if _target_serial:
+        for d in info:
+            if d.get_serial() == _target_serial:
+                di = d
+                print(f"[SDK] Found target serial: {_target_serial}")
+                break
+    if di is None:
+        di = info[0]
+        if _target_serial:
+            print(f"[SDK] Target serial {_target_serial} not found, using first available")
     serial = di.get_serial()
     print(f"[SDK] Serial: {serial}")
     _device = Device(locator, serial, locator.get_lib())
@@ -223,6 +235,9 @@ if __name__ == "__main__":
     parser.add_argument("--duration", type=int, default=30, help="Recording duration in seconds (default: 30)")
     parser.add_argument("--out", type=str, default="sdk_eeg.csv", help="Output CSV path (default: sdk_eeg.csv)")
     parser.add_argument("--bipolar", action="store_true", help="Use bipolar channels (default: monopolar)")
+    parser.add_argument("--serial", type=str, default=None, help="Target device serial number (default: first found)")
     args = parser.parse_args()
 
+    if args.serial:
+        _target_serial = args.serial
     run_recorder(args.duration, args.out, args.bipolar)

@@ -44,7 +44,7 @@ def _load_wide_csv(path: str, header: list[str], hl: list[str]) -> dict[str, Any
     other_cols = []
 
     for i, h in enumerate(hl):
-        if h in ("timestamp_ms", "timestamp_lsl", "timestamp", "ts"):
+        if h in ("timestamp_ms", "timestamp_lsl", "lsl_time", "timestamp", "ts"):
             ts_col = i
         elif h.startswith("raw_") or h.startswith("sdk_raw_"):
             raw_cols.append((i, header[i]))
@@ -308,10 +308,18 @@ def main():
     parser.add_argument("a", help="First CSV file")
     parser.add_argument("b", help="Second CSV file")
     parser.add_argument("--plot", action="store_true", help="Show plot")
+    parser.add_argument("--scale-a", type=float, default=1.0, help="Multiply all values in file A by this factor (e.g. 1e-6 for V->µV)")
+    parser.add_argument("--scale-b", type=float, default=1.0, help="Multiply all values in file B by this factor")
     args = parser.parse_args()
 
     rec_a = load_csv(args.a)
     rec_b = load_csv(args.b)
+
+    # Apply manual scaling
+    if args.scale_a != 1.0:
+        rec_a["data"] = rec_a["data"] * args.scale_a
+    if args.scale_b != 1.0:
+        rec_b["data"] = rec_b["data"] * args.scale_b
 
     compare_two(rec_a, rec_b)
 

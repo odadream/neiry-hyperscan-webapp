@@ -25,24 +25,43 @@ except ImportError:
 
 
 def resolve_stream(name_pattern: str | None = None, timeout: float = 10.0) -> pylsl.StreamInfo:
-    """Resolve an EEG LSL stream."""
+    """Resolve an EEG LSL stream.
+    
+    On Windows, name-based resolution is often unreliable across process boundaries
+    due to multicast/firewall quirks. We fall back to type-based resolution and
+    then filter by name locally.
+    """
     print("[LSL] Resolving streams...")
     t0 = time.time()
+    last_err = None
     while time.time() - t0 < timeout:
-        if name_pattern:
-            streams = pylsl.resolve_byprop("name", name_pattern, timeout=1)
-        else:
-            streams = pylsl.resolve_streams(1)
-        # Filter for EEG type
+        streams: list[pylsl.StreamInfo] = []
+        try:
+            if name_pattern:
+                # Try name-based first (fast when it works)
+                streams = pylsl.resolve_byprop("name", name_pattern, timeout=1)
+            if not streams:
+                # Fallback: resolve all EEG streams by type
+                streams = pylsl.resolve_byprop("type", "EEG", timeout=1)
+        except Exception as e:
+            last_err = e
+            time.sleep(0.5)
+            continue
+
+        # Filter for EEG type and optional name match
         for s in streams:
-            if s.type() == "EEG":
-                print(f"[LSL] Found: {s.name()} ({s.channel_count()}ch @ {s.nominal_srate()}Hz)")
-                return s
+            if s.type() != "EEG":
+                continue
+            if name_pattern and name_pattern not in s.name():
+                continue
+            print(f"[LSL] Found: {s.name()} ({s.channel_count()}ch @ {s.nominal_srate()}Hz)")
+            return s
+
         if name_pattern:
             print(f"  waiting for '{name_pattern}'...")
         else:
             print("  waiting for any EEG stream...")
-    raise RuntimeError("No EEG stream found")
+    raise RuntimeError(f"No EEG stream found (last error: {last_err})")
 
 
 def record_stream(out_path: str, duration_sec: int, name_pattern: str | None) -> None:
