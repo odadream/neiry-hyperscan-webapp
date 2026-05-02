@@ -123,14 +123,21 @@ foreach ($mod in $modules) {
     # Build environment block
     $envBlock = $envVars.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
 
-    $bridgeDir = Join-Path $PSScriptRoot '..' 'apps' 'esp32-bridge'
+    $rootDir = Join-Path $PSScriptRoot '..'
+    $bridgeDir = Join-Path $rootDir 'apps' 'esp32-bridge'
     $entry = Join-Path $bridgeDir 'src' 'index.ts'
+    $tsxCli = Join-Path $rootDir 'node_modules' 'tsx' 'dist' 'cli.mjs'
+    if (-not (Test-Path $tsxCli)) {
+        $tsxCli = Join-Path $bridgeDir 'node_modules' 'tsx' 'dist' 'cli.mjs'
+    }
+
+    # Build env string for cmd.exe (Start-Process -Environment requires PS7)
+    $envStr = ($envVars.GetEnumerator() | ForEach-Object { "set $($_.Key)=$($_.Value)" }) -join " && "
+    $cmd = "$envStr && cd /d `"$bridgeDir`" && node `"$tsxCli`" `"$entry`""
 
     Write-Host "[ORCHESTRATOR] Starting bridge for $($mod.id) on $serialPath (control:$($mod.controlPort))..."
 
-    $proc = Start-Process -FilePath 'npx' -ArgumentList @('tsx', $entry) `
-        -WorkingDirectory $bridgeDir `
-        -Environment $envVars `
+    $proc = Start-Process -FilePath 'cmd.exe' -ArgumentList '/k', $cmd `
         -WindowStyle Normal -PassThru
 
     $bridgeProcesses += [PSCustomObject]@{
