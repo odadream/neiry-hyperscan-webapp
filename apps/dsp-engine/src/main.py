@@ -1,0 +1,390 @@
+"""DSP Engine main entry point."""
+import os
+import sys
+import time
+import signal
+import threading
+from typing import Dict, Optional
+from dataclasses import asdict
+
+import numpy as np
+
+from config import DSPConfig, load_config
+from lsl_reader import LSLMultiReader
+from filters import EEGFilter
+from bandpower import BandPowerEngine
+from quality import SignalQualityTracker
+from artifacts import ArtifactDetector
+from osc_sender import OSCSender
+from recorder import SessionRecorder
+
+
+class DevicePipeline:
+    """Full processing pipeline for one device."""
+    
+    def __init__(self, label: str, serial: str, mac: str, config: DSPConfig):
+        self.label = label
+        self.serial = serial
+        self.mac = mac
+        self.config = config
+        
+        # Processing modules
+        self.filter = EEGFilter(
+            fs=config.filters.sample_rate,
+            notch_freq=config.filters.notch_freq,
+            bandpass_low=config.filters.bandpass_low,
+            bandpass_high=config.filters.bandpass_high,
+        )
+        self.bandpower = BandPowerEngine(
+            fs=config.bandpower.window_sec,
+            bands=config.bandpower.bands,
+            ema_alpha=config.bandpower.ema_alpha,
+        )
+        self.quality = SignalQualityTracker(window_sec=2.0, fs=config.filters.sample_rate)
+        self.artifacts = ArtifactDetector(fs=config.filters.sample_rate)
+        
+        # State
+        self.buffer = np.zeros((0, 4))
+        self.last_bandpower: Dict[str, float] = {}
+        self.last_quality: Dict[str, str] = {}
+        self.connected = False
+        self.streaming = False
+        self.calibration_mode = False
+        self.calibration_start_time = None
+        self.bipolar_mode = False
+        
+        # Sample counter
+        self.samples_processed = 0
+        self.last_update_time = time.time()
+    
+    def reset(self):
+        """Reset all state."""
+        self.filter.reset(4)
+        self.quality.reset(['O1', 'T3', 'T4', 'O2'])
+        self.buffer = np.zeros((0, 4))
+        self.connected = True
+    
+    def process_chunk(self, timestamp: float, samples: np.ndarray):
+        """Process a chunk of samples."""
+        if samples.shape[1] != 4:
+            # Try to transpose
+            if samples.shape[0] == 4:
+                samples = samples.T
+            else:
+                return
+        
+        self.streaming = True
+        self.samples_processed += len(samples)
+        
+        # Filter
+        filtered = self.filter.process(samples)
+        
+        # Bipolar mode
+        if self.bipolar_mode:
+            bipolar = self.filter.apply_bipolar(filtered, self.config.bipolar_derivations)
+            # Use bipolar for bandpower
+            active_samples = bipolar
+            channel_names = list(self.config.bipolar_derivations.keys())
+        else:
+            active_samples = filtered
+            channel_names = ['O1', 'T3', 'T4', 'O2']
+        
+        # Update quality
+        for i, ch in enumerate(['O1', 'T3', 'T4', 'O2']):
+            self.quality.add_samples(ch, filtered[:, i])
+        self.last_quality = self.quality.score_all()
+        
+        # Detect artifacts
+        artifact_events = self.artifacts.detect_all(filtered, ['O1', 'T3', 'T4', 'O2'])
+        
+        # Accumulate for bandpower
+        self.buffer = np.vstack([self.buffer, active_samples]) if self.buffer.size else active_samples
+        
+        # Compute bandpower every ~1 second of data
+        window_samples = int(self.config.bandpower.window_sec * self.config.filters.sample_rate)
+        if len(self.buffer) >= window_samples:
+            # Compute per-channel bandpower
+            bp_per_channel = self.bandpower.compute_all_channels(
+                self.buffer[-window_samples:], channel_names
+            )
+            
+            # Average across channels for device-level bandpower
+            self.last_bandpower = {}
+            for band in self.config.bandpower.bands.keys():
+                values = [bp_per_channel[ch].get(band, 0) for ch in channel_names]
+                self.last_bandpower[band] = sum(values) / len(values) if values else 0
+            
+            # Trim buffer to overlap
+            overlap_samples = int(window_samples * self.config.bandpower.overlap)
+            self.buffer = self.buffer[-overlap_samples:]
+        
+        return filtered, artifact_events
+    
+    def start_calibration(self):
+        """Start calibration mode."""
+        self.calibration_mode = True
+        self.calibration_start_time = time.time()
+        print(f"[Device {self.label}] Calibration started...")
+    
+    def check_calibration(self) -> Optional[dict]:
+        """Check if calibration is complete. Returns stats or None."""
+        if not self.calibration_mode:
+            return None
+        
+        elapsed = time.time() - self.calibration_start_time
+        if elapsed >= self.config.calibration_duration_sec:
+            self.calibration_mode = False
+            # Compute stats from quality buffers
+            stats = {}
+            for ch in ['O1', 'T3', 'T4', 'O2']:
+                buf = np.array(self.quality.buffers.get(ch, []))
+                if len(buf) > 0:
+                    stats[ch] = {
+                        'mean': float(np.mean(buf)),
+                        'std': float(np.std(buf)),
+                        'min': float(np.min(buf)),
+                        'max': float(np.max(buf)),
+                    }
+            print(f"[Device {self.label}] Calibration complete.")
+            return stats
+        return None
+
+
+class DSPEngine:
+    """Main DSP Engine orchestrating all devices."""
+    
+    def __init__(self, config: Optional[DSPConfig] = None):
+        if config is None:
+            config = load_config()
+        self.config = config
+        
+        # LSL reader
+        self.lsl = LSLMultiReader()
+        
+        # Device pipelines
+        self.pipelines: Dict[str, DevicePipeline] = {}
+        
+        # Output
+        self.osc = OSCSender(
+            td_host=config.osc.td_host,
+            td_port=config.osc.td_port,
+            gateway_host=config.osc.gateway_host,
+            gateway_port=config.osc.gateway_port,
+            device_id_mode=config.osc.device_id_mode,
+        )
+        
+        # Recorder
+        self.recorder = SessionRecorder(
+            output_dir=config.recorder.output_dir,
+            tag=config.recorder.session_tag,
+            compression=config.recorder.compression,
+        )
+        
+        # State
+        self.running = False
+        self._stop_event = threading.Event()
+        self._update_thread: Optional[threading.Thread] = None
+        
+        # Impedance tracking
+        self._last_impedance_check = 0
+    
+    def init_devices(self):
+        """Initialize device pipelines from config."""
+        for dev in self.config.devices:
+            stream_name = dev.lsl_stream_name or f"Neiry-{dev.mac}"
+            self.lsl.add_device(dev.label, stream_name)
+            self.pipelines[dev.label] = DevicePipeline(
+                label=dev.label,
+                serial=dev.serial,
+                mac=dev.mac,
+                config=self.config,
+            )
+            print(f"[Engine] Registered device {dev.label} (MAC: {dev.mac})")
+    
+    def connect(self) -> Dict[str, bool]:
+        """Connect to all LSL streams."""
+        results = self.lsl.connect_all(timeout=10.0)
+        for label, success in results.items():
+            if success and label in self.pipelines:
+                self.pipelines[label].reset()
+        return results
+    
+    def start_recording(self):
+        """Start session recording."""
+        devices = [
+            {'label': p.label, 'serial': p.serial, 'mac': p.mac}
+            for p in self.pipelines.values()
+        ]
+        self.recorder.start(devices, asdict(self.config))
+    
+    def stop_recording(self):
+        """Stop session recording."""
+        self.recorder.stop()
+    
+    def start(self):
+        """Start the engine."""
+        self.running = True
+        self._stop_event.clear()
+        
+        # Set LSL callback
+        self.lsl.set_callback(self._on_samples)
+        self.lsl.start_all()
+        
+        # Start update thread (periodic OSC output)
+        self._update_thread = threading.Thread(target=self._update_loop, daemon=True)
+        self._update_thread.start()
+        
+        print("[Engine] DSP Engine started.")
+    
+    def stop(self):
+        """Stop the engine."""
+        self.running = False
+        self._stop_event.set()
+        self.lsl.stop_all()
+        if self._update_thread:
+            self._update_thread.join(timeout=3.0)
+        self.recorder.stop()
+        print("[Engine] DSP Engine stopped.")
+    
+    def _on_samples(self, label: str, timestamp: float, samples: np.ndarray):
+        """Handle incoming samples from LSL."""
+        if label not in self.pipelines:
+            return
+        
+        pipeline = self.pipelines[label]
+        filtered, artifacts = pipeline.process_chunk(timestamp, samples)
+        
+        # Record raw EEG
+        if self.recorder.is_recording:
+            self.recorder.write_eeg(label, timestamp, samples)
+            if artifacts:
+                self.recorder.write_artifacts(timestamp, label, artifacts)
+    
+    def _update_loop(self):
+        """Periodic output loop: bandpower, quality, sync."""
+        while not self._stop_event.is_set():
+            time.sleep(1.0)  # Update every second
+            
+            if not self.running:
+                continue
+            
+            all_bandpowers = {}
+            
+            for label, pipeline in self.pipelines.items():
+                if not pipeline.connected or not pipeline.last_bandpower:
+                    continue
+                
+                # Send bandpower
+                self.osc.send_bandpower(
+                    label, pipeline.serial, pipeline.mac,
+                    pipeline.last_bandpower
+                )
+                all_bandpowers[label] = pipeline.last_bandpower
+                
+                # Send quality
+                if pipeline.last_quality:
+                    self.osc.send_quality(
+                        label, pipeline.serial, pipeline.mac,
+                        pipeline.last_quality
+                    )
+                
+                # Send status
+                self.osc.send_status(
+                    label, pipeline.serial, pipeline.mac,
+                    connected=pipeline.connected,
+                    streaming=pipeline.streaming,
+                )
+                
+                # Record bandpower + quality
+                if self.recorder.is_recording:
+                    self.recorder.write_bandpower(
+                        time.time(), label, pipeline.serial,
+                        pipeline.last_bandpower
+                    )
+                    self.recorder.write_quality(
+                        time.time(), label, pipeline.last_quality
+                    )
+                
+                # Check calibration
+                calib_result = pipeline.check_calibration()
+                if calib_result:
+                    print(f"[Device {label}] Calibration results: {calib_result}")
+                
+                # Periodic impedance check
+                now = time.time()
+                if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
+                    # In real system, impedance comes from BLE resistance packets
+                    # For now, estimate from signal quality
+                    pass
+            
+            # Send average
+            if all_bandpowers:
+                self.osc.send_average_bandpower(all_bandpowers)
+            
+            self._last_impedance_check = time.time()
+    
+    def get_stats(self) -> dict:
+        """Get engine statistics."""
+        return {
+            'running': self.running,
+            'devices': {
+                label: {
+                    'connected': p.connected,
+                    'streaming': p.streaming,
+                    'samples': p.samples_processed,
+                    'bandpower': p.last_bandpower,
+                    'quality': p.last_quality,
+                }
+                for label, p in self.pipelines.items()
+            },
+            'lsl': self.lsl.get_stats(),
+            'recording': {
+                'active': self.recorder.is_recording,
+                'path': self.recorder.get_session_path(),
+            },
+        }
+
+
+def main():
+    """Entry point."""
+    config_path = os.environ.get("DSP_CONFIG", "apps/dsp-engine/config.json")
+    config = load_config(config_path)
+    
+    engine = DSPEngine(config)
+    engine.init_devices()
+    
+    # Connect
+    results = engine.connect()
+    print(f"[Main] Connection results: {results}")
+    
+    if not any(results.values()):
+        print("[Main] No devices connected. Exiting.")
+        return
+    
+    # Start
+    engine.start()
+    
+    # Auto-start recording if configured
+    if config.recorder.auto_start_on_stream:
+        engine.start_recording()
+    
+    # Run until interrupted
+    def signal_handler(sig, frame):
+        print("\n[Main] Shutting down...")
+        engine.stop()
+        sys.exit(0)
+    
+    signal.signal(signal.SIGINT, signal_handler)
+    signal.signal(signal.SIGTERM, signal_handler)
+    
+    print("[Main] Press Ctrl+C to stop.")
+    while engine.running:
+        time.sleep(1)
+        stats = engine.get_stats()
+        active = sum(1 for d in stats['devices'].values() if d['streaming'])
+        print(f"[Main] Active devices: {active}/{len(stats['devices'])}, "
+              f"Recording: {stats['recording']['active']}")
+
+
+if __name__ == "__main__":
+    main()

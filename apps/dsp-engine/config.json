@@ -1,0 +1,59 @@
+{
+  "devices": [
+    {"label": "1", "serial": "820976", "mac": "c3:d3:02:0e:6a:a8"},
+    {"label": "2", "serial": "822058", "mac": "fc:e3:27:df:34:61"},
+    {"label": "3", "serial": "822204", "mac": "c1:ce:e2:e5:3b:a8"},
+    {"label": "4", "serial": "821654", "mac": "c0:33:3e:e4:e5:1c"},
+    {"label": "5", "serial": "822222", "mac": "c1:b9:9b:4e:88:70"},
+    {"label": "6", "serial": "822273", "mac": "d3:78:f1:2d:93:bd"},
+    {"label": "7", "serial": "TBD", "mac": "00:00:00:00:00:07"},
+    {"label": "8", "serial": "TBD", "mac": "00:00:00:00:00:08"},
+    {"label": "9", "serial": "TBD", "mac": "00:00:00:00:00:09"},
+    {"label": "10", "serial": "TBD", "mac": "00:00:00:00:00:0a"},
+    {"label": "11", "serial": "TBD", "mac": "00:00:00:00:00:0b"},
+    {"label": "12", "serial": "TBD", "mac": "00:00:00:00:00:0c"}
+  ],
+  "filters": {
+    "sample_rate": 250.0,
+    "notch_freq": 50.0,
+    "notch_q": 30.0,
+    "bandpass_low": 1.0,
+    "bandpass_high": 45.0,
+    "bandpass_order": 4
+  },
+  "bandpower": {
+    "window_sec": 4.0,
+    "overlap": 0.5,
+    "bands": {
+      "theta": [4.0, 8.0],
+      "alpha": [8.0, 13.0],
+      "beta": [13.0, 30.0],
+      "gamma": [30.0, 45.0]
+    },
+    "ema_alpha": 0.3
+  },
+  "osc": {
+    "td_host": "127.0.0.1",
+    "td_port": 7002,
+    "gateway_host": "127.0.0.1",
+    "gateway_port": 7003,
+    "device_id_mode": "label"
+  },
+  "recorder": {
+    "enabled": true,
+    "auto_start_on_stream": false,
+    "output_dir": "var/data/sessions",
+    "compression": "gzip",
+    "session_tag": "neiry_lab"
+  },
+  "sync": {
+    "enabled": false,
+    "metrics": ["plv"],
+    "bands": ["alpha"],
+    "window_sec": 4.0,
+    "update_interval_sec": 2.0
+  },
+  "calibration_duration_sec": 30.0,
+  "impedance_check_interval_sec": 10.0,
+  "impedance_threshold_kohm": 500.0
+}
