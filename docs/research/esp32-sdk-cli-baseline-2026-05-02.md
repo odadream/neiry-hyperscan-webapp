@@ -181,19 +181,32 @@ python apps/cli/src/tools/validation/compare-eeg-csv.py sdk_dev4_300s.csv 202605
 - `fix(bridge)`: empirical scaling factor `UV_SCALE = 2.53e-6` (was 0.01788)
 - `fix(bridge)`: TDZ crash prevention — timer/server variables initialized before event handlers
 - `fix(bridge)`: serial disconnect crash (`ERR_STREAM_DESTROYED`) — guarded send + graceful shutdown
+- `feat(bridge)`: `ESP32_MODULE_ID` env var for multi-module LSL naming (`Neiry-m1-e51c`)
+- `feat(bridge)`: diagnostics log paths namespaced by `moduleId`
+
+### Orchestrator (G1)
+- `feat(orchestrator)`: `esp32-multi-bridge-orchestrator.ps1` — multi-ESP launcher with JSON profile
+- Fleet HTTP control server (`:18888`) for aggregated health/shutdown of N modules
+- Graceful shutdown cascade across all bridge processes
+
+### Gateway
+- `feat(gateway)`: `SystemMonitor` polls fleet control `:18888/health` for multi-bridge status
 
 ### Validation Tools
 - `feat(validation)`: `capture-lsl-streams.py` — multi-stream capture with MAC sanitization (`:` → `-`)
 - `feat(validation)`: `compare-eeg-csv.py` — `--scale-a` / `--scale-b` CLI flags + `lsl_time` detection
 - `feat(validation)`: `sdk-eeg-recorder.py` — `--serial` argument for selective headset recording
 - `feat(validation)`: `lsl-eeg-recorder.py` — `resolve_byprop` → `resolve_streams` fallback
+- `feat(validation)`: `validate-esp32-lsl.py` — multi-stream discovery and validation
 
 ### DSP Engine
 - `fix(dsp-engine)`: `lsl_reader.py` — sequential `resolve_streams()` instead of parallel `resolve_byprop`
 - `feat(dsp-engine)`: `offline-bandpower.py` — dual-format support (SDK + ESP32 CSV)
 
 ### Documentation
+- `docs`: `GOLDEN_RULES.md` — 40+ hard-won rules, decision trees, anti-patterns
 - `docs`: 3-person validation report (`var/validation/VALIDATION_REPORT_3PERSON.md`)
+- `docs`: `esp32-roadmap-12-devices.md` G1 section updated with implementation status
 - `docs`: this baseline document
 
 ---

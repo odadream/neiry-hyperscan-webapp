@@ -48,9 +48,18 @@
 
 **Цель:** несколько независимых serial-пайпов → единый LSL namespace без коллизий имён.
 
-- **Архитектура:** один процесс `esp32-bridge` *на COM-порт* **или** один orchestrator, который поднимает N bridge-процессов (важно: на Windows не смешивать два liblsl в одном Python parent — см. `AGENTS.md`).
-- **Именование LSL:** правило суффикса по MAC уже есть; при multi-ESP добавить префикс по **module id** (`Neiry-m2-e51c`).
-- **Время:** если нужен общий таймстемп — определить эталон (LSL `local_clock`, NTP на хосте, или аппаратный sync вне scope прошивки).
+- **Архитектура:** `process-per-module` — один `esp32-bridge` процесс на COM-порт. Orchestrator (`scripts/esp32-multi-bridge-orchestrator.ps1`) запускает N bridge-процессов с изолированными env vars (важно: на Windows не смешивать два liblsl в одном Python parent — см. `AGENTS.md`).
+- **Именование LSL:** префикс по **module id** (`Neiry-m2-e51c`) + суффикс по MAC. Реализовано через `ESP32_MODULE_ID` env var.
+- **Fleet control:** aggregated health endpoint `http://127.0.0.1:18888/health` проксирует статус всех модулей.
+- **Gateway:** уже поддерживает N LSL inlets динамически. `SystemMonitor` теперь опрашивает fleet control.
+- **Время:** LSL `local_clock` (не требует внешнего sync для MVP).
+
+**Статус 2026-05-02:**
+- ✅ Bridge: `ESP32_MODULE_ID` + LSL naming prefix
+- ✅ Orchestrator: `esp32-multi-bridge-orchestrator.ps1` с JSON profile
+- ✅ Gateway: fleet health polling
+- ✅ Validation: multi-stream `validate-esp32-lsl.py`
+- ❌ Hardware test: не проведён (6 модулей доступны, но не подключены к COM портам)
 
 ### Фаза G2 — «Эксплуатация и наблюдаемость»
 
