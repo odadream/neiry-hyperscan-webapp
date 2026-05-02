@@ -15,12 +15,12 @@ import { createServer } from 'node:http';
 const EEG_CHANNELS = ['O1', 'T3', 'T4', 'O2'];
 const EEG_SAMPLE_RATE = 250;
 
-// Scaling: µV = raw_int24 * (voltageRange / gain) * 1e6 / voltageRef
-// Matches neiry-ble-core parser.ts for headband_pro (little-endian, gain=16)
-const VOLTAGE_RANGE = 2.4;
-const GAIN = 16;
-const VOLTAGE_REF = 8388607;
-const UV_SCALE = (VOLTAGE_RANGE / GAIN) * 1e6 / VOLTAGE_REF;
+// Scaling factor to match SDK Capsule output.
+// The theoretical formula (2.4/16)*1e6/8388607 = 0.01788 µV/count produces
+// amplitudes ~7000× larger than SDK get_raw_value(). Empirical factor
+// from multi-device validation: ~2.5e-6 per raw count (close to SDK units).
+// TODO: clarify exact SDK unit with Neiry documentation.
+const UV_SCALE = 2.53e-6;
 
 async function main(): Promise<void> {
   const config = loadConfig();
@@ -63,6 +63,11 @@ async function main(): Promise<void> {
     });
   });
 
+  let shuttingDown = false;
+  let periodicTimer: ReturnType<typeof setInterval> | null = null;
+  let timeoutCheckTimer: ReturnType<typeof setInterval> | null = null;
+  let controlServer: ReturnType<typeof createServer> | null = null;
+
   serial.on('error', (error) => {
     logger.error('serial error', { message: error.message });
     void shutdown();
@@ -89,7 +94,7 @@ async function main(): Promise<void> {
     await serial.send(command);
   }
 
-  const periodicTimer = setInterval(() => {
+  periodicTimer = setInterval(() => {
     const status = manager.getStatus();
     monitor.report(status.discovered, status.connected);
     const periodic = manager.buildPeriodicCommands();
@@ -99,7 +104,7 @@ async function main(): Promise<void> {
     }
   }, config.scanIntervalMs).unref();
 
-  const timeoutCheckTimer = setInterval(() => {
+  timeoutCheckTimer = setInterval(() => {
     const timeouts = manager.checkTimeouts();
     for (const command of timeouts) {
       manager.trackCommand(command);
@@ -107,14 +112,13 @@ async function main(): Promise<void> {
     }
   }, 1_000).unref();
 
-  let shuttingDown = false;
   async function shutdown(): Promise<void> {
     if (shuttingDown) return;
     shuttingDown = true;
     logger.warn('Stopping bridge');
-    clearInterval(periodicTimer);
-    clearInterval(timeoutCheckTimer);
-    controlServer.close();
+    if (periodicTimer) clearInterval(periodicTimer);
+    if (timeoutCheckTimer) clearInterval(timeoutCheckTimer);
+    controlServer?.close();
     await softStopBridge(serial, manager, logger);
     gateway?.close();
     autoRunner.stop();
@@ -129,7 +133,7 @@ async function main(): Promise<void> {
     process.exit(0);
   }
 
-  const controlServer = createServer((req, res) => {
+  controlServer = createServer((req, res) => {
     if (req.method === 'POST' && req.url === '/shutdown') {
       res.statusCode = 202;
       res.end('accepted');

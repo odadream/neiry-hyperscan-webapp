@@ -4,7 +4,10 @@ import csv
 import json
 from pathlib import Path
 
-UV_SCALE = (2.4 / 16) * 1e6 / 8388607
+# Empirical scaling to match SDK Capsule output (~2.53e-6 per raw count).
+# Theoretical formula (2.4/16)*1e6/8388607 = 0.01788 produces amplitudes
+# ~7000x larger than SDK get_raw_value().
+UV_SCALE = 2.53e-6
 CHANNELS = ['O1', 'T3', 'T4', 'O2']
 
 
