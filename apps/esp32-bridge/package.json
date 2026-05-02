@@ -1,6 +1,6 @@
 {
   "name": "@neiry/esp32-bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "ESP32-C5 BLE bridge for stable multi-headband ingestion",
   "type": "module",
   "scripts": {
