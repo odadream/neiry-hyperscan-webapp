@@ -3,7 +3,6 @@
 #include <string.h>
 #include <inttypes.h>
 #include <stdarg.h>
-#include <unistd.h>
 
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -14,10 +13,6 @@
 #include "freertos/queue.h"
 #include "freertos/semphr.h"
 #include "nvs_flash.h"
-
-#include "neiry_common.h"
-#include "neiry_protocol.h"
-#include "neiry_led.h"
 
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
@@ -33,138 +28,287 @@
 extern void ble_store_config_init(void);
 
 static const char *TAG = "neiry_bridge_fw";
+static const uint8_t LED_BRIGHTNESS_SCALE_PERCENT = 25;
+static const uint8_t CMD_POWER_DOWN = 0x01;
+static const uint8_t CMD_GO_IDLE = 0x02;
+static const uint8_t CMD_START_SIGNAL = 0x03;
+static const uint8_t SETTINGS_PACKET[] = {
+    0x08, 0x01, 0x03, 0x01, 0x03, 0x01, 0x03, 0x01,
+    0x03, 0x01, 0x01, 0x01, 0x01, 0x01
+};
 
 static const ble_uuid128_t NEIRY_SERVICE_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x01, 0x00, 0x40, 0x7e);
 static const ble_uuid128_t NEIRY_WRITE_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x03, 0x00, 0x40, 0x7e);
 static const ble_uuid128_t NEIRY_NOTIFY_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x04, 0x00, 0x40, 0x7e);
 
-/* MAX_DEVICES, device_session_t, sys_state_t, flash_event_t, setup_state_t
- * and bridge_message_t are defined in neiry_common.h / neiry_protocol.h.
- * Global session state is declared extern in neiry_common.h and defined here. */
+typedef enum {
+    CMD_SCAN_START,
+    CMD_SCAN_STOP,
+    CMD_DEVICE_CONNECT,
+    CMD_DEVICE_DISCONNECT,
+    CMD_STREAM_START,
+    CMD_STREAM_STOP,
+    CMD_PING,
+    CMD_DIAG_SNAPSHOT,
+    CMD_BOND_CLEAR,
+    CMD_UNKNOWN
+} bridge_cmd_t;
+
+typedef enum {
+    LED_WAITING = 0,
+    LED_SCANNING = 1,
+    LED_FOUND = 2,
+    LED_CONNECTED = 3,
+    LED_STREAMING = 4,
+    LED_ERROR = 5
+} led_state_t;
+
+typedef struct {
+    bridge_cmd_t type;
+    char device_mac[32];
+} bridge_message_t;
+
+#define MAX_DEVICES 3
+#define HOST_IDLE_FAILSAFE_TIMEOUT_US (15ULL * 1000ULL * 1000ULL)
 
 static QueueHandle_t command_queue = NULL;
-bool ble_ready = false;
-bool scanning = false;
-uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
-ble_addr_t pending_connect_addr = {0};
-bool connect_inflight = false;
-ble_addr_t last_scan_addr = {0};
-char last_scan_mac[18] = {0};
-bool has_last_scan_addr = false;
-/** Deferred connect targets per MAC waiting for fresh adv random addr. */
-char deferred_connect_targets[MAX_DEVICES][32] = {{0}};
-bool binary_stream_enabled = false;
+static bool ble_ready = false;
+static bool scanning = false;
+static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
+static ble_addr_t pending_connect_addr = {0};
+static ble_addr_t last_scan_addr = {0};
+static char last_scan_mac[18] = {0};
+static bool has_last_scan_addr = false;
+/** Pending connect intents (MACs) waiting for fresh scan results with current random address. */
+static char deferred_connect_targets[MAX_DEVICES][32] = {{0}};
+static int deferred_connect_count = 0;
 static led_strip_handle_t led_strip = NULL;
-device_session_t sessions[MAX_DEVICES] = {0};
+static SemaphoreHandle_t serial_log_mutex = NULL;
+static led_state_t led_state = LED_WAITING;
+static uint64_t led_state_since_us = 0;
+static uint32_t alerts_count = 0;
+static uint32_t recoveries_count = 0;
+static uint64_t last_host_command_us = 0;
 
-/* LED patterns and state machine live in neiry_led.c. */
+typedef struct {
+    bool active;
+    char mac[32];
+    uint16_t conn_handle;
+    uint16_t write_handle;
+    uint16_t notify_handle;
+    uint16_t notify_cccd_handle;
+    bool stream_enabled;
+    bool services_ready;
+    bool security_initiate_pending;
+    bool encrypted;
+    uint32_t sequence;
+    uint64_t last_packet_us;
+    uint64_t stream_started_us;
+    uint32_t reconnect_attempts;
+    bool reconnect_pending;
+    uint64_t reconnect_due_us;
+} device_session_t;
 
-static device_session_t *find_session_by_conn(uint16_t conn_handle) {
+static device_session_t sessions[MAX_DEVICES];
+static int active_session_count = 0;
+
+static device_session_t* find_session_by_conn_handle(uint16_t conn_handle) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (sessions[i].in_use && sessions[i].conn_handle == conn_handle) return &sessions[i];
+        if (sessions[i].active && sessions[i].conn_handle == conn_handle) return &sessions[i];
     }
     return NULL;
 }
 
-static device_session_t *find_session_by_mac(const char *mac) {
-    if (mac == NULL || mac[0] == '\0') return NULL;
+static device_session_t* find_session_by_mac(const char *mac) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (sessions[i].in_use && strcmp(sessions[i].mac, mac) == 0) return &sessions[i];
+        if (sessions[i].active && strcmp(sessions[i].mac, mac) == 0) return &sessions[i];
     }
     return NULL;
 }
 
-static device_session_t *alloc_session(const char *mac) {
-    device_session_t *existing = find_session_by_mac(mac);
-    if (existing != NULL) return existing;
+static device_session_t* alloc_session(const char *mac) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (!sessions[i].in_use) {
-            memset(&sessions[i], 0, sizeof(device_session_t));
-            sessions[i].in_use = true;
+        if (!sessions[i].active) {
+            memset(&sessions[i], 0, sizeof(sessions[i]));
+            sessions[i].active = true;
             sessions[i].conn_handle = BLE_HS_CONN_HANDLE_NONE;
             strncpy(sessions[i].mac, mac, sizeof(sessions[i].mac) - 1);
             sessions[i].mac[sizeof(sessions[i].mac) - 1] = '\0';
+            active_session_count++;
             return &sessions[i];
         }
     }
     return NULL;
 }
 
-static int active_connected_sessions(void) {
-    int count = 0;
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (sessions[i].in_use && sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) count++;
-    }
-    return count;
+static void free_session(device_session_t *session) {
+    if (session == NULL || !session->active) return;
+    memset(session, 0, sizeof(*session));
+    session->conn_handle = BLE_HS_CONN_HANDLE_NONE;
+    active_session_count--;
 }
 
-static bool add_deferred_connect_target(const char *mac) {
+static device_session_t* get_any_connected_session(void) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (strcmp(deferred_connect_targets[i], mac) == 0) return true;
+        if (sessions[i].active && sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) return &sessions[i];
     }
+    return NULL;
+}
+
+static bool any_session_streaming(void) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (deferred_connect_targets[i][0] == '\0') {
-            strncpy(deferred_connect_targets[i], mac, sizeof(deferred_connect_targets[i]) - 1);
-            deferred_connect_targets[i][sizeof(deferred_connect_targets[i]) - 1] = '\0';
-            return true;
-        }
+        if (sessions[i].active && sessions[i].stream_enabled) return true;
     }
     return false;
 }
 
-static void remove_deferred_connect_target(const char *mac) {
+static bool any_session_connected_not_streaming(void) {
     for (int i = 0; i < MAX_DEVICES; i++) {
-        if (strcmp(deferred_connect_targets[i], mac) == 0) {
-            deferred_connect_targets[i][0] = '\0';
-        }
+        if (sessions[i].active && sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE && !sessions[i].stream_enabled) return true;
+    }
+    return false;
+}
+
+static const char *KNOWN_MACS[] = {
+    "c0:33:3e:e4:e5:1c",
+    "c1:b9:9b:4e:88:70",
+    "d3:78:f1:2d:93:bd",
+};
+
+static bool is_known_mac(const char *mac) {
+    for (size_t i = 0; i < sizeof(KNOWN_MACS) / sizeof(KNOWN_MACS[0]); i++) {
+        if (strcmp(KNOWN_MACS[i], mac) == 0) return true;
+    }
+    return false;
+}
+
+static void emit_serial_json(const char *fmt, ...) {
+    if (serial_log_mutex != NULL) {
+        (void)xSemaphoreTake(serial_log_mutex, portMAX_DELAY);
+    }
+    va_list args;
+    va_start(args, fmt);
+    (void)vprintf(fmt, args);
+    va_end(args);
+    if (serial_log_mutex != NULL) {
+        (void)xSemaphoreGive(serial_log_mutex);
     }
 }
 
-/* Auto-calculate system state from session + scan status and push to LED module. */
-static void calculate_and_set_led_state(void) {
-    int connected = 0;
-    int streaming = 0;
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (!sessions[i].in_use) continue;
-        if (sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-            connected++;
-            if (sessions[i].stream_enabled) streaming++;
-        }
+static void emit_ready_event(void) { emit_serial_json("{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
+static void emit_pong_event(void) { emit_serial_json("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
+static void emit_device_connected(const char *mac) { emit_serial_json("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
+static void emit_device_disconnected(const char *mac) { emit_serial_json("{\"type\":\"device.disconnected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
+
+static void emit_error(const char *code, const char *message) {
+    emit_serial_json("{\"type\":\"error\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":true}}\n", esp_timer_get_time(), code, message);
+}
+
+static void emit_diag_alert(const char *code, const char *message) {
+    alerts_count++;
+    emit_serial_json("{\"type\":\"diag.alert\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\"}}\n", esp_timer_get_time(), code, message);
+}
+
+static void emit_diag_alert_rc(const char *code, int rc, const char *stage) {
+    char msg[96];
+    (void)snprintf(msg, sizeof(msg), "%s rc=%d", stage, rc);
+    emit_diag_alert(code, msg);
+}
+
+static void emit_diag_recovery(const char *action, const char *reason) {
+    recoveries_count++;
+    emit_serial_json("{\"type\":\"diag.recovery\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"action\":\"%s\",\"reason\":\"%s\",\"count\":%" PRIu32 "}}\n", esp_timer_get_time(), action, reason, recoveries_count);
+}
+
+static void emit_diag_tick_for_session(device_session_t *session) {
+    if (session == NULL || !session->active) return;
+    uint64_t now = esp_timer_get_time();
+    uint64_t silence_ms = session->last_packet_us == 0 ? 0 : (now - session->last_packet_us) / 1000;
+    emit_serial_json("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n", now, session->mac, session->reconnect_attempts, alerts_count, recoveries_count, silence_ms, session->services_ready ? "true" : "false");
+}
+
+static void emit_diag_state(const char *state, const char *reason) {
+    emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"%s\",\"reason\":\"%s\"}}\n", esp_timer_get_time(), state, reason);
+}
+
+static void emit_diag_command(const char *command, const char *device_mac) {
+    emit_serial_json("{\"type\":\"diag.command\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"command\":\"%s\",\"deviceMac\":\"%s\"}}\n", esp_timer_get_time(), command, device_mac == NULL ? "" : device_mac);
+}
+
+static void led_apply_rgb(uint8_t r, uint8_t g, uint8_t b) {
+    if (led_strip == NULL) return;
+    uint8_t rs = (uint8_t)((r * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    uint8_t gs = (uint8_t)((g * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    uint8_t bs = (uint8_t)((b * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
+    (void)led_strip_set_pixel(led_strip, 0, rs, gs, bs);
+    (void)led_strip_refresh(led_strip);
+}
+
+static void set_led_state(led_state_t state, const char *reason) {
+    led_state = state;
+    led_state_since_us = esp_timer_get_time();
+    switch (state) {
+        case LED_WAITING: emit_diag_state("waiting", reason); break;
+        case LED_SCANNING: emit_diag_state("scanning", reason); break;
+        case LED_FOUND: emit_diag_state("found", reason); break;
+        case LED_CONNECTED: emit_diag_state("connected", reason); break;
+        case LED_STREAMING: emit_diag_state("streaming", reason); break;
+        case LED_ERROR: emit_diag_state("error", reason); break;
+        default: break;
     }
+}
 
-    sys_state_t new_state = SYS_IDLE;
-    bool connecting = connect_inflight;
+static void update_led_pattern(void) {
+    uint64_t now = esp_timer_get_time();
+    uint64_t elapsed_ms = (now - led_state_since_us) / 1000;
 
-    if (streaming >= 3) {
-        new_state = SYS_STREAMING_3;
-    } else if (streaming == 2) {
-        new_state = scanning ? SYS_MIXED_SCAN_2 : SYS_STREAMING_2;
-    } else if (streaming == 1) {
-        if (connected > streaming) {
-            new_state = scanning ? SYS_MIXED_CONN_1 : SYS_MIXED_CONN_1;
+    // Aggregate state across all sessions every 500ms to avoid flicker
+    static uint64_t last_aggregate_us = 0;
+    if ((now - last_aggregate_us) > 500000ULL) {
+        last_aggregate_us = now;
+        if (any_session_streaming()) {
+            if (led_state != LED_STREAMING) set_led_state(LED_STREAMING, "aggregate-streaming");
+        } else if (any_session_connected_not_streaming()) {
+            if (led_state != LED_CONNECTED) set_led_state(LED_CONNECTED, "aggregate-connected");
+        } else if (scanning) {
+            if (led_state != LED_SCANNING && led_state != LED_FOUND) set_led_state(LED_SCANNING, "aggregate-scanning");
         } else {
-            new_state = scanning ? SYS_MIXED_SCAN_1 : SYS_STREAMING_1;
+            /* Idle on-air: return to waiting blue. Include LED_ERROR so we do not stick red after host
+             * stopped sending commands (bridge closed) while firmware had latched an error state. */
+            if (led_state != LED_WAITING) set_led_state(LED_WAITING, "aggregate-waiting");
         }
-    } else if (connected >= 3) {
-        new_state = SYS_CONNECTED_3;
-    } else if (connected == 2) {
-        new_state = SYS_CONNECTED_2;
-    } else if (connected == 1) {
-        new_state = SYS_CONNECTED_1;
-    } else if (connecting) {
-        new_state = SYS_CONNECTING;
-    } else if (scanning && has_last_scan_addr) {
-        new_state = SYS_FOUND;
-    } else if (scanning) {
-        new_state = SYS_SCANNING;
-    } else {
-        new_state = SYS_IDLE;
     }
 
-    sys_state_t current = neiry_led_get_state();
-    if (new_state != current) {
-        neiry_led_set_state(new_state);
-        emit_diag_state(sys_state_name(new_state), "auto-calc");
+    switch (led_state) {
+        case LED_WAITING:
+            led_apply_rgb(0, 0, 16);
+            break;
+        case LED_SCANNING:
+            if ((elapsed_ms / 250) % 2 == 0) led_apply_rgb(24, 12, 0);
+            else led_apply_rgb(0, 0, 0);
+            break;
+        case LED_FOUND:
+            if (elapsed_ms < 900) {
+                if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 20, 20);
+                else led_apply_rgb(0, 0, 0);
+            } else {
+                set_led_state(LED_SCANNING, "resume-scan");
+            }
+            break;
+        case LED_CONNECTED:
+            led_apply_rgb(0, 24, 0);
+            break;
+        case LED_STREAMING:
+            if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 40, 0);
+            else led_apply_rgb(0, 8, 0);
+            break;
+        case LED_ERROR:
+            if ((elapsed_ms / 150) % 2 == 0) led_apply_rgb(40, 0, 0);
+            else led_apply_rgb(0, 0, 0);
+            break;
+        default:
+            led_apply_rgb(0, 0, 0);
+            break;
     }
 }
 
@@ -174,9 +318,26 @@ static int32_t parse_int24_le(const uint8_t *p) {
     return (int32_t)val;
 }
 
-/* Stream packet emitters live in neiry_protocol.c. */
-static void emit_scan_result_adv(const void *addr_void, int rssi, const char *name) {
-    const ble_addr_t *addr = (const ble_addr_t *)addr_void;
+static void emit_stream_packet(device_session_t *session, uint32_t seq, const int32_t *frames, int frame_count) {
+    if (session == NULL) return;
+    char buf[768];
+    char *p = buf;
+    int remaining = sizeof(buf);
+    int n = snprintf(p, remaining, "{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), session->mac, seq);
+    p += n; remaining -= n;
+    for (int i = 0; i < frame_count; i++) {
+        n = snprintf(p, remaining, "%s[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
+            i > 0 ? "," : "",
+            frames[i * 4 + 0], frames[i * 4 + 1], frames[i * 4 + 2], frames[i * 4 + 3]);
+        p += n; remaining -= n;
+    }
+    n = snprintf(p, remaining, "]}}\n");
+    p += n; remaining -= n;
+    (void)remaining;
+    emit_serial_json("%s", buf);
+}
+
+static void emit_scan_result_adv(const ble_addr_t *addr, int rssi, const char *name) {
     char mac[18] = {0};
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
     if (name == NULL || name[0] == '\0') name = "Unknown";
@@ -185,6 +346,43 @@ static void emit_scan_result_adv(const void *addr_void, int rssi, const char *na
 
 static void format_mac_from_ble_addr(const ble_addr_t *addr, char *out, size_t out_len) {
     snprintf(out, out_len, "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
+}
+
+static void clear_deferred_connect_targets(void) {
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        deferred_connect_targets[i][0] = '\0';
+    }
+    deferred_connect_count = 0;
+}
+
+static bool remove_deferred_connect_target(const char *mac) {
+    bool removed = false;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (deferred_connect_targets[i][0] != '\0' && strcmp(deferred_connect_targets[i], mac) == 0) {
+            deferred_connect_targets[i][0] = '\0';
+            removed = true;
+        }
+    }
+    if (removed && deferred_connect_count > 0) deferred_connect_count--;
+    return removed;
+}
+
+static bool add_deferred_connect_target(const char *mac) {
+    if (mac == NULL || mac[0] == '\0') return false;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (deferred_connect_targets[i][0] != '\0' && strcmp(deferred_connect_targets[i], mac) == 0) {
+            return true;
+        }
+    }
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (deferred_connect_targets[i][0] == '\0') {
+            strncpy(deferred_connect_targets[i], mac, sizeof(deferred_connect_targets[i]) - 1);
+            deferred_connect_targets[i][sizeof(deferred_connect_targets[i]) - 1] = '\0';
+            deferred_connect_count++;
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool enqueue_device_connect(const char *mac) {
@@ -200,56 +398,22 @@ static void invalidate_scan_addr_cache(void) {
     memset(&last_scan_addr, 0, sizeof(last_scan_addr));
 }
 
-static bool setup_state_is_await_gatt_cb(setup_state_t s) {
-    return s == SETUP_STARTUP_AWAIT_PD_CB || s == SETUP_STARTUP_AWAIT_IDLE_CB || s == SETUP_STARTUP_AWAIT_SETTINGS_CB ||
-           s == SETUP_STARTUP_AWAIT_START_CB;
-}
-
 static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *error, struct ble_gatt_attr *attr, void *arg) {
-    (void)attr; (void)arg;
-    device_session_t *session = find_session_by_conn(conn_handle);
-    if (session != NULL && error->status != 0 && setup_state_is_await_gatt_cb(session->setup_state)) {
-        emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
-        emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-        emit_error("WRITE_ERROR", "startup sequence write failed");
-        led_flash_event(FLASH_ERROR, 500);
-        session->setup_state = SETUP_IDLE;
-        return 0;
-    }
-    if (session != NULL && error->status == 0) {
-        uint64_t now = esp_timer_get_time();
-        switch (session->setup_state) {
-            case SETUP_STARTUP_AWAIT_PD_CB:
-                session->setup_state = SETUP_STARTUP_DELAY_PD;
-                session->setup_due_us = now + 1200000ULL;
-                return 0;
-            case SETUP_STARTUP_AWAIT_IDLE_CB:
-                session->setup_state = SETUP_STARTUP_DELAY_IDLE;
-                session->setup_due_us = now + 50000ULL;
-                return 0;
-            case SETUP_STARTUP_AWAIT_SETTINGS_CB:
-                session->setup_state = SETUP_STARTUP_DELAY_SETTINGS;
-                session->setup_due_us = now + 50000ULL;
-                return 0;
-            case SETUP_STARTUP_AWAIT_START_CB:
-                session->setup_state = SETUP_IDLE;
-                session->stream_enabled = true;
-                session->stream_started_us = now;
-                session->last_packet_us = 0;
-                neiry_recovery_inc();
-                emit_diag_recovery("startup-sequence", "completed", neiry_recoveries_get());
-                led_flash_event(FLASH_STREAMING, 300);
-                return 0;
-            default:
-                break;
+    (void)conn_handle; (void)attr;
+    if (error->status != 0) {
+        device_session_t *session = (device_session_t *)arg;
+        if (session != NULL && session->active) {
+            emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
+        } else {
+            emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
         }
     }
-    if (error->status != 0) emit_diag_alert("GATT_WRITE_FAILED", "write callback non-zero");
     return 0;
 }
 
 static int mtu_exchange_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t mtu, void *arg) {
-    (void)conn_handle; (void)mtu; (void)arg;
+    (void)mtu; (void)arg;
+    device_session_t *session = find_session_by_conn_handle(conn_handle);
     if (error->status == 0) {
         emit_diag_state("mtu-exchanged", "gatt-mtu-ready");
     } else {
@@ -271,93 +435,36 @@ static void update_connection_params(uint16_t conn_handle) {
     if (rc != 0) emit_diag_alert_rc("CONN_PARAMS_UPDATE_FAILED", rc, "ble_gap_update_params");
 }
 
-/** Drive startup writes and inter-write delays (~1.35 s wall time, non-blocking for other sessions). */
-static void startup_fsm_tick(device_session_t *session, uint64_t now) {
-    if (session == NULL || !session->in_use || session->setup_state == SETUP_IDLE) return;
-    if (session->conn_handle == BLE_HS_CONN_HANDLE_NONE || !session->services_ready || session->write_handle == 0) {
-        session->setup_state = SETUP_IDLE;
-        return;
+static int run_startup_sequence(device_session_t *session) {
+    if (session == NULL || !session->services_ready || session->write_handle == 0) return -1;
+    emit_diag_command("startup-seq","power-down-pre");
+    int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, session);
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_POWER_DOWN_RC", rc, "ble_gattc_write_flat");
+        return rc;
     }
-    switch (session->setup_state) {
-        case SETUP_STARTUP_ISSUING_PD: {
-            emit_diag_command("startup-seq", "power-down-pre");
-            int rc =
-                ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_POWER_DOWN, 1, gatt_write_done, NULL);
-            if (rc != 0) {
-                emit_diag_alert_rc("STARTUP_WRITE_POWER_DOWN_RC", rc, "ble_gattc_write_flat");
-                emit_error("WRITE_ERROR", "startup sequence write failed");
-                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                led_flash_event(FLASH_ERROR, 500);
-                session->setup_state = SETUP_IDLE;
-                return;
-            }
-            session->setup_state = SETUP_STARTUP_AWAIT_PD_CB;
-            break;
-        }
-        case SETUP_STARTUP_DELAY_PD:
-            if (now < session->setup_due_us) return;
-            session->setup_state = SETUP_STARTUP_ISSUING_IDLE;
-            /* fall through */
-        case SETUP_STARTUP_ISSUING_IDLE: {
-            emit_diag_command("startup-seq", "go-idle-pre");
-            int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_GO_IDLE, 1, gatt_write_done, NULL);
-            if (rc != 0) {
-                emit_diag_alert_rc("STARTUP_WRITE_GO_IDLE_RC", rc, "ble_gattc_write_flat");
-                emit_error("WRITE_ERROR", "startup sequence write failed");
-                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                led_flash_event(FLASH_ERROR, 500);
-                session->setup_state = SETUP_IDLE;
-                return;
-            }
-            session->setup_state = SETUP_STARTUP_AWAIT_IDLE_CB;
-            break;
-        }
-        case SETUP_STARTUP_DELAY_IDLE:
-            if (now < session->setup_due_us) return;
-            session->setup_state = SETUP_STARTUP_ISSUING_SETTINGS;
-            /* fall through */
-        case SETUP_STARTUP_ISSUING_SETTINGS: {
-            emit_diag_command("startup-seq", "settings-pre");
-            int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, SETTINGS_PACKET,
-                                        SETTINGS_PACKET_LEN, gatt_write_done, NULL);
-            if (rc != 0) {
-                emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
-                emit_error("WRITE_ERROR", "startup sequence write failed");
-                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                led_flash_event(FLASH_ERROR, 500);
-                session->setup_state = SETUP_IDLE;
-                return;
-            }
-            session->setup_state = SETUP_STARTUP_AWAIT_SETTINGS_CB;
-            break;
-        }
-        case SETUP_STARTUP_DELAY_SETTINGS:
-            if (now < session->setup_due_us) return;
-            session->setup_state = SETUP_STARTUP_ISSUING_START;
-            /* fall through */
-        case SETUP_STARTUP_ISSUING_START: {
-            emit_diag_command("startup-seq", "start-signal-pre");
-            int rc =
-                ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_START_SIGNAL, 1, gatt_write_done, NULL);
-            if (rc != 0) {
-                emit_diag_alert_rc("STARTUP_WRITE_START_SIGNAL_RC", rc, "ble_gattc_write_flat");
-                emit_error("WRITE_ERROR", "startup sequence write failed");
-                emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
-                led_flash_event(FLASH_ERROR, 500);
-                session->setup_state = SETUP_IDLE;
-                return;
-            }
-            session->setup_state = SETUP_STARTUP_AWAIT_START_CB;
-            break;
-        }
-        default:
-            break;
+    vTaskDelay(pdMS_TO_TICKS(1200));
+    emit_diag_command("startup-seq","go-idle-pre");
+    rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_GO_IDLE, 1, gatt_write_done, session);
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_GO_IDLE_RC", rc, "ble_gattc_write_flat");
+        return rc;
     }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    emit_diag_command("startup-seq","settings-pre");
+    rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, SETTINGS_PACKET, sizeof(SETTINGS_PACKET), gatt_write_done, session);
+    if (rc != 0) {
+        emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
+        return rc;
+    }
+    vTaskDelay(pdMS_TO_TICKS(50));
+    emit_diag_command("startup-seq","start-signal-pre");
+    return ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_START_SIGNAL, 1, gatt_write_done, session);
 }
 
 static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t chr_val_handle, const struct ble_gatt_dsc *dsc, void *arg) {
-    (void)conn_handle; (void)chr_val_handle; (void)arg;
-    device_session_t *session = find_session_by_conn(conn_handle);
+    (void)chr_val_handle; (void)arg;
+    device_session_t *session = find_session_by_conn_handle(conn_handle);
     if (session == NULL) return 0;
     if (error->status == 0 && dsc != NULL) {
         if (dsc->uuid.u.type == BLE_UUID_TYPE_16) {
@@ -370,12 +477,12 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
         session->services_ready = (session->write_handle != 0 && session->notify_handle != 0 && session->notify_cccd_handle != 0);
         if (!session->services_ready) return 0;
         emit_diag_state("services-ready", "gatt-ready");
-        int rc_mtu = ble_gattc_exchange_mtu(session->conn_handle, mtu_exchange_cb, NULL);
-        if (rc_mtu != 0 && rc_mtu != BLE_HS_EALREADY) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
+        update_connection_params(session->conn_handle);
+        int rc_mtu = ble_gattc_exchange_mtu(session->conn_handle, mtu_exchange_cb, session);
+        if (rc_mtu != 0) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
         session->security_initiate_pending = true;
-        session->security_initiate_due_us = esp_timer_get_time() + 200000ULL;
         uint8_t cccd[2] = {0x01, 0x00};
-        int rc = ble_gattc_write_flat(session->conn_handle, session->notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
+        int rc = ble_gattc_write_flat(session->conn_handle, session->notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, session);
         if (rc != 0) emit_diag_alert("CCCD_WRITE_FAILED", "failed to enable notify");
         return 0;
     }
@@ -384,8 +491,8 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
 }
 
 static int chr_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *error, const struct ble_gatt_chr *chr, void *arg) {
-    (void)conn_handle; (void)arg;
-    device_session_t *session = find_session_by_conn(conn_handle);
+    (void)arg;
+    device_session_t *session = find_session_by_conn_handle(conn_handle);
     if (session == NULL) return 0;
     if (error->status == 0 && chr != NULL) {
         if (ble_uuid_cmp(&chr->uuid.u, &NEIRY_WRITE_UUID.u) == 0) session->write_handle = chr->val_handle;
@@ -394,7 +501,7 @@ static int chr_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
     }
     if (error->status == BLE_HS_EDONE) {
         if (session->notify_handle != 0) {
-            int rc = ble_gattc_disc_all_dscs(session->conn_handle, session->notify_handle, session->notify_handle + 20, dsc_discovery_cb, NULL);
+            int rc = ble_gattc_disc_all_dscs(session->conn_handle, session->notify_handle, session->notify_handle + 20, dsc_discovery_cb, session);
             if (rc != 0) emit_diag_alert("DSC_DISCOVERY_START_FAILED", "cannot start dsc discovery");
         }
         return 0;
@@ -404,9 +511,9 @@ static int chr_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
 }
 
 static int svc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *error, const struct ble_gatt_svc *service, void *arg) {
-    (void)arg;
+    device_session_t *session = (device_session_t *)arg;
     if (error->status == 0 && service != NULL) {
-        int rc = ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle, chr_discovery_cb, NULL);
+        int rc = ble_gattc_disc_all_chrs(conn_handle, service->start_handle, service->end_handle, chr_discovery_cb, session);
         if (rc != 0) emit_diag_alert("CHR_DISCOVERY_START_FAILED", "cannot start chr discovery");
         return 0;
     }
@@ -424,7 +531,6 @@ static bridge_cmd_t parse_command_type_text(const char *type) {
     if (strcmp(type, "ping") == 0) return CMD_PING;
     if (strcmp(type, "diag.snapshot") == 0) return CMD_DIAG_SNAPSHOT;
     if (strcmp(type, "bond.clear") == 0) return CMD_BOND_CLEAR;
-    if (strcmp(type, "config.binary") == 0) return CMD_CONFIG_BINARY;
     return CMD_UNKNOWN;
 }
 
@@ -438,7 +544,6 @@ static bridge_cmd_t parse_command_type_fallback(const char *line) {
     if (strstr(line, "\"type\":\"ping\"") != NULL) return CMD_PING;
     if (strstr(line, "\"type\":\"diag.snapshot\"") != NULL) return CMD_DIAG_SNAPSHOT;
     if (strstr(line, "\"type\":\"bond.clear\"") != NULL) return CMD_BOND_CLEAR;
-    if (strstr(line, "\"type\":\"config.binary\"") != NULL) return CMD_CONFIG_BINARY;
     return CMD_UNKNOWN;
 }
 
@@ -516,41 +621,14 @@ static void stop_scan(void) {
 
 static void start_connect(const char *mac);
 
-/** Emit at most one scan.result per second per MAC (3 slots; evict LRU). */
-static bool scan_result_rate_allow_emit(const char *mac, uint64_t now) {
-    typedef struct {
-        char mac[18];
-        uint64_t last_emit_us;
-    } scan_rate_slot_t;
-    static scan_rate_slot_t slots[MAX_DEVICES];
-    int empty = -1;
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (slots[i].mac[0] == '\0') {
-            if (empty < 0) empty = i;
-            continue;
-        }
-        if (strcmp(slots[i].mac, mac) == 0) {
-            if ((now - slots[i].last_emit_us) < 1000000ULL) return false;
-            slots[i].last_emit_us = now;
-            return true;
-        }
-    }
-    int idx = empty;
-    if (idx < 0) {
-        idx = 0;
-        for (int i = 1; i < MAX_DEVICES; i++) {
-            if (slots[i].last_emit_us < slots[idx].last_emit_us) idx = i;
-        }
-    }
-    strncpy(slots[idx].mac, mac, sizeof(slots[idx].mac) - 1);
-    slots[idx].mac[sizeof(slots[idx].mac) - 1] = '\0';
-    slots[idx].last_emit_us = now;
-    return true;
+static void schedule_reconnect_for_session(device_session_t *session, uint32_t delay_ms, const char *reason) {
+    if (session == NULL) return;
+    session->reconnect_pending = true;
+    session->reconnect_due_us = esp_timer_get_time() + ((uint64_t)delay_ms * 1000ULL);
+    emit_diag_recovery("schedule-reconnect", reason);
 }
 
 static int gap_event_handler(struct ble_gap_event *event, void *arg) {
-    (void)arg;
-    device_session_t *session = NULL;
     switch (event->type) {
         case BLE_GAP_EVENT_DISC: {
             struct ble_hs_adv_fields fields;
@@ -563,31 +641,20 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 name[len] = '\0';
             }
             if (name[0] != '\0' && strstr(name, "Headband") != NULL) {
-                char discovered_mac[18] = {0};
-                format_mac_from_ble_addr(&event->disc.addr, discovered_mac, sizeof(discovered_mac));
-                strncpy(last_scan_mac, discovered_mac, sizeof(last_scan_mac) - 1);
-                last_scan_mac[sizeof(last_scan_mac) - 1] = '\0';
+                emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
+                format_mac_from_ble_addr(&event->disc.addr, last_scan_mac, sizeof(last_scan_mac));
                 last_scan_addr = event->disc.addr;
                 has_last_scan_addr = true;
-                uint64_t now_adv = esp_timer_get_time();
-                if (scan_result_rate_allow_emit(discovered_mac, now_adv)) {
-                    emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
-                }
-                led_flash_event(FLASH_FOUND, 200);
-                for (int i = 0; i < MAX_DEVICES; i++) {
-                    if (deferred_connect_targets[i][0] != '\0' && strcmp(last_scan_mac, deferred_connect_targets[i]) == 0) {
-                        char mac_copy[32];
-                        strncpy(mac_copy, deferred_connect_targets[i], sizeof(mac_copy) - 1);
-                        mac_copy[sizeof(mac_copy) - 1] = '\0';
-                        deferred_connect_targets[i][0] = '\0';
-                        if (!enqueue_device_connect(mac_copy)) {
-                            strncpy(deferred_connect_targets[i], mac_copy, sizeof(deferred_connect_targets[i]) - 1);
-                            deferred_connect_targets[i][sizeof(deferred_connect_targets[i]) - 1] = '\0';
-                            emit_diag_alert("QUEUE_FULL", "defer connect after scan");
-                        } else {
-                            neiry_recovery_inc();
-                            emit_diag_recovery("scan-hit-connect", "fresh-ble-addr", neiry_recoveries_get());
-                        }
+                set_led_state(LED_FOUND, "scan-result");
+                if (remove_deferred_connect_target(last_scan_mac)) {
+                    char mac_copy[32];
+                    strncpy(mac_copy, last_scan_mac, sizeof(mac_copy) - 1);
+                    mac_copy[sizeof(mac_copy) - 1] = '\0';
+                    if (!enqueue_device_connect(mac_copy)) {
+                        (void)add_deferred_connect_target(mac_copy);
+                        emit_diag_alert("QUEUE_FULL", "defer connect after scan");
+                    } else {
+                        emit_diag_recovery("scan-hit-connect", "fresh-ble-addr");
                     }
                 }
             }
@@ -597,17 +664,11 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             scanning = false;
             return 0;
         case BLE_GAP_EVENT_CONNECT:
-            connect_inflight = false;
             if (event->connect.status == 0) {
-                struct ble_gap_conn_desc desc;
-                char mac[32] = {0};
-                if (ble_gap_conn_find(event->connect.conn_handle, &desc) == 0) {
-                    format_mac_from_ble_addr(&desc.peer_id_addr, mac, sizeof(mac));
-                }
-                session = alloc_session(mac[0] != '\0' ? mac : last_scan_mac);
-                if (session == NULL) {
+                device_session_t *session = (device_session_t *)arg;
+                if (session == NULL || !session->active) {
+                    emit_error("SESSION_MISMATCH", "connect event with no matching session");
                     ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-                    emit_diag_alert("SESSION_LIMIT", "no free session slots");
                     return 0;
                 }
                 session->conn_handle = event->connect.conn_handle;
@@ -618,71 +679,52 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->notify_cccd_handle = 0;
                 session->services_ready = false;
                 session->encrypted = false;
-                session->setup_state = SETUP_IDLE;
-                session->setup_due_us = 0;
-                remove_deferred_connect_target(session->mac);
+                session->security_initiate_pending = false;
                 emit_device_connected(session->mac);
-                led_flash_event(FLASH_CONNECTED, 300);
-                emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"connect-params\",\"reason\":\"initial\",\"itvl\":%u,\"latency\":%u,\"timeout\":%u}}\n",
-                                 esp_timer_get_time(),
-                                 (unsigned)desc.conn_itvl,
-                                 (unsigned)desc.conn_latency,
-                                 (unsigned)desc.supervision_timeout);
-                update_connection_params(session->conn_handle);
-                pending_connect_addr = (ble_addr_t){0};
-                int rc = ble_gattc_disc_svc_by_uuid(session->conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, NULL);
+                set_led_state(LED_CONNECTED, "ble-connected");
+                int rc = ble_gattc_disc_svc_by_uuid(session->conn_handle, &NEIRY_SERVICE_UUID.u, svc_discovery_cb, session);
                 if (rc != 0) emit_diag_alert("SVC_DISCOVERY_START_FAILED", "cannot start service discovery");
             } else {
-                pending_connect_addr = (ble_addr_t){0};
+                device_session_t *session = (device_session_t *)arg;
+                if (session != NULL) session->reconnect_attempts++;
                 invalidate_scan_addr_cache();
                 emit_diag_alert_rc("CONNECT_FAILED", event->connect.status, "gap connect");
                 emit_error("CONNECT_FAILED", "BLE connect failed");
-                led_flash_event(FLASH_ERROR, 500);
+                set_led_state(LED_ERROR, "connect-failed");
+                if (session != NULL) schedule_reconnect_for_session(session, 1200, "connect-failed");
             }
             return 0;
         case BLE_GAP_EVENT_DISCONNECT:
-            connect_inflight = false;
             emit_diag_alert_rc("DISCONNECT_REASON", (int)event->disconnect.reason, "gap disconnect");
-            session = find_session_by_conn(event->disconnect.conn.conn_handle);
+            device_session_t *session = find_session_by_conn_handle(event->disconnect.conn.conn_handle);
             if (session != NULL) {
+                emit_device_disconnected(session->mac);
+                emit_diag_recovery("auto-reconnect", "disconnect");
                 session->conn_handle = BLE_HS_CONN_HANDLE_NONE;
                 session->stream_enabled = false;
                 session->stream_started_us = 0;
-                session->setup_state = SETUP_IDLE;
-                session->setup_due_us = 0;
                 session->services_ready = false;
                 session->encrypted = false;
                 session->security_initiate_pending = false;
-                session->security_initiate_due_us = 0;
-                session->reconnect_pending = true;
-                session->reconnect_due_us = esp_timer_get_time() + 800000ULL;
-                session->reconnect_attempts++;
-                emit_device_disconnected(session->mac);
+                uint64_t now_us = esp_timer_get_time();
+                bool host_recent =
+                    last_host_command_us != 0 &&
+                    (now_us - last_host_command_us) <= HOST_IDLE_FAILSAFE_TIMEOUT_US;
+                if (host_recent) {
+                    session->reconnect_pending = true;
+                    session->reconnect_due_us = now_us + (800ULL * 1000ULL);
+                } else {
+                    // No active host orchestration: do not keep zombie sessions/reconnect loops.
+                    session->reconnect_pending = false;
+                    free_session(session);
+                }
+                set_led_state(LED_WAITING, "disconnected");
             }
-            pending_connect_addr = (ble_addr_t){0};
             invalidate_scan_addr_cache();
-            neiry_recovery_inc();
-            emit_diag_recovery("auto-reconnect", "disconnect", neiry_recoveries_get());
-            led_flash_event(FLASH_DISCONNECTED, 400);
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
             if (event->conn_update.status == 0) {
-                struct ble_gap_conn_desc desc_upd;
-                unsigned itvl = 0, lat = 0, tmo = 0;
-                if (ble_gap_conn_find(event->conn_update.conn_handle, &desc_upd) == 0) {
-                    itvl = desc_upd.conn_itvl;
-                    lat = desc_upd.conn_latency;
-                    tmo = desc_upd.supervision_timeout;
-                }
-                emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"conn-updated\",\"reason\":\"connection-params-updated\",\"itvl\":%u,\"latency\":%u,\"timeout\":%u}}\n",
-                                 esp_timer_get_time(), itvl, lat, tmo);
-                session = find_session_by_conn(event->conn_update.conn_handle);
-                if (session != NULL && itvl > 12 && session->conn_param_retries < 3) {
-                    session->conn_param_retries++;
-                    neiry_recovery_inc();
-                    emit_diag_recovery("conn-params-retry", "peripheral-overrode-interval", neiry_recoveries_get());
-                    update_connection_params(event->conn_update.conn_handle);
-                }
+                emit_diag_state("conn-updated", "connection-params-updated");
             } else {
                 emit_diag_alert_rc("CONN_UPDATE_FAILED", event->conn_update.status, "gap conn update");
             }
@@ -693,23 +735,22 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             if (rc_rp == 0) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);
             }
-            neiry_recovery_inc();
-            emit_diag_recovery("repeat-pairing", "old bond deleted, retrying", neiry_recoveries_get());
+            emit_diag_recovery("repeat-pairing", "old bond deleted, retrying");
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
-
         case BLE_GAP_EVENT_ENC_CHANGE:
-            session = find_session_by_conn(event->enc_change.conn_handle);
-            if (session == NULL) return 0;
             if (event->enc_change.status == 0) {
-                session->encrypted = true;
-                emit_diag_state("encrypted", "security-established");
+                device_session_t *session = find_session_by_conn_handle(event->enc_change.conn_handle);
+                if (session != NULL) {
+                    session->encrypted = true;
+                    emit_diag_state("encrypted", "security-established");
+                }
             } else {
                 emit_diag_alert_rc("ENCRYPTION_FAILED", event->enc_change.status, "gap enc change");
             }
             return 0;
         case BLE_GAP_EVENT_NOTIFY_RX: {
-            session = find_session_by_conn(event->notify_rx.conn_handle);
+            device_session_t *session = find_session_by_conn_handle(event->notify_rx.conn_handle);
             if (session == NULL) return 0;
             if (event->notify_rx.attr_handle != session->notify_handle) return 0;
             if (!session->stream_enabled) return 0;
@@ -733,12 +774,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 frames[i * 4 + 3] = parse_int24_le(&pkt[base + 9]);
             }
             session->last_packet_us = esp_timer_get_time();
-            if (binary_stream_enabled) {
-                emit_stream_packet_binary(session->mac, counter, frames, frame_count);
-            } else {
-                emit_stream_packet_json(session->mac, counter, frames, frame_count);
-            }
-            neiry_sequence_inc(frame_count);
+            emit_stream_packet(session, counter, frames, frame_count);
+            session->sequence += frame_count;
             return 0;
         }
         default:
@@ -749,9 +786,6 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
 static void start_scan(void) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
     int cancel_rc = ble_gap_conn_cancel();
-    if (cancel_rc == 0) {
-        connect_inflight = false;
-    }
     if (cancel_rc != 0 && cancel_rc != BLE_HS_EALREADY) {
         emit_diag_alert_rc("CONNECT_CANCEL_FAILED", cancel_rc, "ble_gap_conn_cancel");
     }
@@ -764,42 +798,31 @@ static void start_scan(void) {
     int rc = ble_gap_disc(own_addr_type, BLE_HS_FOREVER, &params, gap_event_handler, NULL);
     if (rc != 0) { emit_error("SCAN_START_FAILED", "ble_gap_disc failed"); return; }
     scanning = true;
-    /* scanning state auto-detected */
+    set_led_state(LED_SCANNING, "scan-start");
 }
 
 static void start_connect(const char *mac) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
-    if (find_session_by_mac(mac) == NULL && alloc_session(mac) == NULL) {
-        emit_error("SESSION_LIMIT", "no free session slots");
-        return;
+    if (!is_known_mac(mac)) { emit_error("UNKNOWN_DEVICE", "device MAC is not in known lab registry"); return; }
+    device_session_t *session = find_session_by_mac(mac);
+    if (session == NULL) {
+        session = alloc_session(mac);
     }
-    if (active_connected_sessions() >= MAX_DEVICES) {
-        emit_error("BUSY", "session slots exhausted");
+    if (session == NULL) {
+        emit_error("SESSION_LIMIT", "max devices reached");
         return;
     }
     stop_scan();
-    connect_inflight = false;
-    device_session_t *session = find_session_by_mac(mac);
-    if (session != NULL) session->reconnect_pending = false;
+    session->reconnect_pending = false;
     if (has_last_scan_addr && strcmp(last_scan_mac, mac) == 0) {
-        remove_deferred_connect_target(mac);
+        (void)remove_deferred_connect_target(mac);
         pending_connect_addr = last_scan_addr;
         emit_diag_alert_rc("CONNECT_ATTEMPT_ADDR_TYPE", pending_connect_addr.type, "connect addrType");
-        int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, NULL);
+        int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, session);
         if (rc != 0) {
-            if (rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY) {
-                (void)add_deferred_connect_target(mac);
-                neiry_recovery_inc();
-                emit_diag_recovery("connect-deferred-retry", "gap busy", neiry_recoveries_get());
-                emit_diag_state("scanning", "retry-connect-after-busy");
-                start_scan();
-                return;
-            }
             emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
             emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
-            led_flash_event(FLASH_ERROR, 500);
-        } else {
-            connect_inflight = true;
+            set_led_state(LED_ERROR, "connect-start-failed");
         }
         return;
     }
@@ -809,14 +832,16 @@ static void start_connect(const char *mac) {
     }
     {
         char msg[96];
-        snprintf(msg, sizeof(msg), "target=%s", mac);
+        snprintf(msg, sizeof(msg), "target=%s,pending=%d", mac, deferred_connect_count);
         emit_diag_alert("CONNECT_DEFERRED", msg);
     }
     emit_diag_state("scanning", "await-adv-for-connect");
     start_scan();
+    session->reconnect_pending = true;
+    session->reconnect_due_us = esp_timer_get_time() + (5000ULL * 1000ULL);
 }
 
-static void disconnect_current(device_session_t *session) {
+static void disconnect_session(device_session_t *session) {
     if (session == NULL || session->conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
     int rc = ble_gap_terminate(session->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     if (rc != 0) ESP_LOGW(TAG, "ble_gap_terminate rc=%d", rc);
@@ -849,25 +874,6 @@ static void command_rx_task(void *arg) {
         bridge_message_t msg = {0};
         parse_json_command(line, &msg);
         if (msg.type == CMD_UNKNOWN) continue;
-        if (msg.type == CMD_CONFIG_BINARY) {
-            cJSON *root = cJSON_Parse(line);
-            if (root != NULL) {
-                const cJSON *payload = cJSON_GetObjectItemCaseSensitive(root, "payload");
-                const cJSON *enabled = NULL;
-                if (cJSON_IsObject(payload)) {
-                    enabled = cJSON_GetObjectItemCaseSensitive(payload, "enabled");
-                }
-                if (enabled == NULL) {
-                    enabled = cJSON_GetObjectItemCaseSensitive(root, "enabled");
-                }
-                if (cJSON_IsBool(enabled)) {
-                    binary_stream_enabled = cJSON_IsTrue(enabled);
-                    emit_diag_state(binary_stream_enabled ? "binary-enabled" : "binary-disabled", "config.binary");
-                }
-                cJSON_Delete(root);
-            }
-            continue;
-        }
         if (xQueueSend(command_queue, &msg, pdMS_TO_TICKS(20)) != pdTRUE) ESP_LOGW(TAG, "command queue overflow");
     }
 }
@@ -875,9 +881,9 @@ static void command_rx_task(void *arg) {
 static void bridge_logic_task(void *arg) {
     (void)arg;
     bridge_message_t msg = {0};
-    static uint64_t next_diag_tick_us = 0;
     while (true) {
         if (xQueueReceive(command_queue, &msg, pdMS_TO_TICKS(200)) == pdTRUE) {
+            last_host_command_us = esp_timer_get_time();
             switch (msg.type) {
                 case CMD_SCAN_START: emit_diag_command("scan.start", msg.device_mac); break;
                 case CMD_SCAN_STOP: emit_diag_command("scan.stop", msg.device_mac); break;
@@ -894,11 +900,9 @@ static void bridge_logic_task(void *arg) {
                 case CMD_SCAN_START: start_scan(); break;
                 case CMD_SCAN_STOP:
                     stop_scan();
-                    for (int i = 0; i < MAX_DEVICES; i++) {
-                        if (deferred_connect_targets[i][0] != '\0') {
-                            emit_error("CONNECT_DEFERRED_ABORTED", "scan stopped before connect");
-                            deferred_connect_targets[i][0] = '\0';
-                        }
+                    if (deferred_connect_count > 0) {
+                        emit_error("CONNECT_DEFERRED_ABORTED", "scan stopped before connect");
+                        clear_deferred_connect_targets();
                     }
                     break;
                 case CMD_DEVICE_CONNECT: start_connect(msg.device_mac); break;
@@ -907,57 +911,54 @@ static void bridge_logic_task(void *arg) {
                     if (session != NULL) {
                         session->stream_enabled = false;
                         session->stream_started_us = 0;
-                        session->setup_state = SETUP_IDLE;
-                        session->setup_due_us = 0;
-                        disconnect_current(session);
+                        disconnect_session(session);
+                        set_led_state(LED_WAITING, "device-disconnect");
                     }
-                    led_flash_event(FLASH_DISCONNECTED, 400);
                     break;
                 }
-                case CMD_STREAM_START:
-                {
+                case CMD_STREAM_START: {
                     device_session_t *session = find_session_by_mac(msg.device_mac);
-                    if (session == NULL || session->conn_handle == BLE_HS_CONN_HANDLE_NONE || !session->services_ready) {
+                    if (session == NULL) {
+                        emit_error("NOT_CONNECTED", "stream.start requested for unknown device");
+                        break;
+                    }
+                    if (session->conn_handle == BLE_HS_CONN_HANDLE_NONE || !session->services_ready) {
                         emit_error("NOT_CONNECTED", "stream.start requested before service ready");
                         break;
                     }
                     if (!session->encrypted) {
-                        emit_error("NOT_ENCRYPTED", "stream.start requested before pairing complete");
+                        emit_diag_alert("NOT_ENCRYPTED", "stream.start without encryption — proceeding anyway");
+                    }
+                    if (run_startup_sequence(session) != 0) {
+                        emit_error("WRITE_ERROR", "startup sequence write failed");
+                        emit_diag_alert("STARTUP_SEQUENCE_FAILED", "write sequence failed");
+                        set_led_state(LED_ERROR, "startup-sequence-failed");
                         break;
                     }
-                    if (session->setup_state != SETUP_IDLE) break;
-                    session->stream_enabled = false;
-                    session->stream_started_us = 0;
-                    session->last_packet_us = 0;
-                    session->setup_state = SETUP_STARTUP_ISSUING_PD;
-                    session->setup_due_us = esp_timer_get_time();
+                    session->stream_enabled = true;
+                    session->stream_started_us = esp_timer_get_time();
+                    emit_diag_recovery("startup-sequence", "completed");
+                    set_led_state(LED_STREAMING, "stream-started");
                     break;
                 }
-                case CMD_STREAM_STOP:
-                {
+                case CMD_STREAM_STOP: {
                     device_session_t *session = find_session_by_mac(msg.device_mac);
                     if (session != NULL) {
                         session->stream_enabled = false;
                         session->stream_started_us = 0;
-                        session->setup_state = SETUP_IDLE;
-                        session->setup_due_us = 0;
+                        set_led_state(LED_CONNECTED, "stream-stopped");
                     }
-                    led_flash_event(FLASH_DISCONNECTED, 300);
                     break;
                 }
                 case CMD_PING: emit_pong_event(); break;
-                case CMD_DIAG_SNAPSHOT: {
-                    uint64_t now_snap = esp_timer_get_time();
+                case CMD_DIAG_SNAPSHOT:
                     for (int i = 0; i < MAX_DEVICES; i++) {
-                        if (!sessions[i].in_use) continue;
-                        uint64_t silence_ms = sessions[i].last_packet_us == 0 ? 0 : (now_snap - sessions[i].last_packet_us) / 1000;
-                        emit_diag_tick(sessions[i].mac, sessions[i].reconnect_attempts, neiry_alerts_get(), neiry_recoveries_get(), silence_ms, sessions[i].services_ready);
+                        if (sessions[i].active) emit_diag_tick_for_session(&sessions[i]);
                     }
                     break;
-                }
                 case CMD_BOND_CLEAR:
                     for (int i = 0; i < MAX_DEVICES; i++) {
-                        if (sessions[i].in_use) disconnect_current(&sessions[i]);
+                        if (sessions[i].active) disconnect_session(&sessions[i]);
                     }
                     vTaskDelay(pdMS_TO_TICKS(200));
                     {
@@ -965,8 +966,7 @@ static void bridge_logic_task(void *arg) {
                         if (rc_unpair != 0) {
                             emit_diag_alert_rc("BOND_CLEAR_FAILED", rc_unpair, "ble_store_clear");
                         } else {
-                            neiry_recovery_inc();
-                            emit_diag_recovery("bond-cleared", "all peers removed", neiry_recoveries_get());
+                            emit_diag_recovery("bond-cleared", "all peers removed");
                         }
                     }
                     break;
@@ -974,57 +974,73 @@ static void bridge_logic_task(void *arg) {
             }
         }
 
-        uint64_t now_sess = esp_timer_get_time();
         for (int i = 0; i < MAX_DEVICES; i++) {
             device_session_t *session = &sessions[i];
-            if (!session->in_use) continue;
-
-            startup_fsm_tick(session, now_sess);
+            if (!session->active) continue;
 
             if (session->security_initiate_pending && session->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-                if (now_sess >= session->security_initiate_due_us) {
-                    session->security_initiate_pending = false;
-                    int rc_sec = ble_gap_security_initiate(session->conn_handle);
-                    if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
-                }
+                session->security_initiate_pending = false;
+                vTaskDelay(pdMS_TO_TICKS(500));
+                int rc_sec = ble_gap_security_initiate(session->conn_handle);
+                if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
             }
 
-            if (session->reconnect_pending && session->conn_handle == BLE_HS_CONN_HANDLE_NONE && session->mac[0] != '\0') {
-                if (now_sess >= session->reconnect_due_us) {
+            if (session->reconnect_pending && session->conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                uint64_t now = esp_timer_get_time();
+                if (now >= session->reconnect_due_us) {
                     session->reconnect_pending = false;
                     start_connect(session->mac);
                 }
             }
 
             if (session->stream_enabled && session->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+                uint64_t now = esp_timer_get_time();
                 uint64_t reference_us = session->last_packet_us != 0 ? session->last_packet_us : session->stream_started_us;
-                if (reference_us != 0 && ((now_sess - reference_us) / 1000) > 4000) {
+                if (reference_us != 0 && ((now - reference_us) / 1000) > 4000) {
                     if (session->last_packet_us == 0) {
                         emit_diag_alert("STREAM_NO_FIRST_PACKET_TIMEOUT", "no first notification over 4s");
                     }
                     emit_diag_alert("STREAM_SILENCE_TIMEOUT", "no notifications over 4s");
-                    neiry_recovery_inc();
-                    emit_diag_recovery("reconnect", "silence timeout", neiry_recoveries_get());
+                    emit_diag_recovery("reconnect", "silence timeout");
                     session->stream_enabled = false;
                     session->stream_started_us = 0;
-                    session->setup_state = SETUP_IDLE;
-                    session->setup_due_us = 0;
-                    led_flash_event(FLASH_ERROR, 500);
-                    disconnect_current(session);
+                    set_led_state(LED_ERROR, "stream-silence-timeout");
+                    disconnect_session(session);
                 }
             }
         }
-        calculate_and_set_led_state();
-        update_led_pattern();
-        {
-            uint64_t now = esp_timer_get_time();
-            if (now >= next_diag_tick_us) {
-                for (int i = 0; i < MAX_DEVICES; i++) {
-                    if (!sessions[i].in_use) continue;
-                    uint64_t silence_ms = sessions[i].last_packet_us == 0 ? 0 : (now - sessions[i].last_packet_us) / 1000;
-                    emit_diag_tick(sessions[i].mac, sessions[i].reconnect_attempts, neiry_alerts_get(), neiry_recoveries_get(), silence_ms, sessions[i].services_ready);
+
+        // Host-side bridge may disappear (port close/crash) while firmware keeps reconnecting.
+        // If no commands arrive for a while and nothing is connected/streaming, stop autonomous
+        // reconnect loops and return to idle waiting state (blue).
+        uint64_t now = esp_timer_get_time();
+        if (last_host_command_us != 0 &&
+            (now - last_host_command_us) > HOST_IDLE_FAILSAFE_TIMEOUT_US &&
+            !any_session_streaming() &&
+            !any_session_connected_not_streaming()) {
+            bool had_pending_reconnect = false;
+            for (int i = 0; i < MAX_DEVICES; i++) {
+                if (!sessions[i].active) continue;
+                if (sessions[i].reconnect_pending) had_pending_reconnect = true;
+                sessions[i].reconnect_pending = false;
+                sessions[i].stream_enabled = false;
+                sessions[i].stream_started_us = 0;
+                if (sessions[i].conn_handle == BLE_HS_CONN_HANDLE_NONE) {
+                    free_session(&sessions[i]);
                 }
-                next_diag_tick_us = now + 5000000ULL;
+            }
+            clear_deferred_connect_targets();
+            if (scanning) stop_scan();
+            if (had_pending_reconnect || led_state == LED_ERROR) {
+                emit_diag_recovery("host-idle-failsafe", "stop-reconnect-and-idle");
+                set_led_state(LED_WAITING, "host-idle-failsafe");
+            }
+        }
+
+        update_led_pattern();
+        if ((esp_timer_get_time() % 5000000ULL) < 100000ULL) {
+            for (int i = 0; i < MAX_DEVICES; i++) {
+                if (sessions[i].active) emit_diag_tick_for_session(&sessions[i]);
             }
         }
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -1052,10 +1068,11 @@ void app_main(void) {
         ESP_ERROR_CHECK(nvs_rc);
     }
 
+    memset(sessions, 0, sizeof(sessions));
+    last_host_command_us = esp_timer_get_time();
     setvbuf(stdout, NULL, _IOLBF, 0);
-
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
-    neiry_protocol_init();
+    serial_log_mutex = xSemaphoreCreateMutex();
     if (command_queue == NULL) {
         ESP_LOGE(TAG, "Failed to create command queue");
         return;
@@ -1093,7 +1110,7 @@ void app_main(void) {
     if (led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip) != ESP_OK) {
         ESP_LOGW(TAG, "RGB LED init failed");
     } else {
-        neiry_led_init(led_strip);
+        set_led_state(LED_WAITING, "boot");
     }
 
     emit_ready_event();

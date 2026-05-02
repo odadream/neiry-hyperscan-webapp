@@ -56,6 +56,12 @@ export const DEVICE_REGISTRY: Record<string, DeviceEntry> = {
     color: '6',
     status: 'active',
   },
+  'd3:a1:df:fd:ec:98': {
+    serial: '822096',
+    name: 'Headband Pro',
+    color: '7',
+    status: 'active',
+  },
 };
 
 /** Quick MAC → serial lookup (useful for OSC/LSL labels). */

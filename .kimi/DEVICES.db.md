@@ -127,6 +127,25 @@
 | status | ✅ Connected |
 | notes | Static DHCP from MikroTik. Used for hotswap + btmon capture. |
 
+## D7: Headband S/N 822096
+| Field | Value |
+|-------|-------|
+| serial | 822096 |
+| name | Headband |
+| type | Band (0) |
+| ble_mac | d3:a1:df:fd:ec:98 |
+| eeg_hz | 250 |
+| mems_hz | 250 |
+| ppg_hz | 100 |
+| ch_mono | O1, T3, T4, O2 |
+| modes | Signal(1), Resist(0), Signal+Resist(2) |
+| neiry_uuid | 7e400001-b534-f393-68a9-e50e24dcca95 |
+| has_dis | NO |
+| sdk_status | UNKNOWN |
+| ble_status | UNKNOWN |
+| health_score | UNKNOWN |
+| notes | New device registered 2026-05-02. Not yet validated. |
+
 ---
 
-*Updated: 2026-04-25*
+*Updated: 2026-05-02*

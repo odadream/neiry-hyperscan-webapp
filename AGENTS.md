@@ -384,6 +384,7 @@ Lab inventory colors (`white`, `new`, `onboarded`) replaced with user-assigned n
 | `c0:33:3e:e4:e5:1c` | 821654 | **4** |
 | `c1:b9:9b:4e:88:70` | 822222 | **5** |
 | `d3:78:f1:2d:93:bd` | 822273 | **6** |
+| `d3:a1:df:fd:ec:98` | 822096 | **7** |
 
 Updated in: `packages/neiry-ble-core/src/devices.ts`, `apps/cli/src/tools/hotswap/lib/state.py`.
 
