@@ -53,7 +53,7 @@
 
 - **Архитектура:** `process-per-module` — один `esp32-bridge` процесс на COM-порт. Orchestrator (`scripts/esp32-multi-bridge-orchestrator.ps1`) запускает N bridge-процессов с изолированными env vars (важно: на Windows не смешивать два liblsl в одном Python parent — см. `AGENTS.md`).
 - **Именование LSL:** префикс по **module id** (`Neiry-m2-e51c`) + суффикс по MAC. Реализовано через `ESP32_MODULE_ID` env var.
-- **Fleet control:** aggregated health endpoint `http://127.0.0.1:18888/health` проксирует статус всех модулей.
+- **Fleet control:** aggregated health endpoint `http://127.0.0.1:18888/health` проксирует статус всех модулей (параметр `-FleetPort` в `esp32-multi-bridge-orchestrator.ps1`; см. [e1-multi-bridge.md](../ops/e1-multi-bridge.md)).
 - **Gateway:** уже поддерживает N LSL inlets динамически. `SystemMonitor` теперь опрашивает fleet control.
 - **Время:** LSL `local_clock` (не требует внешнего sync для MVP).
 

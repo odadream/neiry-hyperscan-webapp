@@ -44,5 +44,6 @@ python validate-esp32-lsl.py --duration 30 --min-streams 3
 
 ## См. также
 
+- [e1-multi-bridge.md](e1-multi-bridge.md) — несколько модулей ESP + fleet.
 - [com-port-lock-protocol.md](com-port-lock-protocol.md)
 - [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md)

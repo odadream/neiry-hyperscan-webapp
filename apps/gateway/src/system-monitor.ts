@@ -32,7 +32,8 @@ export class SystemMonitor {
     timestamp: Date.now(),
     esp32_bridges: [],
   };
-  private fleetControlUrl = 'http://127.0.0.1:18888';
+  /** Must match scripts/esp32-multi-bridge-orchestrator.ps1 -FleetPort (default 18888). */
+  private fleetControlUrl = process.env.GATEWAY_FLEET_CONTROL_URL ?? 'http://127.0.0.1:18888';
   private running = false;
   onUpdate?: (status: SystemStatus) => void;
 

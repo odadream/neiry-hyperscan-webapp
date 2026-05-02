@@ -1,0 +1,18 @@
+[
+  {
+    "id": "m1",
+    "serial": "COM4",
+    "relayPort": 5555,
+    "controlPort": 18777,
+    "maxDevices": 3,
+    "gatewayUrl": "ws://127.0.0.1:8081"
+  },
+  {
+    "id": "m2",
+    "serial": "COM5",
+    "relayPort": 5556,
+    "controlPort": 18778,
+    "maxDevices": 3,
+    "gatewayUrl": "ws://127.0.0.1:8081"
+  }
+]

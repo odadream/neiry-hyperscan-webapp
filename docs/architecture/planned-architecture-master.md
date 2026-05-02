@@ -135,7 +135,7 @@ flowchart TB
 | ID | Содержание | Критерий выхода | Детали |
 |----|------------|-----------------|--------|
 | **E0** _(gate in repo 2026-05-03)_ | Стабилизация **1 ESP × 3**: прошивка/bridge по критериям [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) §5; **автоматический LSL-gate** — `scripts/e0-edge-gate.ps1` + [e0-edge-gate.md](../ops/e0-edge-gate.md); `validate-esp32-lsl.py --min-streams` / `--max-gaps`. Фактический «exit ready» по железу фиксируется прогоном gate и строкой в research. | §5 в prerequisites; G0 в [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md) |
-| **E1** | Multi-bridge: N COM, `ESP32_MODULE_ID`, оркестратор, fleet `/health` | 12 потоков LSL без коллизий имён на одной машине (тест по возможности) | G1 в roadmap |
+| **E1** _(gate + docs 2026-05-03)_ | Multi-bridge: N COM, `ESP32_MODULE_ID`, оркестратор, fleet **`/health` на порту 18888** (как Gateway; параметр `-FleetPort`). Исправлены: JSON-профиль как массив из одного объекта; `com-port-guard` теперь с **реальным** `controlPort` модуля. Пример профиля: [examples/esp32-modules-2x.example.json](../ops/examples/esp32-modules-2x.example.json). Gate: `scripts/e1-multi-bridge-gate.ps1`. Runbook: [e1-multi-bridge.md](../ops/e1-multi-bridge.md). Gateway: `GATEWAY_FLEET_CONTROL_URL`. | G1 в [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md) |
 | **E2** | Наблюдаемость edge: diag, runbooks, preflight COM | Документированный старт/стоп, минимальный автотест | G2 |
 | **E3** | Политики деградации при обрыве одной гарнитуры / модуля | Сценарий «один выпал» не валит весь кадр | G3 + spectacle SLO |
 
@@ -241,6 +241,7 @@ flowchart LR
 | 2026-05-02 | Первая версия: консолидация spectacle, roadmap, gateway-v2, разруливание ingress. |
 | 2026-05-03 | **E0:** добавлены `scripts/e0-edge-gate.ps1`, `docs/ops/e0-edge-gate.md`, флаги `--min-streams` / `--max-gaps` в `validate-esp32-lsl.py` для повторяемой проверки 1×ESP×3 по LSL. |
 | 2026-05-03 | **E0:** `validate-esp32-lsl.py` — амплитуда по каналам по умолчанию warn-only; `--strict-amplitude` / `e0-edge-gate -StrictAmplitude` для прежнего строгого режима. |
+| 2026-05-03 | **E1:** fleet порт оркестратора выровнен на **18888**; `-FleetPort`; `com-port-guard` с корректным control-портом; пример JSON 2×модуль; `e1-multi-bridge-gate.ps1`; `GATEWAY_FLEET_CONTROL_URL` в Gateway `SystemMonitor`. |
 | 2026-05-03 | G0 (Phase 0) выполнено: DSP шлёт OSC bundle на Gateway (порт 7000) с частотой `osc.frame_rate_hz` (default 30 Hz, флаг `osc.bundle_mode`); один кадр для 12 устройств автоматически разбивается на несколько bundle ≤ MTU 1400 B (`MAX_BUNDLE_BYTES` в `osc_sender.py`). Unifier coalescит `dsp.bandpower` и `sync.matrix` через `GATEWAY_FRAME_INTERVAL_MS` (default 33). TD-канал остаётся per-message на 7002. Конфликт OSC-портов между `apps/dsp-engine/config.json` и `scripts/start-services.ps1` снят. Smoke: `apps/dsp-engine/tests/smoke_g0_bundle.py`. |
 
 ---

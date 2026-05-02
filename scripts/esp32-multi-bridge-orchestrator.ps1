@@ -1,4 +1,3 @@
-#requires -Version 7
 <#
 .SYNOPSIS
     Multi-ESP32 bridge orchestrator for scaling to 12+ headbands.
@@ -24,6 +23,9 @@
 .PARAMETER NoRelay
     Skip starting Python serial relays (assume manual or direct serial).
 
+.PARAMETER FleetPort
+    Aggregated fleet HTTP listen port (default 18888 — same as Gateway SystemMonitor).
+
 .EXAMPLE
     # Create profile and run
     @'
@@ -40,8 +42,9 @@
     pwsh -NoProfile -File .\scripts\esp32-multi-bridge-orchestrator.ps1 -Duration 60
 #>
 param(
-    [string]$ProfilePath = (Join-Path $PSScriptRoot '..' 'var' 'temp' 'esp32-modules.json'),
+    [string]$ProfilePath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'var') 'temp') 'esp32-modules.json'),
     [int]$Duration = 0,
+    [int]$FleetPort = 18888,
     [switch]$NoRelay
 )
 
@@ -53,7 +56,9 @@ $ErrorActionPreference = 'Stop'
 if (-not (Test-Path $ProfilePath)) {
     Write-Error "Profile not found: $ProfilePath`nCreate it first with module definitions."
 }
-$modules = Get-Content $ProfilePath -Raw | ConvertFrom-Json -Depth 5
+# Ensure array: single-object JSON becomes one-element array in PS.
+$raw = Get-Content $ProfilePath -Raw | ConvertFrom-Json
+$modules = @($raw)
 
 if ($modules.Count -eq 0) {
     Write-Error "Profile contains no modules."
@@ -69,7 +74,7 @@ foreach ($mod in $modules) {
         $guard = Join-Path $PSScriptRoot 'com-port-guard.ps1'
         if (Test-Path $guard) {
             Write-Host "[ORCHESTRATOR] Checking $($mod.serial) for module $($mod.id)..."
-            & pwsh -NoProfile -File $guard -Port $mod.serial -ControlPort ($mod.controlPort + 10000)
+            & pwsh -NoProfile -File $guard -Port $mod.serial -ControlPort $mod.controlPort
             if ($LASTEXITCODE -ne 0) {
                 Write-Warning "Port $($mod.serial) may be held by another process. Continuing anyway..."
             }
@@ -84,14 +89,14 @@ $relayProcesses = @()
 if (-not $NoRelay) {
     foreach ($mod in $modules) {
         if ($mod.serial -match '^COM\d+$' -and $mod.relayPort) {
-            $relayScript = Join-Path $PSScriptRoot '..' 'apps' 'esp32-bridge' 'scripts' 'serial-relay.py'
+            $relayScript = Join-Path (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'apps') 'esp32-bridge') 'scripts') 'serial-relay.py'
             if (-not (Test-Path $relayScript)) {
-                $relayScript = Join-Path $PSScriptRoot '..' 'apps' 'esp32-bridge' 'serial-relay.py'
+                $relayScript = Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'apps') 'esp32-bridge') 'serial-relay.py'
             }
             if (Test-Path $relayScript) {
                 Write-Host "[ORCHESTRATOR] Starting relay for $($mod.id) on $($mod.serial) -> TCP $($mod.relayPort)..."
                 $proc = Start-Process -FilePath 'python' -ArgumentList @($relayScript, $mod.serial, $mod.relayPort) `
-                    -WindowStyle Hidden -PassThru
+                    -WindowStyle Hidden -PassThru -WorkingDirectory (Get-Location)
                 $relayProcesses += [PSCustomObject]@{ Id = $mod.id; Process = $proc }
                 Start-Sleep -Milliseconds 500
             } else {
@@ -124,11 +129,11 @@ foreach ($mod in $modules) {
     $envBlock = $envVars.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
 
     $rootDir = Join-Path $PSScriptRoot '..'
-    $bridgeDir = Join-Path $rootDir 'apps' 'esp32-bridge'
-    $entry = Join-Path $bridgeDir 'src' 'index.ts'
-    $tsxCli = Join-Path $rootDir 'node_modules' 'tsx' 'dist' 'cli.mjs'
+    $bridgeDir = Join-Path (Join-Path $rootDir 'apps') 'esp32-bridge'
+    $entry = Join-Path (Join-Path $bridgeDir 'src') 'index.ts'
+    $tsxCli = Join-Path (Join-Path (Join-Path (Join-Path $rootDir 'node_modules') 'tsx') 'dist') 'cli.mjs'
     if (-not (Test-Path $tsxCli)) {
-        $tsxCli = Join-Path $bridgeDir 'node_modules' 'tsx' 'dist' 'cli.mjs'
+        $tsxCli = Join-Path (Join-Path (Join-Path (Join-Path $bridgeDir 'node_modules') 'tsx') 'dist') 'cli.mjs'
     }
 
     # Build env string for cmd.exe (Start-Process -Environment requires PS7)
@@ -153,15 +158,14 @@ foreach ($mod in $modules) {
 # ---------------------------------------------------------------------------
 # Fleet HTTP control server
 # ---------------------------------------------------------------------------
-$fleetPort = 18888
 $listener = [System.Net.HttpListener]::new()
-$listener.Prefixes.Add("http://127.0.0.1:$fleetPort/")
+$listener.Prefixes.Add("http://127.0.0.1:$FleetPort/")
 try {
     $listener.Start()
-    Write-Host "[ORCHESTRATOR] Fleet control server listening on http://127.0.0.1:$fleetPort"
+    Write-Host "[ORCHESTRATOR] Fleet control server listening on http://127.0.0.1:$FleetPort"
     Write-Host "  Endpoints: /health, /shutdown, /modules"
 } catch {
-    Write-Error "Failed to start fleet control server on port $fleetPort`: $_"
+    Write-Error "Failed to start fleet control server on port $FleetPort`: $_"
 }
 
 function Get-FleetHealth {
