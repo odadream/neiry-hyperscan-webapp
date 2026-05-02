@@ -172,7 +172,10 @@ class DSPEngine:
             gateway_host=config.osc.gateway_host,
             gateway_port=config.osc.gateway_port,
             device_id_mode=config.osc.device_id_mode,
+            bundle_mode=config.osc.bundle_mode,
         )
+        # G0: frame tick for Gateway-bound OSC bundles. Default 30 Hz.
+        self.frame_interval_sec = 1.0 / max(1.0, float(config.osc.frame_rate_hz))
         
         # Recorder
         self.recorder = SessionRecorder(
@@ -262,67 +265,105 @@ class DSPEngine:
                 self.recorder.write_artifacts(timestamp, label, artifacts)
     
     def _update_loop(self):
-        """Periodic output loop: bandpower, quality, sync."""
+        """Periodic output loop.
+
+        G0: high-rate frame tick (default 30 Hz) drives one OSC bundle per
+        tick to Gateway. Per-message TD output and slow-rate work (recorder,
+        calibration check, average) run on a separate ~1 Hz subcycle so we
+        do not flood TD or rewrite identical CSV rows 30 times a second.
+        """
+        slow_interval_sec = 1.0
+        last_slow_tick = 0.0
+
         while not self._stop_event.is_set():
-            time.sleep(1.0)  # Update every second
-            
+            time.sleep(self.frame_interval_sec)
+
             if not self.running:
                 continue
-            
-            all_bandpowers = {}
-            
+
+            now = time.time()
+            do_slow = (now - last_slow_tick) >= slow_interval_sec
+
+            # ---- Fast path: one OSC bundle to Gateway with the full snapshot.
+            device_frames = []
+            all_bandpowers: Dict[str, Dict[str, float]] = {}
+
+            for label, pipeline in self.pipelines.items():
+                if not pipeline.connected:
+                    continue
+
+                bandpower = pipeline.last_bandpower if pipeline.last_bandpower else None
+                quality = pipeline.last_quality if pipeline.last_quality else None
+                status = {
+                    "connected": pipeline.connected,
+                    "streaming": pipeline.streaming,
+                }
+
+                device_frames.append({
+                    "label": label,
+                    "serial": pipeline.serial,
+                    "mac": pipeline.mac,
+                    "bandpower": bandpower,
+                    "quality": quality,
+                    "status": status,
+                })
+
+                if bandpower:
+                    all_bandpowers[label] = bandpower
+
+            try:
+                self.osc.send_frame_to_gateway(
+                    device_frames=device_frames,
+                    sync_pairs=None,
+                    average_bandpower=None,
+                )
+            except Exception as exc:
+                print(f"[Engine] Gateway bundle send failed: {exc}")
+
+            # ---- Slow path: per-message TD output, recorder, calibration.
+            if not do_slow:
+                continue
+            last_slow_tick = now
+
             for label, pipeline in self.pipelines.items():
                 if not pipeline.connected or not pipeline.last_bandpower:
                     continue
-                
-                # Send bandpower
+
+                # Per-message TD (and Gateway in legacy bundle_mode=False).
                 self.osc.send_bandpower(
-                    label, pipeline.serial, pipeline.mac,
-                    pipeline.last_bandpower
+                    label, pipeline.serial, pipeline.mac, pipeline.last_bandpower
                 )
-                all_bandpowers[label] = pipeline.last_bandpower
-                
-                # Send quality
                 if pipeline.last_quality:
                     self.osc.send_quality(
-                        label, pipeline.serial, pipeline.mac,
-                        pipeline.last_quality
+                        label, pipeline.serial, pipeline.mac, pipeline.last_quality
                     )
-                
-                # Send status
                 self.osc.send_status(
-                    label, pipeline.serial, pipeline.mac,
+                    label,
+                    pipeline.serial,
+                    pipeline.mac,
                     connected=pipeline.connected,
                     streaming=pipeline.streaming,
                 )
-                
-                # Record bandpower + quality
+
                 if self.recorder.is_recording:
                     self.recorder.write_bandpower(
-                        time.time(), label, pipeline.serial,
-                        pipeline.last_bandpower
+                        now, label, pipeline.serial, pipeline.last_bandpower
                     )
-                    self.recorder.write_quality(
-                        time.time(), label, pipeline.last_quality
-                    )
-                
-                # Check calibration
+                    if pipeline.last_quality:
+                        self.recorder.write_quality(
+                            now, label, pipeline.last_quality
+                        )
+
                 calib_result = pipeline.check_calibration()
                 if calib_result:
                     print(f"[Device {label}] Calibration results: {calib_result}")
-                
-                # Periodic impedance check
-                now = time.time()
-                if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
-                    # In real system, impedance comes from BLE resistance packets
-                    # For now, estimate from signal quality
-                    pass
-            
-            # Send average
+
             if all_bandpowers:
                 self.osc.send_average_bandpower(all_bandpowers)
-            
-            self._last_impedance_check = time.time()
+
+            if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
+                # Real impedance comes from BLE resistance packets; placeholder kept.
+                self._last_impedance_check = now
     
     def get_stats(self) -> dict:
         """Get engine statistics."""

@@ -42,8 +42,12 @@ class OSCConfig:
     td_host: str = "127.0.0.1"
     td_port: int = 7002
     gateway_host: str = "127.0.0.1"
-    gateway_port: int = 7003
+    gateway_port: int = 7000
     device_id_mode: str = "label"  # 'label' | 'serial' | 'mac'
+    # G0: bundle Gateway-channel at fixed rate; TD-channel stays per-message.
+    # When False, Gateway also receives per-message (debug/legacy fallback).
+    frame_rate_hz: float = 30.0
+    bundle_mode: bool = True
 
 
 @dataclass

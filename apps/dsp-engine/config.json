@@ -99,8 +99,10 @@
     "td_host": "127.0.0.1",
     "td_port": 7002,
     "gateway_host": "127.0.0.1",
-    "gateway_port": 7003,
-    "device_id_mode": "label"
+    "gateway_port": 7000,
+    "device_id_mode": "label",
+    "frame_rate_hz": 30,
+    "bundle_mode": true
   },
   "recorder": {
     "enabled": true,
