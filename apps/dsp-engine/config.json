@@ -18,17 +18,20 @@
     {
       "label": "4",
       "serial": "821654",
-      "mac": "c0:33:3e:e4:e5:1c"
+      "mac": "c0:33:3e:e4:e5:1c",
+      "lsl_stream_name": "Neiry-e51c"
     },
     {
       "label": "5",
       "serial": "822222",
-      "mac": "c1:b9:9b:4e:88:70"
+      "mac": "c1:b9:9b:4e:88:70",
+      "lsl_stream_name": "Neiry-8870"
     },
     {
       "label": "6",
       "serial": "822273",
-      "mac": "d3:78:f1:2d:93:bd"
+      "mac": "d3:78:f1:2d:93:bd",
+      "lsl_stream_name": "Neiry-93bd"
     },
     {
       "label": "7",

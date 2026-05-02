@@ -19,8 +19,13 @@ sys.path.insert(0, str(Path(__file__).parent.parent / "src"))
 from bandpower import BandPowerEngine
 
 
-def load_sdk_raw(path: str, duration_sec: int = None):
-    """Load SDK CSV and return raw EEG data per channel."""
+def load_csv_eeg(path: str, duration_sec: int = None, scale: float = 1.0):
+    """Load EEG CSV and return data per channel.
+    
+    Supports two formats:
+    - SDK: columns raw_O1, raw_T3, raw_T4, raw_O2 (timestamp in ms)
+    - ESP32: columns ch0, ch1, ch2, ch3 (timestamp in LSL seconds)
+    """
     print(f"[LOAD] {path}")
     with open(path, "r", encoding="utf-8") as f:
         reader = csv.reader(f)
@@ -28,18 +33,32 @@ def load_sdk_raw(path: str, duration_sec: int = None):
     
     header = [h.lstrip('\ufeff').strip() for h in header]
     
-    # Find raw columns
+    # Detect format
     raw_cols = []
     for i, h in enumerate(header):
         if h.startswith("raw_"):
             raw_cols.append((i, h.replace("raw_", "")))
     
-    if not raw_cols:
-        raise ValueError(f"No raw_* columns found in {path}. Header: {header}")
+    esp32_cols = []
+    ch_map = ['O1', 'T3', 'T4', 'O2']
+    for i, h in enumerate(header):
+        if h.startswith("ch") and h[2:].isdigit():
+            idx = int(h[2:])
+            if idx < len(ch_map):
+                esp32_cols.append((i, ch_map[idx]))
     
-    print(f"  Found {len(raw_cols)} raw channels: {[n for _, n in raw_cols]}")
+    if raw_cols:
+        print(f"  Detected SDK format: {len(raw_cols)} channels: {[n for _, n in raw_cols]}")
+        cols = raw_cols
+        ts_in_ms = True
+    elif esp32_cols:
+        print(f"  Detected ESP32 format: {len(esp32_cols)} channels: {[n for _, n in esp32_cols]}")
+        cols = esp32_cols
+        ts_in_ms = False
+    else:
+        raise ValueError(f"No recognized EEG columns found in {path}. Header: {header}")
     
-    data = {name: [] for _, name in raw_cols}
+    data = {name: [] for _, name in cols}
     timestamps = []
     
     with open(path, "r", encoding="utf-8") as f:
@@ -51,22 +70,26 @@ def load_sdk_raw(path: str, duration_sec: int = None):
             try:
                 ts = float(row[0])
                 timestamps.append(ts)
-                for col_idx, name in raw_cols:
+                for col_idx, name in cols:
                     val = float(row[col_idx]) if col_idx < len(row) else 0.0
-                    data[name].append(val)
+                    data[name].append(val * scale)
             except (ValueError, IndexError):
                 continue
     
     # Limit to duration if specified
     if duration_sec and timestamps:
         t0 = timestamps[0]
-        cutoff = t0 + duration_sec * 1000  # timestamps are in ms
+        if ts_in_ms:
+            cutoff = t0 + duration_sec * 1000
+        else:
+            cutoff = t0 + duration_sec
         idx = next((i for i, ts in enumerate(timestamps) if ts > cutoff), len(timestamps))
         timestamps = timestamps[:idx]
         for name in data:
             data[name] = data[name][:idx]
     
-    print(f"  Loaded {len(timestamps)} samples, duration ~{(timestamps[-1]-timestamps[0])/1000:.1f}s")
+    duration = (timestamps[-1]-timestamps[0])/(1000 if ts_in_ms else 1) if len(timestamps) > 1 else 0
+    print(f"  Loaded {len(timestamps)} samples, duration ~{duration:.1f}s")
     return {name: np.array(values) for name, values in data.items()}
 
 
@@ -110,14 +133,14 @@ def load_dsp_bandpower(path: str):
 
 def main():
     parser = argparse.ArgumentParser(description="Offline bandpower from SDK raw CSV")
-    parser.add_argument("sdk_csv", help="SDK raw EEG CSV file")
+    parser.add_argument("eeg_csv", help="EEG CSV file (SDK or ESP32 format)")
     parser.add_argument("--duration", type=int, default=None, help="Limit to first N seconds")
     parser.add_argument("--compare", type=str, default=None, help="DSP bandpower.jsonl to compare with")
     parser.add_argument("--fs", type=float, default=250.0, help="Sample rate (default: 250)")
     args = parser.parse_args()
     
-    # Load SDK data
-    ch_data = load_sdk_raw(args.sdk_csv, args.duration)
+    # Load EEG data (SDK or ESP32 format)
+    ch_data = load_csv_eeg(args.eeg_csv, args.duration)
     
     # Compute bandpower
     print("\n[COMPUTE] Bandpower from SDK raw data...")

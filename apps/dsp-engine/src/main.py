@@ -202,9 +202,9 @@ class DSPEngine:
             )
             print(f"[Engine] Registered device {dev.label} (MAC: {dev.mac})")
     
-    def connect(self) -> Dict[str, bool]:
+    def connect(self, timeout: float = 10.0) -> Dict[str, bool]:
         """Connect to all LSL streams."""
-        results = self.lsl.connect_all(timeout=10.0)
+        results = self.lsl.connect_all(timeout=timeout)
         for label, success in results.items():
             if success and label in self.pipelines:
                 self.pipelines[label].reset()
@@ -355,7 +355,7 @@ def main():
     engine.init_devices()
     
     # Connect
-    results = engine.connect()
+    results = engine.connect(timeout=15.0)
     print(f"[Main] Connection results: {results}")
     
     if not any(results.values()):

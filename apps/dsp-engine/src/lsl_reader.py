@@ -3,7 +3,7 @@ import time
 import threading
 from typing import Dict, List, Optional, Callable
 import numpy as np
-from pylsl import StreamInlet, resolve_byprop, proc_clocksync, proc_dejitter
+from pylsl import StreamInlet, resolve_byprop, resolve_streams, proc_clocksync, proc_dejitter
 
 
 class LSLDeviceReader:
@@ -23,9 +23,14 @@ class LSLDeviceReader:
         self.samples_received = 0
     
     def connect(self, timeout: float = 10.0) -> bool:
-        """Resolve and connect to LSL stream."""
+        """Resolve and connect to LSL stream.
+        
+        On Windows, resolve_byprop is unreliable across process boundaries.
+        We use resolve_streams() and filter locally.
+        """
         print(f"[LSL] Resolving stream '{self.stream_name}' for device {self.label}...")
-        streams = resolve_byprop('name', self.stream_name, timeout=timeout)
+        streams = resolve_streams(timeout)
+        streams = [s for s in streams if s.type() == 'EEG' and self.stream_name in s.name()]
         
         if not streams:
             print(f"[LSL] Stream '{self.stream_name}' not found for {self.label}")
@@ -100,22 +105,14 @@ class LSLMultiReader:
         if self._global_callback:
             self._global_callback(label, timestamp, samples)
     
-    def connect_all(self, timeout: float = 3.0) -> Dict[str, bool]:
-        """Connect to all streams in parallel. Returns {label: success}."""
+    def connect_all(self, timeout: float = 10.0) -> Dict[str, bool]:
+        """Connect to all streams sequentially. Returns {label: success}.
+        
+        Sequential resolve avoids LSL multicast conflicts on Windows.
+        """
         results = {}
-        threads = []
-        
-        def try_connect(label, reader):
-            results[label] = reader.connect(timeout=timeout)
-        
         for label, reader in self.readers.items():
-            t = threading.Thread(target=try_connect, args=(label, reader))
-            t.start()
-            threads.append(t)
-        
-        for t in threads:
-            t.join(timeout=timeout + 1)
-        
+            results[label] = reader.connect(timeout=timeout)
         return results
     
     def start_all(self):
