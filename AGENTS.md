@@ -51,6 +51,7 @@ neiry-hyperscan-webapp/
 │   ├── stop-services.ps1       # Graceful shutdown
 │   ├── com-port-guard.ps1      # Release COM4 from stale ESP processes
 │   ├── esp32-test-orchestrator.ps1
+│   ├── e0-edge-gate.ps1         # E0: LSL gate for 1 ESP x 3 streams (see docs/ops/e0-edge-gate.md)
 │   └── legacy/                 # Deprecated scripts (see README)
 │
 ├── docs/                       # Documentation (ONLY here)

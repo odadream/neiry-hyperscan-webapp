@@ -110,6 +110,14 @@ Set-Location .\apps\cli\src\tools\validation
 python validate-esp32-lsl.py --duration 30
 ```
 
+Повторяемый **E0 LSL-gate** (три потока, тот же валидатор, из корня репо):
+
+```powershell
+pwsh -NoProfile -File .\scripts\e0-edge-gate.ps1 -Port COM4 -Duration 30 -MinStreams 3
+```
+
+См. [e0-edge-gate.md](../ops/e0-edge-gate.md).
+
 ---
 
 ## 5. Критерии выхода (можно заказывать 2-й ESP)

@@ -11,12 +11,14 @@ Captures ALL LSL streams from ESP32 bridge(s) and validates each:
 Usage:
     python validate-esp32-lsl.py --duration 30
     python validate-esp32-lsl.py --duration 30 --name-pattern "Neiry-m1-*"
+    python validate-esp32-lsl.py --duration 30 --min-streams 3   # E0 gate (1 ESP x 3)
 """
 
 import sys
 import time
 import argparse
 from collections import defaultdict
+from typing import Optional
 
 try:
     import pylsl
@@ -107,9 +109,21 @@ def validate_single_stream(stream_info, duration_sec: int):
     }
 
 
-def validate_all_streams(duration_sec: int, name_pattern: str = None):
+def validate_all_streams(
+    duration_sec: int,
+    name_pattern: str = None,
+    min_streams: Optional[int] = None,
+    max_gaps: Optional[int] = None,
+):
     stream_infos = resolve_all_neiry_streams(name_pattern=name_pattern)
     if not stream_infos:
+        return 1
+
+    if min_streams is not None and len(stream_infos) < min_streams:
+        print(
+            f"ERROR: Expected at least {min_streams} Neiry EEG stream(s), "
+            f"resolved {len(stream_infos)}. Start bridge + 3 headbands (or adjust --name-pattern)."
+        )
         return 1
     
     print(f"\n[CAPTURE] Recording {len(stream_infos)} stream(s) for {duration_sec} seconds...")
@@ -157,6 +171,9 @@ def validate_all_streams(duration_sec: int, name_pattern: str = None):
         
         if stats['gaps'] > 0:
             print(f"  [WARN] {stats['gaps']} gaps detected")
+            if max_gaps is not None and stats['gaps'] > max_gaps:
+                print(f"  [FAIL] Gaps {stats['gaps']} exceed --max-gaps={max_gaps}")
+                all_ok = False
         else:
             print(f"  [PASS] No significant gaps")
     
@@ -173,8 +190,27 @@ def main():
     parser = argparse.ArgumentParser(description="Validate ESP32 Bridge LSL streams (multi-stream)")
     parser.add_argument("--duration", type=int, default=30, help="Capture duration in seconds")
     parser.add_argument("--name-pattern", type=str, default=None, help="Filter streams by name pattern (e.g. 'Neiry-m1-*')")
+    parser.add_argument(
+        "--min-streams",
+        type=int,
+        default=None,
+        help="Exit 1 if fewer Neiry EEG streams are resolved (E0: use 3 for one ESP x three slots)",
+    )
+    parser.add_argument(
+        "--max-gaps",
+        type=int,
+        default=None,
+        help="Exit 1 if any stream exceeds this count of >15ms inter-sample gaps (optional strict gate)",
+    )
     args = parser.parse_args()
-    sys.exit(validate_all_streams(args.duration, args.name_pattern))
+    sys.exit(
+        validate_all_streams(
+            args.duration,
+            args.name_pattern,
+            min_streams=args.min_streams,
+            max_gaps=args.max_gaps,
+        )
+    )
 
 
 if __name__ == "__main__":

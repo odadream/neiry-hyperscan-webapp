@@ -45,6 +45,7 @@
 - Метрики: `pkt/s` и эквивалент Hz **по каждому MAC**; доля `diag.alert` / reconnect; задержка `stream.start` end-to-end.
 - Технически: conn-param стабильность, неблокирующие FSM в прошивке, serial throughput (binary по умолчанию), bridge scheduling.
 - **Выход из фазы:** см. критерии в [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) §5.
+- **Автоматический LSL-gate (E0):** `scripts/e0-edge-gate.ps1` и [e0-edge-gate.md](../ops/e0-edge-gate.md) — обёртка над `validate-esp32-lsl.py` с `--min-streams 3`.
 
 ### Фаза G1 — «Агрегация 2× ESP = 6, 4× = 12»
 
