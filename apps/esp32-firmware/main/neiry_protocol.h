@@ -59,9 +59,6 @@ void emit_diag_command(const char *command, const char *device_mac);
 void emit_stream_packet_binary(const char *mac, uint32_t seq, const int32_t *frames, int frame_count);
 void emit_stream_packet_json(const char *mac, uint32_t seq, const int32_t *frames, int frame_count);
 
-/* Scan result emit */
-void emit_scan_result_adv(const void *addr, int8_t rssi, const char *name);
-
 /* Counters access */
 void neiry_alert_inc(void);
 void neiry_recovery_inc(void);

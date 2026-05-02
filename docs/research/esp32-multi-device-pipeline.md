@@ -1,11 +1,16 @@
 # ESP32 Multi-Device Pipeline — Consolidated Research
 
-**Branch:** `feat/esp32-multi-device`
-**Last update:** 2026-05-01
+**Active git branch:** may differ per workspace (verify with `git branch --show-current`).  
+**Last update:** 2026-05-02  
 **Status:** 2-device streaming stable @ ~250 Hz via LSL. 3-device connects but rate degrades (95–125 Hz / device) until BLE conn-param override is fully tamed.
 
 This is the single source of truth for ESP32-C5 multi-device EEG relay work.
 Detailed historical handoffs live under [archive/](archive/).
+
+### Planning (for agents / roadmap)
+
+- **Global path to 12 headbands:** [docs/architecture/esp32-roadmap-12-devices.md](../architecture/esp32-roadmap-12-devices.md) — multi-ESP, LSL naming, фазы G0–G3.  
+- **Single-ESP exit criteria before buying a 2nd module:** [docs/architecture/esp32-single-esp-prerequisites.md](../architecture/esp32-single-esp-prerequisites.md) — чеклист P0–P5 и метрики «зелёной зоны».
 
 ---
 
@@ -95,6 +100,23 @@ Three fixes landed together:
 ### Firmware — LED v2.0
 
 The on-board WS2812 is now driven by an auto-calculated state machine that aggregates per-session status every 50 ms. States are documented in [docs/ops/esp32-led-indication.md](../ops/esp32-led-indication.md).
+
+### P1 — Non-blocking security initiate (2026-05-02)
+
+`bridge_logic_task` contained a blocking `vTaskDelay(pdMS_TO_TICKS(200))` before `ble_gap_security_initiate()`. With 3 devices, this serialized security setup and stalled all other session maintenance for 200 ms per device.
+
+Fix: replaced the delay with a deferred timer (`session->security_initiate_due_us = now + 200000 µs`). The tick handler now checks `if (now >= session->security_initiate_due_us)` before calling `ble_gap_security_initiate()`, allowing parallel session processing. See `apps/esp32-firmware/main/app_main.c`.
+
+### P5 — Firmware modularization (2026-05-02)
+
+`neiry_protocol.c` and `neiry_led.c` were compiled but not used — `app_main.c` contained duplicate static implementations of the same functions. Removed ~350 lines of duplicates from the monolith:
+
+- LED state machine, patterns, and flash events → `neiry_led.c`
+- Protocol emitters (`emit_serial_json`, `emit_stream_packet_*`, `emit_diag_*`) → `neiry_protocol.c`
+- Shared types (`device_session_t`, `sys_state_t`, etc.) → `neiry_common.h`
+- Added `security_initiate_due_us` to `device_session_t` for the P1 fix.
+
+Build passes: `idf build` OK, binary 0xb8520 bytes (28 % of 1 MB app partition free).
 
 ### Tooling — Orchestrator + COM port guard
 

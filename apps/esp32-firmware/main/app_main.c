@@ -15,6 +15,10 @@
 #include "freertos/semphr.h"
 #include "nvs_flash.h"
 
+#include "neiry_common.h"
+#include "neiry_protocol.h"
+#include "neiry_led.h"
+
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
 #include "host/ble_hs.h"
@@ -29,174 +33,31 @@
 extern void ble_store_config_init(void);
 
 static const char *TAG = "neiry_bridge_fw";
-static const uint8_t LED_BRIGHTNESS_SCALE_PERCENT = 25;
-static const uint8_t CMD_POWER_DOWN = 0x01;
-static const uint8_t CMD_GO_IDLE = 0x02;
-static const uint8_t CMD_START_SIGNAL = 0x03;
-static const uint8_t SETTINGS_PACKET[] = {
-    0x08, 0x01, 0x03, 0x01, 0x03, 0x01, 0x03, 0x01,
-    0x03, 0x01, 0x01, 0x01, 0x01, 0x01
-};
 
 static const ble_uuid128_t NEIRY_SERVICE_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x01, 0x00, 0x40, 0x7e);
 static const ble_uuid128_t NEIRY_WRITE_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x03, 0x00, 0x40, 0x7e);
 static const ble_uuid128_t NEIRY_NOTIFY_UUID = BLE_UUID128_INIT(0x95, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0x68, 0x93, 0xf3, 0x34, 0xb5, 0x04, 0x00, 0x40, 0x7e);
 
-typedef enum {
-    CMD_SCAN_START,
-    CMD_SCAN_STOP,
-    CMD_DEVICE_CONNECT,
-    CMD_DEVICE_DISCONNECT,
-    CMD_STREAM_START,
-    CMD_STREAM_STOP,
-    CMD_PING,
-    CMD_DIAG_SNAPSHOT,
-    CMD_BOND_CLEAR,
-    CMD_CONFIG_BINARY,
-    CMD_UNKNOWN
-} bridge_cmd_t;
-
-/* ===== LED State Machine v2.0 — Multi-device aware indication ===== */
-
-typedef enum {
-    SYS_IDLE = 0,
-    SYS_SCANNING,
-    SYS_FOUND,
-    SYS_CONNECTING,
-    SYS_CONNECTED_1,
-    SYS_CONNECTED_2,
-    SYS_CONNECTED_3,
-    SYS_STREAMING_1,
-    SYS_STREAMING_2,
-    SYS_STREAMING_3,
-    SYS_MIXED_SCAN_1,
-    SYS_MIXED_SCAN_2,
-    SYS_MIXED_CONN_1,
-    SYS_ERROR,
-    SYS_RECOVERING,
-    SYS_STATE_COUNT
-} sys_state_t;
-
-typedef enum {
-    FLASH_NONE = 0,
-    FLASH_FOUND,
-    FLASH_CONNECTED,
-    FLASH_STREAMING,
-    FLASH_DISCONNECTED,
-    FLASH_ERROR,
-    FLASH_RECOVERY,
-    FLASH_EVENT_COUNT
-} flash_event_t;
-
-typedef struct {
-    uint8_t r, g, b;
-    bool pulse;
-    uint16_t pulse_period_ms;
-} led_pattern_t;
-
-typedef struct {
-    flash_event_t event;
-    uint64_t started_us;
-    uint16_t duration_ms;
-} led_flash_t;
-
-typedef struct {
-    bridge_cmd_t type;
-    char device_mac[32];
-} bridge_message_t;
-
-#define MAX_DEVICES 3
-
-/** Non-blocking stream.start handshake (was run_startup_sequence blocking delays). */
-typedef enum {
-    SETUP_IDLE = 0,
-    SETUP_STARTUP_ISSUING_PD,
-    SETUP_STARTUP_AWAIT_PD_CB,
-    SETUP_STARTUP_DELAY_PD,
-    SETUP_STARTUP_ISSUING_IDLE,
-    SETUP_STARTUP_AWAIT_IDLE_CB,
-    SETUP_STARTUP_DELAY_IDLE,
-    SETUP_STARTUP_ISSUING_SETTINGS,
-    SETUP_STARTUP_AWAIT_SETTINGS_CB,
-    SETUP_STARTUP_DELAY_SETTINGS,
-    SETUP_STARTUP_ISSUING_START,
-    SETUP_STARTUP_AWAIT_START_CB,
-} setup_state_t;
-
-typedef struct {
-    bool in_use;
-    char mac[32];
-    uint16_t conn_handle;
-    bool stream_enabled;
-    bool services_ready;
-    bool security_initiate_pending;
-    bool encrypted;
-    uint16_t write_handle;
-    uint16_t notify_handle;
-    uint16_t notify_cccd_handle;
-    uint64_t last_packet_us;
-    uint64_t stream_started_us;
-    uint32_t reconnect_attempts;
-    bool reconnect_pending;
-    uint64_t reconnect_due_us;
-    uint8_t conn_param_retries;
-    setup_state_t setup_state;
-    uint64_t setup_due_us;
-} device_session_t;
+/* MAX_DEVICES, device_session_t, sys_state_t, flash_event_t, setup_state_t
+ * and bridge_message_t are defined in neiry_common.h / neiry_protocol.h.
+ * Global session state is declared extern in neiry_common.h and defined here. */
 
 static QueueHandle_t command_queue = NULL;
-static bool ble_ready = false;
-static bool scanning = false;
-static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
-static ble_addr_t pending_connect_addr = {0};
-static bool connect_inflight = false;
-static ble_addr_t last_scan_addr = {0};
-static char last_scan_mac[18] = {0};
-static bool has_last_scan_addr = false;
+bool ble_ready = false;
+bool scanning = false;
+uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
+ble_addr_t pending_connect_addr = {0};
+bool connect_inflight = false;
+ble_addr_t last_scan_addr = {0};
+char last_scan_mac[18] = {0};
+bool has_last_scan_addr = false;
 /** Deferred connect targets per MAC waiting for fresh adv random addr. */
-static char deferred_connect_targets[MAX_DEVICES][32] = {{0}};
-static uint32_t sequence = 0;
-static bool binary_stream_enabled = false;
-static bool stream_json_truncated_reported = false;
-static uint32_t alerts_count = 0;
-static uint32_t recoveries_count = 0;
+char deferred_connect_targets[MAX_DEVICES][32] = {{0}};
+bool binary_stream_enabled = false;
 static led_strip_handle_t led_strip = NULL;
-static SemaphoreHandle_t serial_log_mutex = NULL;
-static sys_state_t sys_state = SYS_IDLE;
-static uint64_t sys_state_since_us = 0;
-static led_flash_t current_flash = {FLASH_NONE, 0, 0};
-static uint32_t rainbow_phase = 0;
-static device_session_t sessions[MAX_DEVICES] = {0};
+device_session_t sessions[MAX_DEVICES] = {0};
 
-/* Pattern lookup: base RGB, pulse enable, pulse period ms */
-static const led_pattern_t PATTERNS[SYS_STATE_COUNT] = {
-    [SYS_IDLE]         = {0,   4,  16,  false, 0},
-    [SYS_SCANNING]     = {24, 12,  0,   true,  500},
-    [SYS_FOUND]        = {0,  24,  24,  true,  150},
-    [SYS_CONNECTING]   = {16, 16,  16,  true,  300},
-    [SYS_CONNECTED_1]  = {0,  24,  0,   false, 0},
-    [SYS_CONNECTED_2]  = {0,  24,  0,   true,  1000},
-    [SYS_CONNECTED_3]  = {0,  24,  0,   true,  500},
-    [SYS_STREAMING_1]  = {0,  40,  0,   true,  600},
-    [SYS_STREAMING_2]  = {0,  40,  0,   true,  400},
-    [SYS_STREAMING_3]  = {0,  0,   0,   false, 0},   /* special: rainbow */
-    [SYS_MIXED_SCAN_1] = {32, 32,  0,   true,  600},
-    [SYS_MIXED_SCAN_2] = {24, 32,  0,   true,  400},
-    [SYS_MIXED_CONN_1] = {32, 24,  0,   true,  600},
-    [SYS_ERROR]        = {40, 0,   0,   true,  300},
-    [SYS_RECOVERING]   = {40, 20,  0,   true,  800},
-};
-
-/* Flash patterns: bright RGB for transient events */
-static const led_pattern_t FLASH_PATTERNS[FLASH_EVENT_COUNT] = {
-    [FLASH_NONE]         = {0,  0,  0},
-    [FLASH_FOUND]        = {24, 24, 24},
-    [FLASH_CONNECTED]    = {0,  64, 0},
-    [FLASH_STREAMING]    = {0,  80, 0},
-    [FLASH_DISCONNECTED] = {64, 0,  0},
-    [FLASH_ERROR]        = {80, 0,  0},
-    [FLASH_RECOVERY]     = {64, 32, 0},
-};
+/* LED patterns and state machine live in neiry_led.c. */
 
 static device_session_t *find_session_by_conn(uint16_t conn_handle) {
     for (int i = 0; i < MAX_DEVICES; i++) {
@@ -229,11 +90,6 @@ static device_session_t *alloc_session(const char *mac) {
     return NULL;
 }
 
-static void free_session(device_session_t *session) {
-    if (session == NULL) return;
-    memset(session, 0, sizeof(device_session_t));
-}
-
 static int active_connected_sessions(void) {
     int count = 0;
     for (int i = 0; i < MAX_DEVICES; i++) {
@@ -264,137 +120,7 @@ static void remove_deferred_connect_target(const char *mac) {
     }
 }
 
-static void emit_serial_json(const char *fmt, ...) {
-    if (serial_log_mutex != NULL) {
-        (void)xSemaphoreTake(serial_log_mutex, portMAX_DELAY);
-    }
-    va_list args;
-    va_start(args, fmt);
-    (void)vprintf(fmt, args);
-    va_end(args);
-    if (serial_log_mutex != NULL) {
-        (void)xSemaphoreGive(serial_log_mutex);
-    }
-}
-
-static void emit_ready_event(void) { emit_serial_json("{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
-static void emit_pong_event(void) { emit_serial_json("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
-static void emit_device_connected(const char *mac) { emit_serial_json("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
-static void emit_device_disconnected(const char *mac) { emit_serial_json("{\"type\":\"device.disconnected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
-
-static void emit_error(const char *code, const char *message) {
-    emit_serial_json("{\"type\":\"error\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\",\"retryable\":true}}\n", esp_timer_get_time(), code, message);
-}
-
-static void emit_diag_alert(const char *code, const char *message) {
-    alerts_count++;
-    emit_serial_json("{\"type\":\"diag.alert\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"code\":\"%s\",\"message\":\"%s\"}}\n", esp_timer_get_time(), code, message);
-}
-
-static void emit_diag_alert_rc(const char *code, int rc, const char *stage) {
-    char msg[96];
-    (void)snprintf(msg, sizeof(msg), "%s rc=%d", stage, rc);
-    emit_diag_alert(code, msg);
-}
-
-static void emit_diag_recovery(const char *action, const char *reason) {
-    recoveries_count++;
-    emit_serial_json("{\"type\":\"diag.recovery\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"action\":\"%s\",\"reason\":\"%s\",\"count\":%" PRIu32 "}}\n", esp_timer_get_time(), action, reason, recoveries_count);
-}
-
-static void emit_diag_tick(void) {
-    uint64_t now = esp_timer_get_time();
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (!sessions[i].in_use) continue;
-        uint64_t silence_ms = sessions[i].last_packet_us == 0 ? 0 : (now - sessions[i].last_packet_us) / 1000;
-        emit_serial_json("{\"type\":\"diag.tick\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"reconnectAttempts\":%" PRIu32 ",\"alerts\":%" PRIu32 ",\"recoveries\":%" PRIu32 ",\"silenceMs\":%" PRIu64 ",\"servicesReady\":%s}}\n",
-                         now,
-                         sessions[i].mac,
-                         sessions[i].reconnect_attempts,
-                         alerts_count,
-                         recoveries_count,
-                         silence_ms,
-                         sessions[i].services_ready ? "true" : "false");
-    }
-}
-
-static void emit_diag_state(const char *state, const char *reason) {
-    emit_serial_json("{\"type\":\"diag.state\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"state\":\"%s\",\"reason\":\"%s\"}}\n", esp_timer_get_time(), state, reason);
-}
-
-static void emit_diag_command(const char *command, const char *device_mac) {
-    emit_serial_json("{\"type\":\"diag.command\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"command\":\"%s\",\"deviceMac\":\"%s\"}}\n", esp_timer_get_time(), command, device_mac == NULL ? "" : device_mac);
-}
-
-static void led_apply_rgb(uint8_t r, uint8_t g, uint8_t b) {
-    if (led_strip == NULL) return;
-    uint8_t rs = (uint8_t)((r * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    uint8_t gs = (uint8_t)((g * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    uint8_t bs = (uint8_t)((b * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    (void)led_strip_set_pixel(led_strip, 0, rs, gs, bs);
-    (void)led_strip_refresh(led_strip);
-}
-
-static const char *sys_state_name(sys_state_t state) {
-    switch (state) {
-        case SYS_IDLE: return "idle";
-        case SYS_SCANNING: return "scanning";
-        case SYS_FOUND: return "found";
-        case SYS_CONNECTING: return "connecting";
-        case SYS_CONNECTED_1: return "connected-1";
-        case SYS_CONNECTED_2: return "connected-2";
-        case SYS_CONNECTED_3: return "connected-3";
-        case SYS_STREAMING_1: return "streaming-1";
-        case SYS_STREAMING_2: return "streaming-2";
-        case SYS_STREAMING_3: return "streaming-3";
-        case SYS_MIXED_SCAN_1: return "mixed-scan-1";
-        case SYS_MIXED_SCAN_2: return "mixed-scan-2";
-        case SYS_MIXED_CONN_1: return "mixed-conn-1";
-        case SYS_ERROR: return "error";
-        case SYS_RECOVERING: return "recovering";
-        default: return "unknown";
-    }
-}
-
-/* Trigger a brief flash event (overrides base pattern for duration_ms) */
-static void led_flash_event(flash_event_t event, uint16_t duration_ms) {
-    if (event >= FLASH_EVENT_COUNT || event == FLASH_NONE) return;
-    current_flash.event = event;
-    current_flash.started_us = esp_timer_get_time();
-    current_flash.duration_ms = duration_ms;
-}
-
-/* Rainbow color for STREAMING_3 — phase 0..255 */
-static void get_rainbow_color(uint8_t phase, uint8_t *r, uint8_t *g, uint8_t *b) {
-    uint8_t pos = phase % 85;
-    uint8_t inv = 84 - pos;
-    if (phase < 85) {
-        *r = (uint8_t)((inv * 48) / 84);
-        *g = (uint8_t)((pos * 48) / 84);
-        *b = 0;
-    } else if (phase < 170) {
-        *r = 0;
-        *g = (uint8_t)((inv * 48) / 84);
-        *b = (uint8_t)((pos * 48) / 84);
-    } else {
-        *r = (uint8_t)((pos * 48) / 84);
-        *g = 0;
-        *b = (uint8_t)((inv * 48) / 84);
-    }
-}
-
-/* Square-wave pulse intensity: returns 32..255 */
-static uint8_t pulse_intensity(uint16_t period_ms, uint64_t elapsed_ms) {
-    uint32_t half = period_ms / 2;
-    uint32_t phase = (uint32_t)(elapsed_ms % period_ms);
-    if (phase < half) {
-        return (uint8_t)(32 + (223U * phase) / half);
-    } else {
-        return (uint8_t)(32 + (223U * (period_ms - phase)) / half);
-    }
-}
-
-/* Auto-calculate system state from session + scan status */
+/* Auto-calculate system state from session + scan status and push to LED module. */
 static void calculate_and_set_led_state(void) {
     int connected = 0;
     int streaming = 0;
@@ -435,43 +161,11 @@ static void calculate_and_set_led_state(void) {
         new_state = SYS_IDLE;
     }
 
-    if (new_state != sys_state) {
-        sys_state = new_state;
-        sys_state_since_us = esp_timer_get_time();
+    sys_state_t current = neiry_led_get_state();
+    if (new_state != current) {
+        neiry_led_set_state(new_state);
         emit_diag_state(sys_state_name(new_state), "auto-calc");
     }
-}
-
-static void update_led_pattern(void) {
-    if (led_strip == NULL) return;
-    uint64_t now = esp_timer_get_time();
-
-    /* Flash event takes priority */
-    if (current_flash.event != FLASH_NONE) {
-        uint64_t flash_elapsed_ms = (now - current_flash.started_us) / 1000;
-        if (flash_elapsed_ms < current_flash.duration_ms) {
-            const led_pattern_t *fp = &FLASH_PATTERNS[current_flash.event];
-            led_apply_rgb(fp->r, fp->g, fp->b);
-            return;
-        }
-        current_flash.event = FLASH_NONE;
-    }
-
-    const led_pattern_t *p = &PATTERNS[sys_state];
-    uint8_t r = p->r, g = p->g, b = p->b;
-
-    if (sys_state == SYS_STREAMING_3) {
-        rainbow_phase = (rainbow_phase + 2) & 0xFF;
-        get_rainbow_color((uint8_t)rainbow_phase, &r, &g, &b);
-    } else if (p->pulse && p->pulse_period_ms > 0) {
-        uint64_t elapsed_ms = (now - sys_state_since_us) / 1000;
-        uint8_t intensity = pulse_intensity(p->pulse_period_ms, elapsed_ms);
-        r = (uint8_t)((p->r * intensity) / 255);
-        g = (uint8_t)((p->g * intensity) / 255);
-        b = (uint8_t)((p->b * intensity) / 255);
-    }
-
-    led_apply_rgb(r, g, b);
 }
 
 static int32_t parse_int24_le(const uint8_t *p) {
@@ -480,103 +174,9 @@ static int32_t parse_int24_le(const uint8_t *p) {
     return (int32_t)val;
 }
 
-static void emit_stream_packet_json(const char *mac, uint32_t seq, const int32_t *frames, int frame_count) {
-    char buf[768];
-    char *p = buf;
-    int remaining = sizeof(buf);
-    bool truncated = false;
-
-#define APPEND_JSON_CHUNK(...)                                                                     \
-    do {                                                                                           \
-        int n = snprintf(p, remaining, __VA_ARGS__);                                               \
-        if (n < 0) {                                                                               \
-            truncated = true;                                                                      \
-        } else if (n >= remaining) {                                                               \
-            p += remaining > 0 ? (remaining - 1) : 0;                                              \
-            remaining = 1;                                                                         \
-            truncated = true;                                                                      \
-        } else {                                                                                   \
-            p += n;                                                                                \
-            remaining -= n;                                                                        \
-        }                                                                                          \
-    } while (0)
-
-    APPEND_JSON_CHUNK("{\"type\":\"stream.packet\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\",\"payload\":{\"sequence\":%" PRIu32 ",\"sampleRate\":250,\"frames\":[", esp_timer_get_time(), mac, seq);
-    for (int i = 0; i < frame_count; i++) {
-        APPEND_JSON_CHUNK("%s[%" PRId32 ",%" PRId32 ",%" PRId32 ",%" PRId32 "]",
-            i > 0 ? "," : "",
-            frames[i * 4 + 0], frames[i * 4 + 1], frames[i * 4 + 2], frames[i * 4 + 3]);
-    }
-    APPEND_JSON_CHUNK("]}}\n");
-
-#undef APPEND_JSON_CHUNK
-
-    if (truncated && !stream_json_truncated_reported) {
-        stream_json_truncated_reported = true;
-        emit_diag_alert("STREAM_JSON_TRUNCATED", "stream packet json was truncated");
-    }
-    emit_serial_json("%s", buf);
-}
-
-static bool mac_str_to_bytes(const char *mac, uint8_t out[6]) {
-    unsigned int b[6];
-    if (sscanf(mac, "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) return false;
-    for (int i = 0; i < 6; i++) out[i] = (uint8_t)b[i];
-    return true;
-}
-
-#define BINARY_PACKET_SIZE 112
-
-static void emit_stream_packet_binary(const char *mac, uint32_t seq, const int32_t *frames, int frame_count) {
-    if (serial_log_mutex != NULL) {
-        (void)xSemaphoreTake(serial_log_mutex, portMAX_DELAY);
-    }
-    uint8_t pkt[BINARY_PACKET_SIZE];
-    pkt[0] = 0xAA;
-    uint8_t mac_bytes[6];
-    if (!mac_str_to_bytes(mac, mac_bytes)) {
-        memset(mac_bytes, 0, 6);
-    }
-    for (int i = 0; i < 6; i++) pkt[1 + i] = mac_bytes[i];
-    pkt[7] = (uint8_t)(seq & 0xFF);
-    pkt[8] = (uint8_t)((seq >> 8) & 0xFF);
-    pkt[9] = (uint8_t)((seq >> 16) & 0xFF);
-    pkt[10] = (uint8_t)((seq >> 24) & 0xFF);
-    uint32_t ts = (uint32_t)(esp_timer_get_time() / 1000);
-    pkt[11] = (uint8_t)(ts & 0xFF);
-    pkt[12] = (uint8_t)((ts >> 8) & 0xFF);
-    pkt[13] = (uint8_t)((ts >> 16) & 0xFF);
-    pkt[14] = (uint8_t)((ts >> 24) & 0xFF);
-    int fcount = frame_count > 8 ? 8 : frame_count;
-    for (int i = 0; i < fcount; i++) {
-        for (int ch = 0; ch < 4; ch++) {
-            int32_t val = frames[i * 4 + ch];
-            int offset = 15 + i * 12 + ch * 3;
-            pkt[offset] = (uint8_t)(val & 0xFF);
-            pkt[offset + 1] = (uint8_t)((val >> 8) & 0xFF);
-            pkt[offset + 2] = (uint8_t)((val >> 16) & 0xFF);
-        }
-    }
-    for (int i = fcount; i < 8; i++) {
-        for (int ch = 0; ch < 4; ch++) {
-            int offset = 15 + i * 12 + ch * 3;
-            pkt[offset] = 0;
-            pkt[offset + 1] = 0;
-            pkt[offset + 2] = 0;
-        }
-    }
-    uint8_t checksum = 0;
-    for (int i = 0; i < BINARY_PACKET_SIZE - 1; i++) {
-        checksum ^= pkt[i];
-    }
-    pkt[BINARY_PACKET_SIZE - 1] = checksum;
-    (void)write(STDOUT_FILENO, pkt, sizeof(pkt));
-    if (serial_log_mutex != NULL) {
-        (void)xSemaphoreGive(serial_log_mutex);
-    }
-}
-
-static void emit_scan_result_adv(const ble_addr_t *addr, int rssi, const char *name) {
+/* Stream packet emitters live in neiry_protocol.c. */
+static void emit_scan_result_adv(const void *addr_void, int rssi, const char *name) {
+    const ble_addr_t *addr = (const ble_addr_t *)addr_void;
     char mac[18] = {0};
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
     if (name == NULL || name[0] == '\0') name = "Unknown";
@@ -636,7 +236,8 @@ static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *er
                 session->stream_enabled = true;
                 session->stream_started_us = now;
                 session->last_packet_us = 0;
-                emit_diag_recovery("startup-sequence", "completed");
+                neiry_recovery_inc();
+                emit_diag_recovery("startup-sequence", "completed", neiry_recoveries_get());
                 led_flash_event(FLASH_STREAMING, 300);
                 return 0;
             default:
@@ -718,7 +319,7 @@ static void startup_fsm_tick(device_session_t *session, uint64_t now) {
         case SETUP_STARTUP_ISSUING_SETTINGS: {
             emit_diag_command("startup-seq", "settings-pre");
             int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, SETTINGS_PACKET,
-                                        sizeof(SETTINGS_PACKET), gatt_write_done, NULL);
+                                        SETTINGS_PACKET_LEN, gatt_write_done, NULL);
             if (rc != 0) {
                 emit_diag_alert_rc("STARTUP_WRITE_SETTINGS_RC", rc, "ble_gattc_write_flat");
                 emit_error("WRITE_ERROR", "startup sequence write failed");
@@ -772,6 +373,7 @@ static int dsc_discovery_cb(uint16_t conn_handle, const struct ble_gatt_error *e
         int rc_mtu = ble_gattc_exchange_mtu(session->conn_handle, mtu_exchange_cb, NULL);
         if (rc_mtu != 0 && rc_mtu != BLE_HS_EALREADY) emit_diag_alert_rc("MTU_EXCHANGE_START_FAILED", rc_mtu, "ble_gattc_exchange_mtu");
         session->security_initiate_pending = true;
+        session->security_initiate_due_us = esp_timer_get_time() + 200000ULL;
         uint8_t cccd[2] = {0x01, 0x00};
         int rc = ble_gattc_write_flat(session->conn_handle, session->notify_cccd_handle, cccd, sizeof(cccd), gatt_write_done, NULL);
         if (rc != 0) emit_diag_alert("CCCD_WRITE_FAILED", "failed to enable notify");
@@ -983,7 +585,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                             deferred_connect_targets[i][sizeof(deferred_connect_targets[i]) - 1] = '\0';
                             emit_diag_alert("QUEUE_FULL", "defer connect after scan");
                         } else {
-                            emit_diag_recovery("scan-hit-connect", "fresh-ble-addr");
+                            neiry_recovery_inc();
+                            emit_diag_recovery("scan-hit-connect", "fresh-ble-addr", neiry_recoveries_get());
                         }
                     }
                 }
@@ -1050,6 +653,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session->services_ready = false;
                 session->encrypted = false;
                 session->security_initiate_pending = false;
+                session->security_initiate_due_us = 0;
                 session->reconnect_pending = true;
                 session->reconnect_due_us = esp_timer_get_time() + 800000ULL;
                 session->reconnect_attempts++;
@@ -1057,7 +661,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             }
             pending_connect_addr = (ble_addr_t){0};
             invalidate_scan_addr_cache();
-            emit_diag_recovery("auto-reconnect", "disconnect");
+            neiry_recovery_inc();
+            emit_diag_recovery("auto-reconnect", "disconnect", neiry_recoveries_get());
             led_flash_event(FLASH_DISCONNECTED, 400);
             return 0;
         case BLE_GAP_EVENT_CONN_UPDATE:
@@ -1074,7 +679,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 session = find_session_by_conn(event->conn_update.conn_handle);
                 if (session != NULL && itvl > 12 && session->conn_param_retries < 3) {
                     session->conn_param_retries++;
-                    emit_diag_recovery("conn-params-retry", "peripheral-overrode-interval");
+                    neiry_recovery_inc();
+                    emit_diag_recovery("conn-params-retry", "peripheral-overrode-interval", neiry_recoveries_get());
                     update_connection_params(event->conn_update.conn_handle);
                 }
             } else {
@@ -1087,7 +693,8 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             if (rc_rp == 0) {
                 ble_store_util_delete_peer(&desc.peer_id_addr);
             }
-            emit_diag_recovery("repeat-pairing", "old bond deleted, retrying");
+            neiry_recovery_inc();
+            emit_diag_recovery("repeat-pairing", "old bond deleted, retrying", neiry_recoveries_get());
             return BLE_GAP_REPEAT_PAIRING_RETRY;
         }
 
@@ -1131,7 +738,7 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
             } else {
                 emit_stream_packet_json(session->mac, counter, frames, frame_count);
             }
-            sequence += frame_count;
+            neiry_sequence_inc(frame_count);
             return 0;
         }
         default:
@@ -1182,7 +789,8 @@ static void start_connect(const char *mac) {
         if (rc != 0) {
             if (rc == BLE_HS_EBUSY || rc == BLE_HS_EALREADY) {
                 (void)add_deferred_connect_target(mac);
-                emit_diag_recovery("connect-deferred-retry", "gap busy");
+                neiry_recovery_inc();
+                emit_diag_recovery("connect-deferred-retry", "gap busy", neiry_recoveries_get());
                 emit_diag_state("scanning", "retry-connect-after-busy");
                 start_scan();
                 return;
@@ -1338,7 +946,15 @@ static void bridge_logic_task(void *arg) {
                     break;
                 }
                 case CMD_PING: emit_pong_event(); break;
-                case CMD_DIAG_SNAPSHOT: emit_diag_tick(); break;
+                case CMD_DIAG_SNAPSHOT: {
+                    uint64_t now_snap = esp_timer_get_time();
+                    for (int i = 0; i < MAX_DEVICES; i++) {
+                        if (!sessions[i].in_use) continue;
+                        uint64_t silence_ms = sessions[i].last_packet_us == 0 ? 0 : (now_snap - sessions[i].last_packet_us) / 1000;
+                        emit_diag_tick(sessions[i].mac, sessions[i].reconnect_attempts, neiry_alerts_get(), neiry_recoveries_get(), silence_ms, sessions[i].services_ready);
+                    }
+                    break;
+                }
                 case CMD_BOND_CLEAR:
                     for (int i = 0; i < MAX_DEVICES; i++) {
                         if (sessions[i].in_use) disconnect_current(&sessions[i]);
@@ -1349,7 +965,8 @@ static void bridge_logic_task(void *arg) {
                         if (rc_unpair != 0) {
                             emit_diag_alert_rc("BOND_CLEAR_FAILED", rc_unpair, "ble_store_clear");
                         } else {
-                            emit_diag_recovery("bond-cleared", "all peers removed");
+                            neiry_recovery_inc();
+                            emit_diag_recovery("bond-cleared", "all peers removed", neiry_recoveries_get());
                         }
                     }
                     break;
@@ -1365,10 +982,11 @@ static void bridge_logic_task(void *arg) {
             startup_fsm_tick(session, now_sess);
 
             if (session->security_initiate_pending && session->conn_handle != BLE_HS_CONN_HANDLE_NONE) {
-                session->security_initiate_pending = false;
-                vTaskDelay(pdMS_TO_TICKS(200));
-                int rc_sec = ble_gap_security_initiate(session->conn_handle);
-                if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
+                if (now_sess >= session->security_initiate_due_us) {
+                    session->security_initiate_pending = false;
+                    int rc_sec = ble_gap_security_initiate(session->conn_handle);
+                    if (rc_sec != 0) emit_diag_alert_rc("SECURITY_INIT_FAILED", rc_sec, "ble_gap_security_initiate");
+                }
             }
 
             if (session->reconnect_pending && session->conn_handle == BLE_HS_CONN_HANDLE_NONE && session->mac[0] != '\0') {
@@ -1385,7 +1003,8 @@ static void bridge_logic_task(void *arg) {
                         emit_diag_alert("STREAM_NO_FIRST_PACKET_TIMEOUT", "no first notification over 4s");
                     }
                     emit_diag_alert("STREAM_SILENCE_TIMEOUT", "no notifications over 4s");
-                    emit_diag_recovery("reconnect", "silence timeout");
+                    neiry_recovery_inc();
+                    emit_diag_recovery("reconnect", "silence timeout", neiry_recoveries_get());
                     session->stream_enabled = false;
                     session->stream_started_us = 0;
                     session->setup_state = SETUP_IDLE;
@@ -1400,7 +1019,11 @@ static void bridge_logic_task(void *arg) {
         {
             uint64_t now = esp_timer_get_time();
             if (now >= next_diag_tick_us) {
-                emit_diag_tick();
+                for (int i = 0; i < MAX_DEVICES; i++) {
+                    if (!sessions[i].in_use) continue;
+                    uint64_t silence_ms = sessions[i].last_packet_us == 0 ? 0 : (now - sessions[i].last_packet_us) / 1000;
+                    emit_diag_tick(sessions[i].mac, sessions[i].reconnect_attempts, neiry_alerts_get(), neiry_recoveries_get(), silence_ms, sessions[i].services_ready);
+                }
                 next_diag_tick_us = now + 5000000ULL;
             }
         }
@@ -1432,7 +1055,7 @@ void app_main(void) {
     setvbuf(stdout, NULL, _IOLBF, 0);
 
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
-    serial_log_mutex = xSemaphoreCreateMutex();
+    neiry_protocol_init();
     if (command_queue == NULL) {
         ESP_LOGE(TAG, "Failed to create command queue");
         return;
@@ -1470,7 +1093,7 @@ void app_main(void) {
     if (led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip) != ESP_OK) {
         ESP_LOGW(TAG, "RGB LED init failed");
     } else {
-        /* idle state auto-detected after boot */
+        neiry_led_init(led_strip);
     }
 
     emit_ready_event();

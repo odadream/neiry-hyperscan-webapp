@@ -70,3 +70,11 @@
 
 - Интеграция с dashboard controls (per-device commands).
 - Автоматический failover на существующий CLI путь.
+
+---
+
+## Связанные планы (масштаб и один ESP)
+
+- **До 12 гаджетов (глобально):** [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md)  
+- **Один ESP32 — что закрыть до второго модуля:** [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md)  
+- **Текущие цифры и open issues:** [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md)

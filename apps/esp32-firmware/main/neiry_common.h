@@ -5,32 +5,13 @@
 #include <stdbool.h>
 #include "host/ble_hs.h"
 #include "freertos/queue.h"
+#include "neiry_protocol.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 #define MAX_DEVICES 3
-
-/* --- Protocol types (also in neiry_protocol.h, kept here for session) --- */
-typedef enum {
-    CMD_SCAN_START,
-    CMD_SCAN_STOP,
-    CMD_DEVICE_CONNECT,
-    CMD_DEVICE_DISCONNECT,
-    CMD_STREAM_START,
-    CMD_STREAM_STOP,
-    CMD_PING,
-    CMD_DIAG_SNAPSHOT,
-    CMD_BOND_CLEAR,
-    CMD_CONFIG_BINARY,
-    CMD_UNKNOWN
-} bridge_cmd_t;
-
-typedef struct {
-    bridge_cmd_t type;
-    char device_mac[32];
-} bridge_message_t;
 
 /* --- LED types --- */
 typedef enum {
@@ -99,6 +80,7 @@ typedef struct {
     uint8_t conn_param_retries;
     setup_state_t setup_state;
     uint64_t setup_due_us;
+    uint64_t security_initiate_due_us;
 } device_session_t;
 
 /* --- Global externs (defined in app_main.c for now) --- */

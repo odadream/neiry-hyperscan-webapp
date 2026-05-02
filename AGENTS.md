@@ -107,6 +107,9 @@ neiry-hyperscan-webapp/
 - **Build artifacts**: `build/` is gitignored; produced by `idf.py build`.
 - **Environment**: see `docs/ops/esp32-environment-source-of-truth.md` for the
   pinned IDF version, COM port and toolchain.
+- **Scale roadmap (12 devices) + single-ESP exit criteria:**
+  `docs/architecture/esp32-roadmap-12-devices.md`,
+  `docs/architecture/esp32-single-esp-prerequisites.md`.
 
 ### `apps/esp32-bridge/` — Node.js Bridge (ESP32 -> LSL/Gateway)
 - **What goes here**: TypeScript service that reads JSONL + 112-byte binary

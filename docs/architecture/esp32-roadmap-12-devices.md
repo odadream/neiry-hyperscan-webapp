@@ -1,0 +1,93 @@
+# Roadmap: от 3 к 12 гаджетам (Neiry Headband Pro → LSL)
+
+**Audience:** любой агент/разработчик с нулевым контекстом по репозиторию.  
+**Scope:** ingestion через ESP32 BLE central + `esp32-bridge` + LSL/Gateway.  
+**Baseline (2026-05):** один ESP32-C5 в роли NimBLE central держит до **3** одновременных BLE-соединений (лимит `CONFIG_BT_NIMBLE_MAX_CONNECTIONS`). Три девайса уже подключаются; устойчивый **250 Hz на каждом** при трёх одновременно — открытый вопрос (см. [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md)).
+
+---
+
+## 0. Зачем «12» и что это значит физически
+
+«12 гаджетов» **не помещаются** в одну стандартную конфигурацию NimBLE на текущем чипе как 12 одновременных ACL-централов к 12 перифериалам без смены роли/топологии. Реалистичные траектории:
+
+| Цель | Суть | Когда выбирать |
+|------|------|----------------|
+| **A. 12 потоков EEG в одной машине** | Несколько ESP-модулей (каждый ≤3 headband) + агрегирующий софт | Нужна лабораторная/сценическая масштабируемость |
+| **B. 12 устройств во времени** | ≤3 одновременно, ротация/очередь | Редкие измерения, не realtime на всех |
+| **C. Смена железа** | ESP с большим ACL budget / другой SoC | Долгий R&D, сертификация, BOM |
+
+Этот документ описывает **траекторию A** как основную для «12 одновременно», и **траекторию улучшения одного ESP** как обязательный этап перед покупкой/прошивкой второго модуля.
+
+---
+
+## 1. Навигация по репозиторию (минимум для старта)
+
+| Что | Где |
+|-----|-----|
+| Прошивка | `apps/esp32-firmware/main/` (`app_main.c` + вспомогательные `.c`) |
+| Сборка | `scripts/esp-idf-env.ps1` → `idf build` в `apps/esp32-firmware/` |
+| Мост | `apps/esp32-bridge/src/` |
+| Протокол serial | `docs/protocols/esp32-c5-bridge-protocol.md` |
+| Текущий статус измерений | `docs/research/esp32-multi-device-pipeline.md` |
+| **Локальный план одного ESP до multi-ESP** | [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) |
+| Flash / COM / безопасность | `docs/ops/esp-flash-and-debug-protocol.md`, `docs/ops/com-port-lock-protocol.md` |
+
+---
+
+## 2. Фазы дорожной карты (глобально)
+
+### Фаза G0 — «Один модуль, три слота, предсказуемые метрики»
+
+**Цель:** на **одном** ESP стабилизировать 3-device сценарий по **числам**, не по ощущениям.
+
+- Метрики: `pkt/s` и эквивалент Hz **по каждому MAC**; доля `diag.alert` / reconnect; задержка `stream.start` end-to-end.
+- Технически: conn-param стабильность, неблокирующие FSM в прошивке, serial throughput (binary по умолчанию), bridge scheduling.
+- **Выход из фазы:** см. критерии в [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) §5.
+
+### Фаза G1 — «Агрегация 2× ESP = 6, 4× = 12»
+
+**Цель:** несколько независимых serial-пайпов → единый LSL namespace без коллизий имён.
+
+- **Архитектура:** один процесс `esp32-bridge` *на COM-порт* **или** один orchestrator, который поднимает N bridge-процессов (важно: на Windows не смешивать два liblsl в одном Python parent — см. `AGENTS.md`).
+- **Именование LSL:** правило суффикса по MAC уже есть; при multi-ESP добавить префикс по **module id** (`Neiry-m2-e51c`).
+- **Время:** если нужен общий таймстемп — определить эталон (LSL `local_clock`, NTP на хосте, или аппаратный sync вне scope прошивки).
+
+### Фаза G2 — «Эксплуатация и наблюдаемость»
+
+- Единая панель health: per-ESP `diag.tick`, per-device silence, serial backpressure.
+- Runbook: кто какой COM держит, порядок старта (`scripts/start-services.ps1` / отдельные окна).
+- Автотест: расширить `scripts/esp32-test-orchestrator.ps1` или добавить multi-COM профиль (без хрупкой зависимости от Gateway, если не нужен).
+
+### Фаза G3 — «12+ и сцена»
+
+- Разделение ролей: «ingestion fleet» vs «DSP / визуализация».
+- Политики перегрузки: cap устройств, приоритет по MAC/label, деградация до JSONL-only на проблемном канале.
+- Документация контрактов для сторонних клиентов: `docs/protocols/gateway-websocket-api.md` + ESP event schema.
+
+---
+
+## 3. Риски и решения «до кода»
+
+| Риск | Митигация |
+|------|-----------|
+| USB bandwidth / CPU на хосте при 4× serial @ binary | Замерить `%CPU`, очереди; при необходимости разнести процессы по ядрам/машинам |
+| LSL outlet explosion | Строгое именование + фильтры в валидаторах |
+| Временная синхронизация между ESP | Зафиксировать требование MVP: «LSL local_clock only» vs «нужен общий маркер» |
+| Операторские ошибки COM | `com-port-guard.ps1` + чеклист в runbook |
+
+---
+
+## 4. Что делать следующему агенту (порядок)
+
+1. Прочитать [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) и закрыть **все** пункты до §5.  
+2. Обновить метрики в `docs/research/esp32-multi-device-pipeline.md` после каждого заезда (таблица 3-device).  
+3. Только после зелёного §5 — проектировать multi-ESP агрегатор (G1): процессы, имена LSL, сценарий запуска.  
+4. Не начинать «покупку второго ESP» без автоматизированного smoke на **одном** (регрессия дороже железа).
+
+---
+
+## 5. Связанные документы
+
+- [esp32-single-esp-prerequisites.md](esp32-single-esp-prerequisites.md) — **локальный** план одного ESP.  
+- [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md) — текущие измерения и open issues.  
+- [esp32-c5-ble-bridge-architecture.md](esp32-c5-ble-bridge-architecture.md) — черновой архитектурный контекст моста.
