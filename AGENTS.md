@@ -1,5 +1,7 @@
 # Neiry Hyperscan WebApp — Agent Guide
 
+> **🚨 AGENT MUST READ FIRST:** [`docs/ops/GOLDEN_RULES.md`](docs/ops/GOLDEN_RULES.md) — hard-won rules, anti-patterns, checklists, and decision trees. Reading this prevents 80% of repeat mistakes.
+
 ## Project Overview
 
 Multi-device EEG streaming pipeline for Neiry Headband Pro. Collects BLE EEG data, processes it with FFT bandpower DSP, and streams via LSL/OSC/WebSocket.

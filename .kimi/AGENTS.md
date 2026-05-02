@@ -1,6 +1,28 @@
 # Agent Instructions for Neiry Hyperscan WebApp
 
-> **TL;DR:** Read `CONTEXT.md` for quick facts. Read `AGENTS.md` for full context. Read `DECISIONS.md` before architectural changes.
+> **TL;DR:** Read `CONTEXT.md` for quick facts. Read `AGENTS.md` for full context. Read `DECISIONS.md` before architectural changes.  
+> **🚨 CRITICAL:** Read [`docs/ops/GOLDEN_RULES.md`](../docs/ops/GOLDEN_RULES.md) before ANY code change — it contains the 40+ hard-won rules that prevent repeat disasters.
+
+---
+
+## Agent Quick-Start — Top 10 Rules
+
+If you only remember 10 things, remember these:
+
+1. **One bond per device.** Cross-platform switch ALWAYS requires pairing mode (fast blink).
+2. **Check `hotswap.py status` before ANY session.** Verify `bonded_to` matches your adapter.
+3. **ESP32: DTR=false, RTS=false.** `DTR=true` puts ESP32 into download mode.
+4. **Use Python TCP relay for ESP32-C5 on Windows.** `serialport` v13 reads zero bytes from USB Serial/JTAG.
+5. **LSL on Windows: `resolve_streams()` first.** `resolve_byprop` is flaky across processes.
+6. **Scaling: theoretical formula is WRONG.** Bridge uses empirical `UV_SCALE = 2.53e-6`. Bandpower is scale-invariant.
+7. **Never `fflush(stdout)` in ESP32 hot path.** Use `setvbuf` at boot. Never use `writeFile` per event in Node.js.
+8. **SDK `get_raw_value()` is NOT µV.** Unknown unit. Never use `ctypes` on `CapsuleClient.dll`.
+9. **All inflight operations need TTL.** Stale records block slots forever.
+10. **Clean build on Heisenbugs.** `idf.py fullclean` before flash if behavior is unexpected.
+
+See [`docs/ops/GOLDEN_RULES.md`](../docs/ops/GOLDEN_RULES.md) for the full 40+ rules, decision trees, and anti-patterns.
+
+---
 
 ## Headband Pro Device Modes (CRITICAL)
 
