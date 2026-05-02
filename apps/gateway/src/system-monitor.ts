@@ -18,6 +18,7 @@ export interface SystemStatus {
   ports: Record<string, number | string>;
   adapters: AdapterInfo[];
   timestamp: number;
+  esp32_bridges: { id: string; controlPort: number; healthy: boolean }[];
 }
 
 const LOCK_FILE = join(tmpdir(), 'neiry-cli.pid');
@@ -29,7 +30,9 @@ export class SystemMonitor {
     ports: { osc: 7002, websocket: 8081, lsl: 'auto' },
     adapters: [],
     timestamp: Date.now(),
+    esp32_bridges: [],
   };
+  private fleetControlUrl = 'http://127.0.0.1:18888';
   private running = false;
   onUpdate?: (status: SystemStatus) => void;
 
@@ -55,6 +58,7 @@ export class SystemMonitor {
       this.status.modules.lsl_bridge = this.checkLSLBridge();
       this.status.modules.bandpower_osc = this.checkBandpowerOSC();
       this.status.adapters = this.checkAdapters();
+      this.status.esp32_bridges = this.checkESP32Fleet();
       this.status.timestamp = Date.now();
       this.onUpdate?.(this.status);
     } catch (err) {
@@ -89,6 +93,29 @@ export class SystemMonitor {
     } catch {
       return false;
     }
+  }
+
+  private checkESP32Fleet(): { id: string; controlPort: number; healthy: boolean }[] {
+    try {
+      const out = execSync(`curl -s ${this.fleetControlUrl}/health`, { encoding: 'utf-8', timeout: 3000 });
+      const fleet = JSON.parse(out);
+      if (fleet.modules && Array.isArray(fleet.modules)) {
+        return fleet.modules.map((m: { id: string; port: number; healthy: boolean }) => ({
+          id: m.id,
+          controlPort: m.port,
+          healthy: m.healthy,
+        }));
+      }
+    } catch {
+      // Fleet control not running — check legacy single bridge
+      try {
+        execSync('curl -s http://127.0.0.1:18777/health', { encoding: 'utf-8', timeout: 2000 });
+        return [{ id: 'm1', controlPort: 18777, healthy: true }];
+      } catch {
+        return [];
+      }
+    }
+    return [];
   }
 
   private checkAdapters(): AdapterInfo[] {
