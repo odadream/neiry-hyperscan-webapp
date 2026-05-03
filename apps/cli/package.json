@@ -20,7 +20,7 @@
   "dependencies": {
     "@abandonware/noble": "^1.9.2-26",
     "@neurodevs/node-lsl": "^18.0.0",
-    "neiry-ble-core": "^0.1.0",
+    "neiry-ble-core": "*",
     "typescript": "^6.0.3",
     "webbluetooth": "^3.7.0"
   },

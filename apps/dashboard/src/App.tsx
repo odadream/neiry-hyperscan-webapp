@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, Suspense, lazy } from 'react';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/components/layout/AppShell';
 import { TopBar } from '@/components/layout/TopBar';
@@ -7,8 +7,12 @@ import { GlobalControlsBar } from '@/components/controls/GlobalControlsBar';
 import DeviceCard from '@/components/device/DeviceCard';
 import DevicePanel from '@/components/device/DevicePanel';
 import { SystemStatusPanel } from '@/components/system/SystemStatusPanel';
-import { SyncGraphPlaceholder } from '@/components/charts/SyncGraphPlaceholder';
 import { SyncHeatmap } from '@/components/charts/SyncHeatmap';
+
+// Lazy-loaded so the ~570 KB Cytoscape bundle only ships when the flag is on.
+const SyncGraph = lazy(() =>
+  import('@/components/charts/SyncGraph').then((m) => ({ default: m.SyncGraph })),
+);
 import { BandpowerBars } from '@/components/charts/BandpowerBars';
 import { ImpedanceModal } from '@/components/impedance/ImpedanceModal';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
@@ -83,8 +87,20 @@ export default function App() {
           </div>
 
           <div className="grid gap-2 grid-cols-1 lg:grid-cols-3">
-            <div className="lg:col-span-2 min-h-[260px]">
-              {FEATURES.syncGraphV3 ? <SyncGraphPlaceholder /> : <SyncHeatmap metric="plv" band="alpha" />}
+            <div className="lg:col-span-2 min-h-[320px]">
+              {FEATURES.syncGraphV3 ? (
+                <Suspense
+                  fallback={
+                    <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3 h-full flex items-center justify-center text-xs text-slate-400">
+                      loading sync graph…
+                    </div>
+                  }
+                >
+                  <SyncGraph />
+                </Suspense>
+              ) : (
+                <SyncHeatmap metric="plv" band="alpha" />
+              )}
             </div>
             <div className="min-h-[260px]">
               <SystemStatusPanel connected={connected} />

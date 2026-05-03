@@ -10,7 +10,7 @@
     "ws:sniff": "tsx src/ws-sniff.ts"
   },
   "dependencies": {
-    "neiry-ble-core": "^0.1.0",
+    "neiry-ble-core": "*",
     "ws": "^8.18.0"
   },
   "devDependencies": {
