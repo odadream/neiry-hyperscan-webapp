@@ -93,6 +93,8 @@ Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GAT
 
 **Rate:** `GATEWAY_FRAME_RATE_HZ` (default 30 Hz). No `td.frame.v1` messages are sent when there is no bandpower for any device yet (empty assembly).
 
+**Transport (G-A.5):** the Gateway uses a per-connection outbound queue. For `td.frame.v1`, only the **latest** unsent frame is kept if the client falls behind; other message types are queued with a bounded FIFO (oldest dropped under sustained backpressure). TCP `bufferedAmount` per socket is capped at **4 MiB** before the server pauses enqueue. Clients should still read the socket promptly for lowest latency.
+
 ---
 
 ### `device.info`
@@ -403,5 +405,6 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
+| 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |
 | 2026-04-26 | Initial API docs. Color labels changed to numbers (`1`, `2`, `3`). Scan fix allows stable 3-device discovery. |

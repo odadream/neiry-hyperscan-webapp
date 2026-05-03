@@ -237,13 +237,14 @@ Dashboard must show:
    - When `true`: **clean cut** — no legacy bandpower/sync on WS; **`td.frame.v1`** only for those streams; **`statusDelta`** is a real delta (full snapshot for new WS clients via `sendSnapshot`).
 4. `td.frame.v1` on WebSocket when flag is enabled. Smoke: `apps/gateway/tests/smoke_ga_frame.mjs`; gate: `scripts/g-a-frame-gate.ps1`. Runbook: `docs/ops/g-a-frame-pipeline.md`.
 
-### Phase A.5: QoS quick win (parallel with A)
+### Phase A.5: QoS quick win (parallel with A) — _done 2026-05-03_
 
-1. Introduce **per-client latest-only WS queue** for all broadcast messages.
-   - Before: `broadcast()` iterates all clients and calls `ws.send()` immediately.
-   - After: enqueue per client; if queue depth > 1 for P1, drop older messages.
-   - This single change delivers ~80% of backpressure benefit with minimal code change.
-2. Lower `MAX_BUFFERED_AMOUNT` from 100 MB to a calculated limit based on frame size × client count.
+1. **Per-client outbound queue** in `apps/gateway/src/websocket-server.ts` (`GatewayWebSocketServer`):
+   - `broadcast` / `sendTo` enqueue pre-serialized JSON per socket; `setImmediate` drain loop.
+   - **P1 (`td.frame.v1`):** single pending slot — newer frame overwrites unsent (latest-only).
+   - **Other types:** FIFO max **512**; overflow drops oldest entries (slow consumer).
+   - Drain respects `ws.bufferedAmount` soft cap (**75%** of max) to avoid piling into kernel buffer.
+2. **`MAX_BUFFERED_AMOUNT`:** per-socket cap lowered from **100 MB** to **4 MiB** for backpressure semantics (pause drain until the client drains TCP, instead of holding 100 MB in flight).
 
 ### Phase B: Full QoS transport + OSC compact
 
