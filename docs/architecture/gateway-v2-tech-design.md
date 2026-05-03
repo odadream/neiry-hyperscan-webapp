@@ -85,8 +85,8 @@ No per-value immediate broadcast to clients for high-volume topics.
 
 Message types:
 
-- **`td.frame.v1`** — new compact frame (opt-in via flag).
-- Legacy types remain during transition: `device.state`, `device.battery`, `dsp.bandpower`, `sync.matrix`.
+- **`td.frame.v1`** — compact frame (opt-in via `GATEWAY_V2_FRAME_MODE=true`). _Implemented 2026-05-03 (G-A)._
+- Legacy types when frame mode is **off**: `device.state`, `device.battery`, `dsp.bandpower`, `sync.matrix`. When frame mode is **on**, WebSocket does **not** emit `dsp.bandpower` or `sync.matrix` (clean cut); clients use `td.frame.v1` for bandpower + sync + `statusDelta` (real per-tick delta; full snapshot on new WS connect).
 
 Payload shape for `td.frame.v1`:
 
@@ -224,19 +224,18 @@ Dashboard must show:
    - Ports: DSP → Gateway `7000`, DSP → TD `7002` (TD stays per-message because `OSC In CHOP` does not reliably parse bundles). Topology recorded in `docs/architecture/planned-architecture-master.md` §6.2.
    - Fallback: `osc.bundle_mode = false` reverts the Gateway channel to per-message OSC for debug.
 
-2. **ESP32-bridge GatewayClient resilience.** _Moved to Phase A._
-   - Add exponential backoff reconnect in `apps/esp32-bridge/src/transport/gateway-client.ts`.
-   - Handle `close` / `error` events with retry cap (max 30s interval).
-   - Add `gatewayClient.state: connecting | open | closed` metric for health reporting.
+2. **ESP32-bridge GatewayClient resilience.** _Done in Phase A (2026-05-03)._
+   - Exponential backoff reconnect in `apps/esp32-bridge/src/transport/gateway-client.ts` (500 ms → cap 30 s, ±20% jitter).
+   - `getStatus()` / `/health.gateway` exposes `state`, `reconnectAttempts`, `url`.
 
-### Phase A: Frame pipeline
+### Phase A: Frame pipeline — _done 2026-05-03_
 
-1. Add `FrameClock` and `FrameAssembler` in `apps/gateway/src`.
-2. Implement frame snapshot assembly from normalized ingress.
-3. Add feature flag `GATEWAY_V2_FRAME_MODE=false` (default).
-   - When `false`: legacy per-value broadcast remains active.
-   - When `true`: frame snapshot broadcast is used; legacy hot paths stay as fallback.
-4. Expose `td.frame.v1` on WebSocket when flag is enabled.
+1. `FrameClock` and `FrameAssembler` in `apps/gateway/src`.
+2. Frame snapshot assembly from normalized ingress (OSC bundle batching hooks in `OSCListener` + Unifier `oscBatchEnd`).
+3. Feature flag `GATEWAY_V2_FRAME_MODE` (default **`false`** in code; **`start-services.ps1`** sets **`true`** unless `-LegacyFrameMode`).
+   - When `false`: legacy **`dsp.bandpower`** / **`sync.matrix`** WS broadcast unchanged.
+   - When `true`: **clean cut** — no legacy bandpower/sync on WS; **`td.frame.v1`** only for those streams; **`statusDelta`** is a real delta (full snapshot for new WS clients via `sendSnapshot`).
+4. `td.frame.v1` on WebSocket when flag is enabled. Smoke: `apps/gateway/tests/smoke_ga_frame.mjs`; gate: `scripts/g-a-frame-gate.ps1`. Runbook: `docs/ops/g-a-frame-pipeline.md`.
 
 ### Phase A.5: QoS quick win (parallel with A)
 

@@ -145,8 +145,8 @@ flowchart TB
 
 | ID | Содержание | Критерий выхода |
 |----|------------|-----------------|
-| **G0** _(done 2026-05-03)_ | Ingress normalization: OSC bundles 30 Hz от DSP, coalescing в Unifier (33 ms), `osc-listener.parseAll`. Порты согласованы: DSP → Gateway `7000`, DSP → TD `7002`. `GatewayClient` reconnect — переносится в G-A. | Нет шторма per-sample на WS; bundles доходят до Gateway без `Parse error` |
-| **G-A** | `FrameClock` + `FrameAssembler`, флаг `GATEWAY_V2_FRAME_MODE`; устойчивость `esp32-bridge → Gateway` (reconnect) | `td.frame.v1` доступен клиентам |
+| **G0** _(done 2026-05-03)_ | Ingress normalization: OSC bundles 30 Hz от DSP, coalescing в Unifier (33 ms), `osc-listener.parseAll`. Порты согласованы: DSP → Gateway `7000`, DSP → TD `7002`. | Нет шторма per-sample на WS; bundles доходят до Gateway без `Parse error` |
+| **G-A** _(done 2026-05-03)_ | `FrameClock` + `FrameAssembler`, флаг `GATEWAY_V2_FRAME_MODE`; чистый cut: при `true` на WS нет `dsp.bandpower`/`sync.matrix`; `statusDelta` — реальная дельта; `esp32-bridge → Gateway` exponential backoff + `/health.gateway`. Gate: [`scripts/g-a-frame-gate.ps1`](../../scripts/g-a-frame-gate.ps1). Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). | `td.frame.v1` доступен клиентам; smoke ≥25 Hz в gate-конфигурации |
 | **G-A.5** | Per-client latest-only WS queue, лимиты буфера | Заметное снижение лагов при burst |
 | **G-B** | Планировщик P0/P1/P2, OSC compact (opt-in) | Деградация предсказуема |
 | **G-C** | `gateway.health.v1`, логи в `var/logs/` | Dashboard / оператор видят здоровье |
@@ -229,6 +229,7 @@ flowchart LR
 | Абстрактный dataflow + legacy CLI | [system-dataflow.md](system-dataflow.md) |
 | Статус измерений ESP32 multi-device | [esp32-multi-device-pipeline.md](../research/esp32-multi-device-pipeline.md) |
 | WebSocket API | [gateway-websocket-api.md](../protocols/gateway-websocket-api.md) |
+| G-A frame mode + gate | [g-a-frame-pipeline.md](../ops/g-a-frame-pipeline.md) |
 | Золотые правила | [../ops/GOLDEN_RULES.md](../ops/GOLDEN_RULES.md) |
 | Внешний детальный план Kimi (модули A–E, порты UI) | Сводка в [spectacle-target-architecture.md](spectacle-target-architecture.md) §0; полный текст — у автора в `.kimi/plans/` — рекомендуется копия в `docs/research/` для git |
 
@@ -248,6 +249,7 @@ flowchart LR
 | 2026-05-03 | **E1 done:** оркестратор: запуск Python-реле через `ProcessStartInfo.ArgumentList` (фикс пробела в `LAB Neiry`), авто-fallback fleet HTTP `18888 → 18889..18892` при URL ACL коллизии, поиск `python.exe` через `Get-Command`, обязательная сборка `dist/index.js`. |
 | 2026-05-03 | **E2 done:** `scripts/preflight-edge.ps1` и `scripts/fleet-observe.ps1`; runbook [e2-edge-observability.md](../ops/e2-edge-observability.md) с критериями (`fleet.ok ≥ 95 %`, `MaxSilenceMs ≤ 3000`, `AvgPps ≥ 150` per active device). |
 | 2026-05-03 | **D0 / D1 done:** DSP Engine теперь матчит LSL inlet по 4-hex mac-суффиксу (совпадает и с bridge `Neiry-<moduleId>-<mac4>`, и с `Neiry-mock-<mac4>`); `LSLMultiReader.connect_all()` — один общий `resolve_streams()`. `SessionRecorder` всегда пишет в репозиторный `<repo>/var/data/sessions/` (или `DSP_RECORDER_DIR`). `main.py` каждую секунду печатает машинно-читаемую `[stats] {json}`-ленту, добавлены env `DSP_AUTO_RECORD=1` и `DSP_CONNECT_TIMEOUT`. Mock-генератор: `--n-devices 1..12 --name-template Neiry-mock-{mac4}`, читает `apps/dsp-engine/config.json`. Gate: [`scripts/d0-dsp-engine-gate.ps1`](../../scripts/d0-dsp-engine-gate.ps1) (`-Mode mock|hybrid`, парсит `[stats]`, валидирует recorder-сессию по `MinSamplesPerDevice`, гоняет [`smoke_d1_bundle_rate.py`](../../apps/dsp-engine/tests/smoke_d1_bundle_rate.py) на gateway-порту). Runbook: [`docs/ops/d0-d1-dsp-engine.md`](../ops/d0-d1-dsp-engine.md). |
+| 2026-05-03 | **G-A done:** `td.frame.v1` + `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; Dashboard на кадре; legacy `dsp.bandpower`/`sync.matrix` на WS отключены в frame mode; `statusDelta` — дельта, snapshot при новом WS; OSC batch hooks в Gateway; gate [`g-a-frame-gate.ps1`](../../scripts/g-a-frame-gate.ps1) + [`smoke_ga_frame.mjs`](../../apps/gateway/tests/smoke_ga_frame.mjs); bridge `GatewayClient` backoff + `/health.gateway`; опционально `GATEWAY_SKIP_LSL` / `GATEWAY_SKIP_SYSTEM_MONITOR` для smoke. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). Протокол: [`gateway-websocket-api.md`](../protocols/gateway-websocket-api.md). |
 
 ---
 

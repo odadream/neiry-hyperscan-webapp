@@ -37,6 +37,64 @@ while True:
 
 All messages have a `type` field. The remaining fields depend on the type.
 
+### Frame mode (`GATEWAY_V2_FRAME_MODE`)
+
+When **`GATEWAY_V2_FRAME_MODE=true`**, the Gateway emits **`td.frame.v1`** at `GATEWAY_FRAME_RATE_HZ` (default **30**) and **does not** broadcast legacy **`dsp.bandpower`** or **`sync.matrix`** on WebSocket (clean cut). Other message types (`device.info`, `device.eeg`, `system.status`, `command.ack`, etc.) behave as before; in frame mode some high-rate status paths are folded into **`statusDelta`** inside the frame (see runbook [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md)).
+
+When **`GATEWAY_V2_FRAME_MODE=false`** (code default), legacy **`dsp.bandpower`** and **`sync.matrix`** remain available for older TouchDesigner patches.
+
+| `GATEWAY_V2_FRAME_MODE` | `td.frame.v1` | `dsp.bandpower` | `sync.matrix` | `device.eeg` / `device.info` / `device.battery`* / `device.state`* / `device.stats`* / `system.status` / `command.ack` |
+|------------------------|---------------|-----------------|---------------|------------------------------------------------------------------------------------------------------------------------|
+| `false`                | no            | yes             | yes           | yes                                                                                                                    |
+| `true`                 | yes           | **no**          | **no**        | yes                                                                                                                    |
+
+\*In frame mode, prefer **`td.frame.v1.statusDelta`** for state/battery/quality coalescing; standalone `device.battery` / `device.state` / `device.stats` may be reduced or omitted where duplicated—see runbook.
+
+---
+
+### `td.frame.v1`
+
+Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GATEWAY_V2_FRAME_MODE=true`).
+
+```json
+{
+  "type": "td.frame.v1",
+  "frameId": 102944,
+  "ts": 1777777777777,
+  "fpsTarget": 30,
+  "devices": [
+    { "id": "c0:33:3e:e4:e5:1c", "theta": 0.42, "alpha": 0.75, "beta": 0.19, "gamma": 0.08 }
+  ],
+  "sync": {
+    "metric": "plv",
+    "bands": ["theta", "alpha", "beta", "gamma"],
+    "pairs": [
+      { "a": "c0:33:3e:e4:e5:1c", "b": "fc:e3:27:df:34:61", "v": [0.81, 0.65, 0.43, 0.31] }
+    ]
+  },
+  "statusDelta": [
+    { "id": "c0:33:3e:e4:e5:1c", "state": "streaming", "battery": 87, "quality": "ok" }
+  ]
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `frameId` | number | Monotonic counter per Gateway process |
+| `ts` | number | Epoch ms (assembly time) |
+| `fpsTarget` | number | Configured frame rate (e.g. 30) |
+| `devices` | array | One entry per device with current bandpower |
+| `devices[].id` | string | Device MAC (lowercase) |
+| `devices[].theta` … `gamma` | number | Bandpower [0–1] |
+| `sync` | object | Single selected metric (`plv` by default), band order in `bands`, one `v` per pair aligned to `bands` |
+| `sync.pairs[].a`, `.b` | string | MACs of the pair |
+| `sync.pairs[].v` | number[] | Length = `bands.length` |
+| `statusDelta` | array | **Delta:** only devices whose `state` / `battery` / `quality` changed since the previous frame. New WebSocket clients receive one full snapshot (all devices) on connect. |
+
+**Rate:** `GATEWAY_FRAME_RATE_HZ` (default 30 Hz). No `td.frame.v1` messages are sent when there is no bandpower for any device yet (empty assembly).
+
+---
+
 ### `device.info`
 Sent when a new device appears in the registry or when the client first connects.
 
@@ -92,6 +150,9 @@ Batched EEG samples flushed every 100 ms (50 Hz effective). One message per devi
 ---
 
 ### `dsp.bandpower`
+
+> **Frame mode:** omitted when `GATEWAY_V2_FRAME_MODE=true` — use **`td.frame.v1`** instead.
+
 FFT bandpower per device, computed by `lsl-bandpower-osc.py` and forwarded via OSC.
 
 ```json
@@ -118,6 +179,9 @@ FFT bandpower per device, computed by `lsl-bandpower-osc.py` and forwarded via O
 ---
 
 ### `sync.matrix`
+
+> **Frame mode:** omitted when `GATEWAY_V2_FRAME_MODE=true` — use **`td.frame.v1.sync`** instead.
+
 Inter-brain synchrony metrics (computed by `lsl-intersync-osc.py`).
 
 ```json
@@ -328,8 +392,8 @@ When writing a new client agent:
 
 1. **Connect** to `ws://localhost:8081`
 2. **Wait** for `device.info` to learn active device IDs
-3. **Listen** for `device.eeg` (raw) or `dsp.bandpower` (processed)
-4. **Handle** `device.battery` and `device.state` for UI status
+3. **Listen** for `device.eeg` (raw) and either **`td.frame.v1`** (if Gateway runs with `GATEWAY_V2_FRAME_MODE=true`) or legacy **`dsp.bandpower`** / **`sync.matrix`**
+4. **Handle** UI status from **`td.frame.v1.statusDelta`** in frame mode, or from `device.battery` / `device.state` in legacy mode
 5. **Send** `{"type":"command","action":"...","deviceId":"..."}` if control needed
 6. **Parse** `command.ack` to confirm actions
 
@@ -339,4 +403,5 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
+| 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |
 | 2026-04-26 | Initial API docs. Color labels changed to numbers (`1`, `2`, `3`). Scan fix allows stable 3-device discovery. |
