@@ -66,6 +66,22 @@ if ($modules.Count -eq 0) {
 
 Write-Host "[ORCHESTRATOR] Loaded $($modules.Count) module(s) from $ProfilePath"
 
+# Resolve Python for Start-Process (GUI / non-interactive shells often have no PATH to python).
+$pythonExe = $null
+foreach ($candidate in @(
+        (Get-Command python.exe -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue),
+        (Get-Command python -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -ErrorAction SilentlyContinue)
+    )) {
+    if ($candidate -and (Test-Path -LiteralPath $candidate)) {
+        $pythonExe = $candidate
+        break
+    }
+}
+if (-not $pythonExe) {
+    $pythonExe = 'python.exe'
+}
+Write-Host "[ORCHESTRATOR] Python relay launcher: $pythonExe"
+
 # ---------------------------------------------------------------------------
 # Validate COM ports
 # ---------------------------------------------------------------------------
@@ -95,15 +111,42 @@ if (-not $NoRelay) {
             }
             if (Test-Path $relayScript) {
                 Write-Host "[ORCHESTRATOR] Starting relay for $($mod.id) on $($mod.serial) -> TCP $($mod.relayPort)..."
-                $proc = Start-Process -FilePath 'python' -ArgumentList @($relayScript, $mod.serial, $mod.relayPort) `
-                    -WindowStyle Hidden -PassThru -WorkingDirectory (Get-Location)
-                $relayProcesses += [PSCustomObject]@{ Id = $mod.id; Process = $proc }
-                Start-Sleep -Milliseconds 500
+                $wd = (Get-Location).Path
+                # Use ProcessStartInfo.ArgumentList so paths with spaces (e.g. "LAB Neiry") are not split by CreateProcess.
+                $psi = [System.Diagnostics.ProcessStartInfo]::new()
+                $psi.FileName = $pythonExe
+                $psi.WorkingDirectory = $wd
+                $psi.UseShellExecute = $false
+                $psi.CreateNoWindow = $true
+                [void]$psi.ArgumentList.Add($relayScript)
+                [void]$psi.ArgumentList.Add($mod.serial)
+                [void]$psi.ArgumentList.Add("$($mod.relayPort)")
+                $proc = [System.Diagnostics.Process]::Start($psi)
+                $relayProcesses += [PSCustomObject]@{ Id = $mod.id; Process = $proc; Port = $mod.relayPort }
+                Start-Sleep -Milliseconds 800
             } else {
                 Write-Warning "serial-relay.py not found. Bridge may not receive data."
             }
         }
     }
+    foreach ($rp in $relayProcesses) {
+        Start-Sleep -Milliseconds 300
+        if ($rp.Process.HasExited) {
+            Write-Warning "[ORCHESTRATOR] Relay $($rp.Id) exited early (code $($rp.Process.ExitCode)). COM busy or Python error."
+        }
+    }
+    foreach ($rp in $relayProcesses) {
+        if (-not $rp.Port) { continue }
+        $ok = $false
+        try {
+            $c = Get-NetTCPConnection -LocalPort $rp.Port -State Listen -ErrorAction SilentlyContinue
+            if ($c) { $ok = $true }
+        } catch { }
+        if (-not $ok) {
+            Write-Warning "[ORCHESTRATOR] TCP port $($rp.Port) (relay $($rp.Id)) is not listening yet — bridge may fail to open serial."
+        }
+    }
+    Start-Sleep -Seconds 1
 }
 
 # ---------------------------------------------------------------------------
@@ -130,15 +173,18 @@ foreach ($mod in $modules) {
 
     $rootDir = Join-Path $PSScriptRoot '..'
     $bridgeDir = Join-Path (Join-Path $rootDir 'apps') 'esp32-bridge'
-    $entry = Join-Path (Join-Path $bridgeDir 'src') 'index.ts'
-    $tsxCli = Join-Path (Join-Path (Join-Path (Join-Path $rootDir 'node_modules') 'tsx') 'dist') 'cli.mjs'
-    if (-not (Test-Path $tsxCli)) {
-        $tsxCli = Join-Path (Join-Path (Join-Path (Join-Path $bridgeDir 'node_modules') 'tsx') 'dist') 'cli.mjs'
+    $bridgeEntry = Join-Path $bridgeDir 'dist\index.js'
+    if (-not (Test-Path $bridgeEntry)) {
+        Write-Error @"
+esp32-bridge dist missing: $bridgeEntry
+Build once from repo root or apps/esp32-bridge:
+  cd apps\esp32-bridge && npm run build
+"@
     }
 
     # Build env string for cmd.exe (Start-Process -Environment requires PS7)
     $envStr = ($envVars.GetEnumerator() | ForEach-Object { "set $($_.Key)=$($_.Value)" }) -join " && "
-    $cmd = "$envStr && cd /d `"$bridgeDir`" && node `"$tsxCli`" `"$entry`""
+    $cmd = "$envStr && cd /d `"$bridgeDir`" && node `"$bridgeEntry`""
 
     Write-Host "[ORCHESTRATOR] Starting bridge for $($mod.id) on $serialPath (control:$($mod.controlPort))..."
 
@@ -152,21 +198,34 @@ foreach ($mod in $modules) {
         EnvVars     = $envVars
     }
 
-    Start-Sleep -Milliseconds 800
+    Start-Sleep -Milliseconds 1500
 }
 
 # ---------------------------------------------------------------------------
 # Fleet HTTP control server
 # ---------------------------------------------------------------------------
-$listener = [System.Net.HttpListener]::new()
-$listener.Prefixes.Add("http://127.0.0.1:$FleetPort/")
-try {
-    $listener.Start()
-    Write-Host "[ORCHESTRATOR] Fleet control server listening on http://127.0.0.1:$FleetPort"
-    Write-Host "  Endpoints: /health, /shutdown, /modules"
-} catch {
-    Write-Error "Failed to start fleet control server on port $FleetPort`: $_"
+$listener = $null
+$requestedFleetPort = $FleetPort
+foreach ($tryPort in @($FleetPort, 18889, 18890, 18891, 18892)) {
+    $l = [System.Net.HttpListener]::new()
+    try {
+        $l.Prefixes.Add("http://127.0.0.1:$tryPort/")
+        $l.Start()
+        $listener = $l
+        $FleetPort = $tryPort
+        if ($tryPort -ne $requestedFleetPort) {
+            Write-Warning "[ORCHESTRATOR] Fleet using port $tryPort (port $requestedFleetPort unavailable — URL ACL or conflict). Set GATEWAY_FLEET_CONTROL_URL=http://127.0.0.1:$tryPort for Gateway."
+        }
+        break
+    } catch {
+        try { $l.Close() } catch { }
+    }
 }
+if (-not $listener) {
+    Write-Error "Could not bind fleet HTTP on ports $requestedFleetPort..18892. Check: netsh http show urlacl | findstr 127.0.0.1"
+}
+Write-Host "[ORCHESTRATOR] Fleet control server listening on http://127.0.0.1:$FleetPort"
+Write-Host "  Endpoints: /health, /shutdown, /modules"
 
 function Get-FleetHealth {
     $modHealth = @()
