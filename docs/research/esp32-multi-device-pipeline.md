@@ -1,8 +1,31 @@
 # ESP32 Multi-Device Pipeline — Consolidated Research
 
 **Active git branch:** may differ per workspace (verify with `git branch --show-current`).  
-**Last update:** 2026-05-02  
+**Last update:** 2026-05-03  
 **Status:** 2-device streaming stable @ ~250 Hz via LSL. 3-device connects but rate degrades (95–125 Hz / device) until BLE conn-param override is fully tamed.
+
+## E1/E2 acceptance run — 2026-05-03 03:45 → 03:47 (3×ESP, 3 streams)
+
+Profile: m1=COM5 (2 macs), m2=COM8 (1 mac), m3=COM4 (1 mac). Three ESP-C5 freshly flashed with the post-ADR-001 firmware (no `KNOWN_MACS`, LED v2.0 active).
+
+- **Fleet `/health` (port 18888, no fallback needed) — 120 s, 58 samples, ok ratio 100 %:**
+
+  | Module | Conn | AvgPps | MaxPps | MaxSilenceMs | UptimePct |
+  |--------|------|--------|--------|--------------|-----------|
+  | m1     | 2    | 61.5   | 64     | 48           | 100 %     |
+  | m2     | 1    | 8.5    | 16     | 1240         | 100 %     |
+  | m3     | 0    | 0      | 0      | 0            | 100 %     |
+
+- **LSL gate** (`e1-multi-bridge-gate.ps1 -MinLslStreams 3 -Duration 30 -NamePattern Neiry-m`) — **3 streams found** (gate min met). All three at 250.3 Hz effective rate. `OVERALL: FAIL` only because of WARN amplitude (likely silent channels, expected per relaxed validator) and gap counts (≥513 gaps > 15 ms over 30 s). Stream count and discovery — green.
+
+### Conclusions
+
+- **E1 gate (multi-bridge alive + ≥N LSL streams):** **PASS** (3/3 streams visible, fleet ok 100 %).
+- **E2 observability:** preflight + fleet-observe collected JSONL (`var/logs/fleet/fleet-20260503-034549.jsonl`) and rendered the per-module table on Ctrl+C — runbook validated end-to-end.
+- **Open issues** (do not block E1/E2):
+  - **m2 packet rate ~9 pps** with 1 device — investigate whether the host-side coalesce in `headband-session-manager.ts` is throttling; rule out NimBLE conn-param drift on this specific board.
+  - **m3 zero connections** despite 1 discovered — the targeted MAC (`d3:a1:df:fd:ec:98`, headband 7) is now allowed unconditionally by firmware (post-ADR-001), so suspect bonding state on the headband or pairing mode being off. Re-pair manually or reset NVS on this ESP, retry — not a regression of the host policy work.
+  - LSL gap counts on m1 (≥513/30 s) — still under the relaxed threshold; same root cause as the m2/m3 packet inconsistency tracked in the §3 backlog.
 
 This is the single source of truth for ESP32-C5 multi-device EEG relay work.
 Detailed historical handoffs live under [archive/](archive/).

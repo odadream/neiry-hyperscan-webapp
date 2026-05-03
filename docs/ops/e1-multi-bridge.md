@@ -4,9 +4,14 @@
 
 ## Предусловия
 
-- По одному **свободному** COM (или TCP-relay) на модуль; перед запуском при необходимости `com-port-guard.ps1` по каждому порту.
-- Установлены зависимости корня монорепо (`node_modules` с `tsx` у `apps/esp32-bridge` или у корня — см. оркестратор).
+- По одному **свободному** COM (или TCP-relay) на модуль; перед запуском при необходимости `com-port-guard.ps1` по каждому порту (или `scripts/preflight-edge.ps1` — он сам пройдёт по профилю).
+- Сборка моста: `cd apps\esp32-bridge && npm run build` — оркестратор запускает `node dist\index.js` (а не tsx), чтобы изменения подхватывались.
 - **Fleet control** слушает **`http://127.0.0.1:18888`** — так же опрашивает `apps/gateway` (`SystemMonitor`). Переопределение: переменная **`GATEWAY_FLEET_CONTROL_URL`** (например `http://127.0.0.1:18889`).
+- **Если порт 18888 занят** (часто на Windows из-за резервации в `http.sys` без права на bind): оркестратор автоматически пробует **18889 → 18890 → 18891 → 18892** и печатает предупреждение с подсказкой `GATEWAY_FLEET_CONTROL_URL`. Чтобы постоянно держать `18888`, выдай URL ACL под текущего пользователя:
+  ```powershell
+  netsh http add urlacl url=http://127.0.0.1:18888/ user=$env:USERNAME
+  ```
+  Снять резервацию: `netsh http delete urlacl url=http://127.0.0.1:18888/`.
 
 ## Профиль модулей
 
@@ -70,8 +75,18 @@ python validate-esp32-lsl.py --duration 30 --min-streams 6 --name-pattern "Neiry
 
 Если модулей другое число: `--min-streams` = `3 × число_модулей` (или меньше, если слотов меньше).
 
+## Известные подводные камни
+
+| Симптом | Причина | Что делать |
+|---------|---------|------------|
+| `Failed to start fleet control server on port 18888 ... existing registration on the machine` | URL ACL в `http.sys` зарезервирован под другого пользователя/SID | Оркестратор сам уйдёт на 18889; либо добавить ACL под себя (см. выше). |
+| Реле падает с `SyntaxError: Non-UTF-8 code starting with '\xd4' in file ...\LAB ...` | Старая версия скрипта запускала Python через `Start-Process -ArgumentList`, который ломал путь с пробелом в `LAB Neiry` | Обновлено: запуск идёт через `ProcessStartInfo.ArgumentList`. Перетяни последнюю версию `esp32-multi-bridge-orchestrator.ps1`. |
+| `python` не найден из `Start-Process` | В non-interactive shells PATH не содержит `python` | Оркестратор сам делает `Get-Command python.exe`; при неудаче установить Python и/или открыть окно из-под профиля с PATH. |
+| `dist\index.js` не найден | Не выполнен `npm run build` после правок моста | См. ошибку оркестратора, она подсказывает команду. |
+
 ## См. также
 
 - [e0-edge-gate.md](e0-edge-gate.md) — один модуль × три LSL.
+- [e2-edge-observability.md](e2-edge-observability.md) — preflight, наблюдение, критерии E2-gate.
 - [esp32-roadmap-12-devices.md](../architecture/esp32-roadmap-12-devices.md) — фаза G1.
 - [com-port-lock-protocol.md](com-port-lock-protocol.md)
