@@ -12,44 +12,91 @@ export interface BridgeEventMessage extends WSMessage {
   event: WSMessage;
 }
 
-/** G-A.5: per-socket TCP buffer cap (was 100 MB). Backpressure pauses drain, not silent growth. */
-const MAX_BUFFERED_AMOUNT_BYTES = 4 * 1024 * 1024;
+export type WsOutboundPriority = 'p0' | 'p1' | 'p2';
 
 /**
- * G-A.5: max queued non-P1 JSON payloads per client. Oldest dropped on overflow
- * (slow consumer); td.frame.v1 uses replace policy, not this FIFO.
+ * G-B: P0 control/status, P1 td.frame.v1, P2 best-effort / high volume.
  */
-const OUTBOUND_FIFO_MAX = 512;
-
-const HEARTBEAT_INTERVAL_MS = 30000;
-const HEARTBEAT_TIMEOUT_MS = 60000; // 60s — don't kill slow-starting clients
-
-function isP1Replaceable(msg: WSMessage): boolean {
-  return msg.type === 'td.frame.v1';
+export function classifyWsOutboundPriority(msg: WSMessage): WsOutboundPriority {
+  switch (msg.type) {
+    case 'command.ack':
+    case 'device.info':
+    case 'device.state':
+    case 'device.battery':
+    case 'system.status':
+    case 'esp32.error':
+      return 'p0';
+    case 'td.frame.v1':
+      return 'p1';
+    default:
+      return 'p2';
+  }
 }
 
-/** Per-client outbound: latest-only slot for P1 + bounded FIFO for everything else. */
+/** Named export for docs / future health probes (G-C). */
+export const WSTransportQoS = {
+  classify: classifyWsOutboundPriority,
+} as const;
+
+/** G-A.5 / G-B: per-socket TCP buffer cap. */
+const MAX_BUFFERED_AMOUNT_BYTES = 4 * 1024 * 1024;
+
+const P0_FIFO_MAX = 96;
+const P2_FIFO_MAX_NORMAL = 384;
+const P2_FIFO_MAX_DEGRADED = 96;
+/** Sum of P2 queue depths across clients — above this, tighten P2 caps. */
+const P2_PRESSURE_THRESHOLD = 600;
+
+const HEARTBEAT_INTERVAL_MS = 30000;
+const HEARTBEAT_TIMEOUT_MS = 60000;
+
+export interface GatewayTransportQoSCounters {
+  p0Dropped: number;
+  p2Dropped: number;
+  p1Coalesced: number;
+}
+
+interface EnqueueDropCounts {
+  p0Dropped: number;
+  p2Dropped: number;
+}
+
+/** Per-client outbound: P0 FIFO, P1 latest-only, P2 FIFO with dynamic cap. */
 class ClientOutbound {
-  /** Serialized td.frame.v1; newer broadcast overwrites before send. */
+  p0Fifo: string[] = [];
+  /** Serialized td.frame.v1 */
   p1Payload: string | null = null;
-  /** Pre-serialized non-P1 messages in order. */
-  fifo: string[] = [];
+  p2Fifo: string[] = [];
   scheduled = false;
 
   hasWork(): boolean {
-    return this.p1Payload !== null || this.fifo.length > 0;
+    return this.p0Fifo.length > 0 || this.p1Payload !== null || this.p2Fifo.length > 0;
   }
 
-  /** @param serialized JSON string (shared ref across clients for broadcast is OK) */
-  enqueue(serialized: string, p1: boolean): void {
-    if (p1) {
+  hasP1Pending(): boolean {
+    return this.p1Payload !== null;
+  }
+
+  enqueue(serialized: string, priority: WsOutboundPriority, p2Cap: number): EnqueueDropCounts {
+    const drops: EnqueueDropCounts = { p0Dropped: 0, p2Dropped: 0 };
+    if (priority === 'p1') {
       this.p1Payload = serialized;
-      return;
+      return drops;
     }
-    this.fifo.push(serialized);
-    while (this.fifo.length > OUTBOUND_FIFO_MAX) {
-      this.fifo.shift();
+    if (priority === 'p0') {
+      this.p0Fifo.push(serialized);
+      while (this.p0Fifo.length > P0_FIFO_MAX) {
+        this.p0Fifo.shift();
+        drops.p0Dropped += 1;
+      }
+      return drops;
     }
+    this.p2Fifo.push(serialized);
+    while (this.p2Fifo.length > p2Cap) {
+      this.p2Fifo.shift();
+      drops.p2Dropped += 1;
+    }
+    return drops;
   }
 }
 
@@ -59,8 +106,23 @@ export class GatewayWebSocketServer {
   private lastPong = new Map<WebSocket, number>();
   private pending = new Map<WebSocket, ClientOutbound>();
   private heartbeatInterval?: ReturnType<typeof setInterval>;
+  private pressureInterval?: ReturnType<typeof setInterval>;
+
+  /** G-B: current P2 FIFO cap per client (tightened under backlog pressure). */
+  private p2FifoCap = P2_FIFO_MAX_NORMAL;
+
+  private readonly qosCounters: GatewayTransportQoSCounters = {
+    p0Dropped: 0,
+    p2Dropped: 0,
+    p1Coalesced: 0,
+  };
 
   constructor(private port: number) {}
+
+  /** G-B: counters since process start (for future gateway.health.v1). */
+  getTransportQoSCounters(): GatewayTransportQoSCounters {
+    return { ...this.qosCounters };
+  }
 
   start(): void {
     this.wss = new WebSocketServer({ port: this.port });
@@ -94,18 +156,16 @@ export class GatewayWebSocketServer {
         this.removeClient(ws);
       });
 
-      // Handle incoming commands from dashboard
       ws.on('message', (data: Buffer) => {
         try {
           const msg = JSON.parse(data.toString()) as WSMessage;
-          this.handleCommand(msg, ws);
+          void this.handleCommand(msg, ws);
         } catch (err) {
           console.error('[WS] Invalid message:', err);
         }
       });
     });
 
-    // Heartbeat: ping clients and terminate stale ones
     this.heartbeatInterval = setInterval(() => {
       const now = Date.now();
       for (const ws of this.clients) {
@@ -122,11 +182,17 @@ export class GatewayWebSocketServer {
       }
     }, HEARTBEAT_INTERVAL_MS);
 
+    this.pressureInterval = setInterval(() => {
+      this.sampleP2Pressure();
+    }, 5000);
+
     console.log(`[WS] Server listening on ws://localhost:${this.port}`);
+    console.log('[WS] G-B transport: P0/P1/P2 lanes, P2 pressure-aware cap');
   }
 
   stop(): void {
     if (this.heartbeatInterval) clearInterval(this.heartbeatInterval);
+    if (this.pressureInterval) clearInterval(this.pressureInterval);
     for (const ws of this.clients) ws.terminate();
     this.clients.clear();
     this.lastPong.clear();
@@ -135,19 +201,19 @@ export class GatewayWebSocketServer {
   }
 
   broadcast(msg: WSMessage): void {
-    const p1 = isP1Replaceable(msg);
+    const priority = classifyWsOutboundPriority(msg);
     const payload = JSON.stringify(msg);
     for (const ws of this.clients) {
       if (ws.readyState !== WebSocket.OPEN) continue;
-      this.enqueueOutbound(ws, payload, p1);
+      this.enqueueOutbound(ws, payload, priority);
     }
   }
 
   sendTo(ws: WebSocket, msg: WSMessage): void {
     if (ws.readyState !== WebSocket.OPEN) return;
-    const p1 = isP1Replaceable(msg);
+    const priority = classifyWsOutboundPriority(msg);
     const payload = JSON.stringify(msg);
-    this.enqueueOutbound(ws, payload, p1);
+    this.enqueueOutbound(ws, payload, priority);
   }
 
   private getOutbound(ws: WebSocket): ClientOutbound {
@@ -159,10 +225,27 @@ export class GatewayWebSocketServer {
     return o;
   }
 
-  private enqueueOutbound(ws: WebSocket, serialized: string, p1: boolean): void {
+  private enqueueOutbound(ws: WebSocket, serialized: string, priority: WsOutboundPriority): void {
     const o = this.getOutbound(ws);
-    o.enqueue(serialized, p1);
+    if (priority === 'p1' && o.hasP1Pending()) {
+      this.qosCounters.p1Coalesced += 1;
+    }
+    const drops = o.enqueue(serialized, priority, this.p2FifoCap);
+    this.qosCounters.p0Dropped += drops.p0Dropped;
+    this.qosCounters.p2Dropped += drops.p2Dropped;
     this.scheduleDrain(ws);
+  }
+
+  private sampleP2Pressure(): void {
+    let sum = 0;
+    for (const o of this.pending.values()) {
+      sum += o.p2Fifo.length;
+    }
+    const nextCap = sum > P2_PRESSURE_THRESHOLD ? P2_FIFO_MAX_DEGRADED : P2_FIFO_MAX_NORMAL;
+    if (nextCap !== this.p2FifoCap) {
+      this.p2FifoCap = nextCap;
+      console.warn(`[WS QoS] P2 backlog≈${sum} — per-client P2 cap=${nextCap} (pressure mode)`);
+    }
   }
 
   private scheduleDrain(ws: WebSocket): void {
@@ -175,8 +258,8 @@ export class GatewayWebSocketServer {
   }
 
   /**
-   * G-A.5: drain one P1 frame (if any) then FIFO while under soft buffer cap;
-   * reschedules if work remains or socket buffer is full.
+   * G-B: drain P0 first (strict), then one P1, then P2 burst; repeat until
+   * socket buffer soft cap or all queues empty.
    */
   private drainClient(ws: WebSocket): void {
     const o = this.pending.get(ws);
@@ -187,19 +270,25 @@ export class GatewayWebSocketServer {
     const softCap = Math.floor(MAX_BUFFERED_AMOUNT_BYTES * 0.75);
 
     try {
-      for (;;) {
+      for (let wave = 0; wave < 64; wave++) {
         if (ws.bufferedAmount >= softCap) break;
-        let moved = false;
-        if (o.p1Payload !== null) {
+
+        let progressed = false;
+        for (let i = 0; i < 8 && o.p0Fifo.length > 0 && ws.bufferedAmount < softCap; i++) {
+          ws.send(o.p0Fifo.shift()!);
+          progressed = true;
+        }
+        if (o.p1Payload !== null && ws.bufferedAmount < softCap) {
           const pl = o.p1Payload;
           o.p1Payload = null;
           ws.send(pl);
-          moved = true;
-        } else if (o.fifo.length > 0) {
-          ws.send(o.fifo.shift()!);
-          moved = true;
+          progressed = true;
         }
-        if (!moved) break;
+        for (let i = 0; i < 24 && o.p2Fifo.length > 0 && ws.bufferedAmount < softCap; i++) {
+          ws.send(o.p2Fifo.shift()!);
+          progressed = true;
+        }
+        if (!progressed) break;
       }
     } catch (err) {
       console.error('[WS] send failed, removing client:', err);
@@ -224,7 +313,6 @@ export class GatewayWebSocketServer {
   private async handleCommand(msg: WSMessage, ws: WebSocket): Promise<void> {
     if (msg.type === 'command') {
       console.log('[WS] Received command:', msg);
-      // Commands are forwarded to the unifier for processing
       await this.onCommand?.(msg);
       return;
     }

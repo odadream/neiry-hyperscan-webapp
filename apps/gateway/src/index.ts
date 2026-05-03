@@ -31,6 +31,11 @@ async function main() {
   console.log('╚══════════════════════════════════════════╝');
   console.log(`[Config] WS port=${WS_PORT}, OSC port=${OSC_PORT}`);
   console.log(`[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz`);
+  if (parseBool(process.env.GATEWAY_OSC_COMPACT_MODE, false)) {
+    console.log(
+      '[Config] GATEWAY_OSC_COMPACT_MODE=true — run DSP with same env or osc.compact_gateway so Gateway receives /neiry/compact/v1.',
+    );
+  }
 
   // WebSocket server
   const wss = new GatewayWebSocketServer(WS_PORT);

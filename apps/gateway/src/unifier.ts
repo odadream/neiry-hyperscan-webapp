@@ -223,6 +223,12 @@ export class Unifier {
   onOSCMessage(msg: OSCMessage): void {
     const addr = msg.address;
     const args = msg.args;
+    // G-B: one JSON payload per tick (DSP opt-in) replaces expanded bundle on wire.
+    if (addr === '/neiry/compact/v1' && typeof args[0] === 'string') {
+      this.applyCompactGatewayJson(args[0]);
+      return;
+    }
+
     // Battery: /neiry/status/<id>/battery
     const batteryMatch = addr.match(/^\/neiry\/status\/([^/]+)\/battery$/);
     if (batteryMatch && typeof args[0] === 'number') {
@@ -542,6 +548,85 @@ export class Unifier {
       quality: dev.connectionState === 'streaming' ? 'ok' : 'unknown',
     };
     this.assembler.noteStatus(deviceId, status);
+  }
+
+  /**
+   * G-B: `/neiry/compact/v1` single-string JSON from DSP (`osc.compact_gateway`).
+   * Schema `{ v:1, ts?, devices:[{id,theta,alpha,beta,gamma,c?,y?,bat?}], avg?, sync? }`.
+   */
+  private applyCompactGatewayJson(raw: string): void {
+    let data: unknown;
+    try {
+      data = JSON.parse(raw);
+    } catch {
+      console.warn('[OSC] /neiry/compact/v1: invalid JSON');
+      return;
+    }
+    if (!data || typeof data !== 'object') return;
+    const root = data as Record<string, unknown>;
+    if (root.v !== 1) return;
+    const devices = root.devices;
+    if (!Array.isArray(devices)) return;
+
+    for (const row of devices) {
+      if (!row || typeof row !== 'object') continue;
+      const r = row as Record<string, unknown>;
+      const id = typeof r.id === 'string' ? r.id.trim().toLowerCase() : '';
+      if (!id) continue;
+      for (const band of ['theta', 'alpha', 'beta', 'gamma'] as const) {
+        if (typeof r[band] === 'number') {
+          this.updateBandpower(id, band, r[band] as number);
+        }
+      }
+      const cRaw = r.c ?? r.connected;
+      const yRaw = r.y ?? r.streaming;
+      const batRaw = r.bat ?? r.battery;
+      const patch: Partial<DeviceState> = {};
+      if (typeof batRaw === 'number') {
+        patch.battery = batRaw;
+      }
+      if (
+        typeof cRaw === 'number' ||
+        typeof cRaw === 'boolean' ||
+        typeof yRaw === 'number' ||
+        typeof yRaw === 'boolean'
+      ) {
+        const c = typeof cRaw === 'number' ? cRaw > 0.5 : Boolean(cRaw);
+        const y = typeof yRaw === 'number' ? yRaw > 0.5 : Boolean(yRaw);
+        patch.connectionState = y ? 'streaming' : c ? 'connected' : 'disconnected';
+      }
+      if (Object.keys(patch).length > 0) {
+        this.updateDevice(id, patch);
+      }
+    }
+
+    const avg = root.avg ?? root.all;
+    if (avg && typeof avg === 'object') {
+      const a = avg as Record<string, unknown>;
+      for (const band of ['theta', 'alpha', 'beta', 'gamma'] as const) {
+        if (typeof a[band] === 'number') {
+          this.updateBandpower('all', band, a[band] as number);
+        }
+      }
+    }
+
+    const syncArr = root.sync;
+    if (Array.isArray(syncArr)) {
+      for (const s of syncArr) {
+        if (!s || typeof s !== 'object') continue;
+        const m = s as Record<string, unknown>;
+        const pairKey =
+          typeof m.p === 'string' ? m.p : typeof m.pair === 'string' ? m.pair : '';
+        const metric =
+          typeof m.m === 'string' ? m.m : typeof m.metric === 'string' ? m.metric : 'plv';
+        const band =
+          typeof m.b === 'string' ? m.b : typeof m.band === 'string' ? m.band : '';
+        const value = typeof m.v === 'number' ? m.v : undefined;
+        if (pairKey && band && value !== undefined) {
+          this.updateSync(pairKey, metric, band, value);
+        }
+      }
+    }
   }
 
   private resolveShortId(shortId: string): string {
