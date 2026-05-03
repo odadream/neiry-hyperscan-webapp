@@ -23,12 +23,15 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 #include "store/config/ble_store_config.h"
+#include "neiry_led.h"
 
 /* Forward declaration — not in public headers */
 extern void ble_store_config_init(void);
 
 static const char *TAG = "neiry_bridge_fw";
-static const uint8_t LED_BRIGHTNESS_SCALE_PERCENT = 25;
+/* LED rendering, brightness and patterns live in neiry_led.c (v2.0 state machine,
+ * 15 sys states + 6 flash events + rainbow on STREAMING_3).
+ * See docs/ops/esp32-led-indication.md. */
 static const uint8_t CMD_POWER_DOWN = 0x01;
 static const uint8_t CMD_GO_IDLE = 0x02;
 static const uint8_t CMD_START_SIGNAL = 0x03;
@@ -169,18 +172,11 @@ static bool any_session_connected_not_streaming(void) {
     return false;
 }
 
-static const char *KNOWN_MACS[] = {
-    "c0:33:3e:e4:e5:1c",
-    "c1:b9:9b:4e:88:70",
-    "d3:78:f1:2d:93:bd",
-};
-
-static bool is_known_mac(const char *mac) {
-    for (size_t i = 0; i < sizeof(KNOWN_MACS) / sizeof(KNOWN_MACS[0]); i++) {
-        if (strcmp(KNOWN_MACS[i], mac) == 0) return true;
-    }
-    return false;
-}
+/*
+ * MAC allowlist policy lives on the host (esp32-bridge ESP32_TARGET_MACS +
+ * orchestrator profile). Firmware is transport: it accepts any device.connect
+ * MAC sent over USB. See ADR-001-host-mac-policy.md.
+ */
 
 static void emit_serial_json(const char *fmt, ...) {
     if (serial_log_mutex != NULL) {
@@ -235,81 +231,94 @@ static void emit_diag_command(const char *command, const char *device_mac) {
     emit_serial_json("{\"type\":\"diag.command\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"command\":\"%s\",\"deviceMac\":\"%s\"}}\n", esp_timer_get_time(), command, device_mac == NULL ? "" : device_mac);
 }
 
-static void led_apply_rgb(uint8_t r, uint8_t g, uint8_t b) {
-    if (led_strip == NULL) return;
-    uint8_t rs = (uint8_t)((r * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    uint8_t gs = (uint8_t)((g * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    uint8_t bs = (uint8_t)((b * LED_BRIGHTNESS_SCALE_PERCENT) / 100);
-    (void)led_strip_set_pixel(led_strip, 0, rs, gs, bs);
-    (void)led_strip_refresh(led_strip);
-}
-
+/*
+ * LED control compatibility layer.
+ *
+ * Historically each call site invoked set_led_state(LED_*, reason) to both
+ * change visible state and emit JSONL diag.state. Now the visible state is
+ * recomputed every tick from live session counters by recompute_led_state()
+ * (LED v2.0 state machine in neiry_led.c). set_led_state() is kept as a
+ * thin facade that:
+ *   - emits diag.state (preserves JSONL contract for hosts/log parsers),
+ *   - fires the matching transient flash_event_t,
+ *   - tracks the last logical "phase" for code that compares led_state.
+ */
 static void set_led_state(led_state_t state, const char *reason) {
+    led_state_t prev = led_state;
     led_state = state;
     led_state_since_us = esp_timer_get_time();
     switch (state) {
-        case LED_WAITING: emit_diag_state("waiting", reason); break;
-        case LED_SCANNING: emit_diag_state("scanning", reason); break;
-        case LED_FOUND: emit_diag_state("found", reason); break;
-        case LED_CONNECTED: emit_diag_state("connected", reason); break;
-        case LED_STREAMING: emit_diag_state("streaming", reason); break;
-        case LED_ERROR: emit_diag_state("error", reason); break;
-        default: break;
+        case LED_WAITING:
+            emit_diag_state("waiting", reason);
+            if (reason != NULL && strcmp(reason, "disconnected") == 0) {
+                led_flash_event(FLASH_DISCONNECTED, 400);
+            }
+            break;
+        case LED_SCANNING:
+            emit_diag_state("scanning", reason);
+            break;
+        case LED_FOUND:
+            emit_diag_state("found", reason);
+            led_flash_event(FLASH_FOUND, 200);
+            break;
+        case LED_CONNECTED:
+            emit_diag_state("connected", reason);
+            if (prev != LED_CONNECTED) led_flash_event(FLASH_CONNECTED, 300);
+            break;
+        case LED_STREAMING:
+            emit_diag_state("streaming", reason);
+            if (prev != LED_STREAMING) led_flash_event(FLASH_STREAMING, 300);
+            break;
+        case LED_ERROR:
+            emit_diag_state("error", reason);
+            led_flash_event(FLASH_ERROR, 500);
+            break;
+        default:
+            break;
     }
 }
 
-static void update_led_pattern(void) {
-    uint64_t now = esp_timer_get_time();
-    uint64_t elapsed_ms = (now - led_state_since_us) / 1000;
-
-    // Aggregate state across all sessions every 500ms to avoid flicker
-    static uint64_t last_aggregate_us = 0;
-    if ((now - last_aggregate_us) > 500000ULL) {
-        last_aggregate_us = now;
-        if (any_session_streaming()) {
-            if (led_state != LED_STREAMING) set_led_state(LED_STREAMING, "aggregate-streaming");
-        } else if (any_session_connected_not_streaming()) {
-            if (led_state != LED_CONNECTED) set_led_state(LED_CONNECTED, "aggregate-connected");
-        } else if (scanning) {
-            if (led_state != LED_SCANNING && led_state != LED_FOUND) set_led_state(LED_SCANNING, "aggregate-scanning");
-        } else {
-            /* Idle on-air: return to waiting blue. Include LED_ERROR so we do not stick red after host
-             * stopped sending commands (bridge closed) while firmware had latched an error state. */
-            if (led_state != LED_WAITING) set_led_state(LED_WAITING, "aggregate-waiting");
-        }
+/*
+ * Map live session counters to LED v2.0 sys_state per
+ * docs/ops/esp32-led-indication.md (15 base states).
+ *
+ * Called every 50 ms from bridge_logic_task. Pure derivation: no host commands
+ * required, the LED reflects ground truth of sessions[].
+ */
+static void recompute_led_state(void) {
+    int connected = 0;
+    int streaming = 0;
+    for (int i = 0; i < MAX_DEVICES; i++) {
+        if (!sessions[i].active) continue;
+        if (sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) connected += 1;
+        if (sessions[i].stream_enabled) streaming += 1;
     }
 
-    switch (led_state) {
-        case LED_WAITING:
-            led_apply_rgb(0, 0, 16);
-            break;
-        case LED_SCANNING:
-            if ((elapsed_ms / 250) % 2 == 0) led_apply_rgb(24, 12, 0);
-            else led_apply_rgb(0, 0, 0);
-            break;
-        case LED_FOUND:
-            if (elapsed_ms < 900) {
-                if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 20, 20);
-                else led_apply_rgb(0, 0, 0);
-            } else {
-                set_led_state(LED_SCANNING, "resume-scan");
-            }
-            break;
-        case LED_CONNECTED:
-            led_apply_rgb(0, 24, 0);
-            break;
-        case LED_STREAMING:
-            if ((elapsed_ms / 120) % 2 == 0) led_apply_rgb(0, 40, 0);
-            else led_apply_rgb(0, 8, 0);
-            break;
-        case LED_ERROR:
-            if ((elapsed_ms / 150) % 2 == 0) led_apply_rgb(40, 0, 0);
-            else led_apply_rgb(0, 0, 0);
-            break;
-        default:
-            led_apply_rgb(0, 0, 0);
-            break;
+    sys_state_t target;
+    if (led_state == LED_ERROR) {
+        target = SYS_ERROR;
+    } else if (streaming >= 3) {
+        target = SYS_STREAMING_3;
+    } else if (streaming == 2) {
+        target = scanning ? SYS_MIXED_SCAN_2 : SYS_STREAMING_2;
+    } else if (streaming == 1) {
+        if (connected > 1) target = SYS_MIXED_CONN_1;
+        else if (scanning) target = SYS_MIXED_SCAN_1;
+        else target = SYS_STREAMING_1;
+    } else if (connected >= 3) {
+        target = SYS_CONNECTED_3;
+    } else if (connected == 2) {
+        target = SYS_CONNECTED_2;
+    } else if (connected == 1) {
+        target = SYS_CONNECTED_1;
+    } else if (scanning && has_last_scan_addr) {
+        target = SYS_FOUND;
+    } else if (scanning) {
+        target = SYS_SCANNING;
+    } else {
+        target = SYS_IDLE;
     }
+    neiry_led_set_state(target);
 }
 
 static int32_t parse_int24_le(const uint8_t *p) {
@@ -803,7 +812,7 @@ static void start_scan(void) {
 
 static void start_connect(const char *mac) {
     if (!ble_ready) { emit_error("BLE_NOT_READY", "nimble host is not synced"); return; }
-    if (!is_known_mac(mac)) { emit_error("UNKNOWN_DEVICE", "device MAC is not in known lab registry"); return; }
+    if (mac == NULL || mac[0] == '\0') { emit_error("BAD_MAC", "device.connect requires deviceMac"); return; }
     device_session_t *session = find_session_by_mac(mac);
     if (session == NULL) {
         session = alloc_session(mac);
@@ -1037,6 +1046,7 @@ static void bridge_logic_task(void *arg) {
             }
         }
 
+        recompute_led_state();
         update_led_pattern();
         if ((esp_timer_get_time() % 5000000ULL) < 100000ULL) {
             for (int i = 0; i < MAX_DEVICES; i++) {
@@ -1110,6 +1120,7 @@ void app_main(void) {
     if (led_strip_new_rmt_device(&strip_config, &rmt_config, &led_strip) != ESP_OK) {
         ESP_LOGW(TAG, "RGB LED init failed");
     } else {
+        neiry_led_init(led_strip);
         set_led_state(LED_WAITING, "boot");
     }
 
