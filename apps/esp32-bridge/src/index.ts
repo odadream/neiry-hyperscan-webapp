@@ -159,6 +159,12 @@ async function main(): Promise<void> {
             if (auto !== true) {
               manager.suppressReconnect(cmd.deviceMac);
             }
+            const stopCmd: BridgeCommand = {
+              id: createCommandId(),
+              type: 'stream.stop',
+              deviceMac: cmd.deviceMac,
+            };
+            await serial.send(stopCmd);
           }
           if (cmd.type === 'device.connect' && cmd.deviceMac) {
             manager.allowReconnect(cmd.deviceMac);

@@ -24,7 +24,7 @@ export function loadConfig(): BridgeConfig {
   const espFirmwareDir = process.env.ESP32_FIRMWARE_DIR ?? '../esp32-firmware';
   const runIdfMonitor = process.env.ESP32_RUN_IDF_MONITOR === '1';
   const controlPort = Number(process.env.ESP32_CONTROL_PORT ?? 18777);
-  const moduleId = process.env.ESP32_MODULE_ID ?? 'm1';
+  const moduleId = (process.env.ESP32_MODULE_ID ?? 'm1').trim();
 
   return {
     serialPath,

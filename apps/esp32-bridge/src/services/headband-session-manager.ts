@@ -91,7 +91,8 @@ export class HeadbandSessionManager {
       const mac = event.deviceMac;
       this.connected.delete(mac);
       this.pendingStreamStart.delete(mac);
-      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac))) {
+      const suppressed = this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac));
+      if (suppressed) {
         return [];
       }
       const attempt = (this.reconnectAttempts.get(mac) ?? 0) + 1;
