@@ -23,10 +23,30 @@ export class HeadbandSessionManager {
   private readonly pendingStreamStart = new Set<string>();
   private readonly reconnectAttempts = new Map<string, number>();
   private readonly inflightCommands = new Map<string, InflightCommand>();
+  /** MACs for which we must not auto-reconnect (explicit control-server `device.disconnect`). */
+  private readonly reconnectSuppressedMacs = new Set<string>();
   private lastPongAt = 0;
   private bridgeReady = false;
 
   constructor(private readonly options: SessionManagerOptions) {}
+
+  /** Call before sending `device.disconnect` from the control server so drops stay dropped. */
+  suppressReconnect(deviceMac: string): void {
+    const mac = HeadbandSessionManager.normMac(deviceMac);
+    if (mac.length === 0) return;
+    this.reconnectSuppressedMacs.add(mac);
+  }
+
+  /** Call before sending `device.connect` so periodic logic may attach again. */
+  allowReconnect(deviceMac: string): void {
+    const mac = HeadbandSessionManager.normMac(deviceMac);
+    if (mac.length === 0) return;
+    this.reconnectSuppressedMacs.delete(mac);
+  }
+
+  private static normMac(deviceMac: string): string {
+    return deviceMac.trim().toLowerCase();
+  }
 
   buildInitialCommands(): BridgeCommand[] {
     return [
@@ -68,11 +88,15 @@ export class HeadbandSessionManager {
     }
 
     if (event.type === 'device.disconnected' && event.deviceMac) {
-      this.connected.delete(event.deviceMac);
-      this.pendingStreamStart.delete(event.deviceMac);
-      const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
-      this.reconnectAttempts.set(event.deviceMac, attempt);
-      return [{ id: createCommandId(), type: 'device.connect', deviceMac: event.deviceMac, payload: { attempt } }];
+      const mac = event.deviceMac;
+      this.connected.delete(mac);
+      this.pendingStreamStart.delete(mac);
+      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac))) {
+        return [];
+      }
+      const attempt = (this.reconnectAttempts.get(mac) ?? 0) + 1;
+      this.reconnectAttempts.set(mac, attempt);
+      return [{ id: createCommandId(), type: 'device.connect', deviceMac: mac, payload: { attempt } }];
     }
 
     if (event.type === 'pong') {
@@ -105,6 +129,9 @@ export class HeadbandSessionManager {
       }
       if (code === 'NOT_CONNECTED' && this.connected.has(event.deviceMac)) {
         this.pendingStreamStart.add(event.deviceMac);
+        return [];
+      }
+      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(event.deviceMac))) {
         return [];
       }
       const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
@@ -159,10 +186,9 @@ export class HeadbandSessionManager {
       if (now < inflight.deadlineMs) continue;
       this.inflightCommands.delete(id);
       if (inflight.type === 'device.connect' && inflight.attempt <= 3) {
-        this.reconnectAttempts.set(
-          inflight.deviceMac ?? '',
-          (this.reconnectAttempts.get(inflight.deviceMac ?? '') ?? 0) + 1,
-        );
+        const mac = inflight.deviceMac ?? '';
+        if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac))) continue;
+        this.reconnectAttempts.set(mac, (this.reconnectAttempts.get(mac) ?? 0) + 1);
         commands.push({
           id: createCommandId(),
           type: 'device.connect',
@@ -235,6 +261,7 @@ export class HeadbandSessionManager {
     for (const mac of candidates) {
       if (commands.length >= remainingSlots) break;
       if (!usePreferredTargets && !this.discovered.has(mac)) continue;
+      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac))) continue;
       if (this.connected.has(mac)) continue;
       if (this.hasInflightConnect(mac)) continue;
       commands.push({

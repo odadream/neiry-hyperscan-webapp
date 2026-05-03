@@ -154,6 +154,15 @@ async function main(): Promise<void> {
       req.on('end', async () => {
         try {
           const cmd = JSON.parse(body) as BridgeCommand;
+          if (cmd.type === 'device.disconnect' && cmd.deviceMac) {
+            const auto = cmd.payload?.autoReconnect;
+            if (auto !== true) {
+              manager.suppressReconnect(cmd.deviceMac);
+            }
+          }
+          if (cmd.type === 'device.connect' && cmd.deviceMac) {
+            manager.allowReconnect(cmd.deviceMac);
+          }
           await serial.send(cmd);
           res.statusCode = 202;
           res.end('accepted');
