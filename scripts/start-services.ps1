@@ -4,6 +4,8 @@
 param(
     [switch]$KillStale,
     [switch]$TouchDesigner,
+    [switch]$LegacyFrameMode,
+    [int]$FrameRateHz = 30,
     [switch]$Help
 )
 
@@ -23,6 +25,10 @@ Options:
     -KillStale        Kill stale node processes and free ports before starting
     -TouchDesigner    Enable OSC splitter for TouchDesigner (port 7003)
                       Gateway listens on 7000, splitter fans out 7002 -> 7000 + 7003
+    -LegacyFrameMode  Disable G-A frame pipeline (GATEWAY_V2_FRAME_MODE=false).
+                      Use only when running pre-G-A WS clients. Dashboard
+                      requires the default (frame mode ON).
+    -FrameRateHz N    Override GATEWAY_FRAME_RATE_HZ (default 30).
     -Help             Show this help message
 
 Examples:
@@ -76,22 +82,26 @@ if ($TouchDesigner) {
     Start-Sleep 2
 }
 
+# ── Gateway env (G-A: frame mode ON by default) ────────────────────
+# Compose env-injection prefix that runs inside the cmd.exe shell of the
+# Gateway window (`set` is per-process, no leakage to other windows).
+$frameMode = if ($LegacyFrameMode) { "false" } else { "true" }
+$gatewayEnv = "set GATEWAY_V2_FRAME_MODE=$frameMode && set GATEWAY_FRAME_RATE_HZ=$FrameRateHz"
+if ($TouchDesigner) {
+    $gatewayEnv += " && set GATEWAY_OSC_PORT=7000"
+}
+
 # ── Service definitions ────────────────────────────────────────────
 $services = @(
-    @{ Name = "Gateway";  Dir = "$root\apps\gateway";  Cmd = "set NODE_OPTIONS=--max-old-space-size=4096 && npx tsx src/index.ts" },
+    @{ Name = "Gateway";  Dir = "$root\apps\gateway";  Cmd = "$gatewayEnv && set NODE_OPTIONS=--max-old-space-size=4096 && npx tsx src/index.ts" },
     @{ Name = "Dashboard"; Dir = "$root\apps\dashboard"; Cmd = "npx vite" },
     @{ Name = "CLI";      Dir = "$root\apps\cli";      Cmd = "npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999" }
 )
 
-# Set env var for Gateway if TouchDesigner mode is active
-# (Setting it in PowerShell ensures child cmd.exe processes inherit it)
-if ($TouchDesigner) {
-    $env:GATEWAY_OSC_PORT = "7000"
-}
-
 # ── Launch services in separate windows ────────────────────────────
 Write-Host "=== Neiry Service Launcher ===" -ForegroundColor Cyan
 Write-Host "Root: $root" -ForegroundColor DarkGray
+Write-Host "Frame mode: GATEWAY_V2_FRAME_MODE=$frameMode (rate=${FrameRateHz}Hz)" -ForegroundColor DarkGray
 if ($TouchDesigner) {
     Write-Host "TouchDesigner: OSC on port 7003 (via splitter on 7002)" -ForegroundColor Magenta
 }
@@ -124,9 +134,9 @@ Write-Host "`nAll services launched in separate windows." -ForegroundColor Green
 Write-Host "`n──────────────────────────────────────────────" -ForegroundColor DarkGray
 Write-Host "Per-service restart commands (if one crashes):" -ForegroundColor Yellow
 if ($TouchDesigner) {
-    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; `$env:GATEWAY_OSC_PORT='7000'; npx tsx src/index.ts" -ForegroundColor Gray
+    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; `$env:GATEWAY_OSC_PORT='7000'; `$env:GATEWAY_V2_FRAME_MODE='$frameMode'; `$env:GATEWAY_FRAME_RATE_HZ='$FrameRateHz'; npx tsx src/index.ts" -ForegroundColor Gray
 } else {
-    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; npx tsx src/index.ts" -ForegroundColor Gray
+    Write-Host "  Gateway:   cd apps\gateway  ; `$env:NODE_OPTIONS='--max-old-space-size=4096'; `$env:GATEWAY_V2_FRAME_MODE='$frameMode'; `$env:GATEWAY_FRAME_RATE_HZ='$FrameRateHz'; npx tsx src/index.ts" -ForegroundColor Gray
 }
 Write-Host "  Dashboard: cd apps\dashboard; npx vite" -ForegroundColor Gray
 Write-Host "  CLI:       cd apps\cli      ; npx tsx src/core/index.ts --auto --max-devices 3 --duration 999999" -ForegroundColor Gray
