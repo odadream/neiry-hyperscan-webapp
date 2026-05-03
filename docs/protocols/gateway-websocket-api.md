@@ -105,6 +105,53 @@ Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GAT
 
 ---
 
+### `gateway.health.v1` *(G-C, observability)*
+
+Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_MS` (default **1000 ms**, override via env). The same JSON line is appended to **`var/logs/gateway/run-<iso>.jsonl`** (controlled by `GATEWAY_HEALTH_LOG_DIR`). Set **`GATEWAY_SKIP_HEALTH=true`** to disable both the WS broadcast and the JSONL write (useful for headless gates).
+
+`gateway.health.v1` is classified as **P0** (strict FIFO, no coalescing) so observability messages are never dropped even when the P1/P2 lanes are under backpressure.
+
+```json
+{
+  "type": "gateway.health.v1",
+  "ts": 1714123456789,
+  "uptimeMs": 12345,
+  "fps":  { "target": 30, "actual": 29.13, "jitterMs": 0.61, "ticks": 549 },
+  "ws":   { "clientCount": 2, "maxBufferedBytes": 0, "queuedP1": 0, "queuedP2": 0 },
+  "qos":  { "p0Dropped": 0, "p2Dropped": 0, "p1Coalesced": 87 },
+  "devices": [
+    { "id": "fc:e3:27:df:34:61", "lastBandpowerMs": 33, "lastSyncMs": 33 }
+  ],
+  "espNodes": [
+    { "id": "m1", "healthy": true, "silenceMs": 8, "discovered": 3, "connected": 2 }
+  ],
+  "mode": "normal"
+}
+```
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `ts` | number | Epoch ms when this snapshot was assembled. |
+| `uptimeMs` | number | Time since `HealthReporter.start()`. |
+| `fps.target` | number | `GATEWAY_FRAME_RATE_HZ` (or 0 in legacy mode). |
+| `fps.actual` | number | Measured FrameClock rate over its sliding window. |
+| `fps.jitterMs` | number | Sample stddev of inter-tick gaps, ms. |
+| `fps.ticks` | number | FrameClock tick counter since process start. |
+| `ws.clientCount` | number | Currently connected WS clients. |
+| `ws.maxBufferedBytes` | number | Worst-case `bufferedAmount` across clients. |
+| `ws.queuedP1` | number | Sum of pending P1 (`td.frame.v1`) slots across clients (0 or N). |
+| `ws.queuedP2` | number | Sum of pending P2 FIFO lengths across clients. |
+| `qos.p0Dropped` | number | Cumulative P0 enqueue drops (only on full backpressure). |
+| `qos.p2Dropped` | number | Cumulative P2 oldest-message drops (capacity exceeded). |
+| `qos.p1Coalesced` | number | Cumulative P1 frames replaced before send (latest-only policy). |
+| `devices[]` | array | Per-device freshness; `lastBandpowerMs` / `lastSyncMs` are `null` until first sample. |
+| `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). |
+| `mode` | string | Heuristic only: `degraded` if `actualFps < 0.8 * target` **or** P2 drop rate > 100/interval. **No automatic Gateway behaviour change in G-C** (degraded autoresponse is G-C.5). |
+
+Full runbook: [`docs/ops/g-c-observability.md`](../ops/g-c-observability.md).
+
+---
+
 ### `device.info`
 Sent when a new device appears in the registry or when the client first connects.
 
@@ -413,6 +460,7 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
+| 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). Auto-degradation deferred to G-C.5. |
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
 | 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |

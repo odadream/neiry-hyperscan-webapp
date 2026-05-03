@@ -253,25 +253,22 @@ Dashboard must show:
 3. **OSC compact** — DSP `OSCSender._send_compact_gateway_json` + `osc.compact_gateway` / env `GATEWAY_OSC_COMPACT_MODE`; Gateway `Unifier.applyCompactGatewayJson` for `/neiry/compact/v1`.
 4. **Legacy default** — expanded OSC bundles unchanged when `compact_gateway` is false.
 
-### Phase C: Observability
+### Phase C: Observability — _done 2026-05-03_
 
-1. Define and emit `gateway.health.v1` WebSocket message:
-   ```json
-   {
-     "type": "gateway.health.v1",
-     "actualFps": 29.8,
-     "frameJitterMs": 2.1,
-     "wsClientLagMs": 4.5,
-     "dropRateP1": 0.001,
-     "mode": "normal",
-     "espNodes": [{ "id": "esp-1", "devices": 3, "silenceMs": 120 }]
-   }
-   ```
-2. Write persistent run report to `var/logs/gateway-run-<timestamp>.jsonl`:
-   - frame jitter histogram,
-   - delivery drop rates per client,
-   - uptime and recovery actions log.
-3. Dashboard consumes `gateway.health.v1` for fleet health panel.
+1. **`gateway.health.v1`** — assembled at `GATEWAY_HEALTH_INTERVAL_MS` (default 1 s) by `apps/gateway/src/health-reporter.ts` from four sources:
+   - **FrameClock** — `rateHz`, `actualFps`, `jitterMs` (sample stddev of inter-tick gaps), `ticks`.
+   - **Unifier** — `getDeviceFreshness(now)` returns per-device `lastBandpowerMs` / `lastSyncMs` (`null` until first sample).
+   - **GatewayWebSocketServer** — `getOutboundMetrics()` (clientCount / maxBufferedBytes / queuedP1 / queuedP2) + `getTransportQoSCounters()` (`p0Dropped`, `p2Dropped`, `p1Coalesced`).
+   - **SystemMonitor** — `checkESP32Fleet()` now propagates per-bridge `silenceMs`, `discovered`, `connected`, `packets` from `/health.status`.
+2. **Transport** — `gateway.health.v1` is classified as **P0** (strict FIFO, no coalescing) so observability never gets coalesced under load.
+3. **JSONL** — same payload appended to `var/logs/gateway/run-<iso>.jsonl` (override dir via `GATEWAY_HEALTH_LOG_DIR`); file closed on `SIGINT`/`SIGTERM`. No end-of-run summary in this phase — append-only stream is intentional.
+4. **Disable** — `GATEWAY_SKIP_HEALTH=true` skips both WS broadcast and JSONL writer (used by headless gates that don't need observability).
+5. **Mode flag** — `mode = 'degraded'` is heuristic only (`actualFps < 0.8 * target` **or** P2 drop rate > 100/interval). **G-C does NOT change Gateway behaviour based on it** — that is intentionally the next phase **G-C.5** (FrameClock rate switch, `sync` metric reduction, dynamic P2 cap).
+6. **Dashboard** — `WSGatewayHealthV1` type in `apps/dashboard/src/lib/protocol.ts`, `useHealthStore` zustand store, compact "Gateway Health" block in `Sidebar.tsx` (FPS / jitter, WS clients + drops, ESP32 fleet rows, `mode` badge).
+7. **Smoke / gate** — `apps/gateway/tests/smoke_gc_health.mjs` (shape + count + JSONL line count) wrapped by `scripts/g-c-health-gate.ps1`, which also runs `smoke_ga_frame.mjs` as a `td.frame.v1` regression so HealthReporter cannot silently starve the FrameClock.
+
+Runbook: [`docs/ops/g-c-observability.md`](../ops/g-c-observability.md).
+Protocol: [`docs/protocols/gateway-websocket-api.md` §`gateway.health.v1`](../protocols/gateway-websocket-api.md#gatewayhealthv1-g-c-observability).
 
 ### Phase D: Validation
 

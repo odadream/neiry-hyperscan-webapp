@@ -2,6 +2,8 @@
 
 Runbook for Gateway **frame mode**, smoke gate, and **esp32-bridge → Gateway** reconnect behavior (Phase A in [`gateway-v2-tech-design.md`](../architecture/gateway-v2-tech-design.md)).
 
+> **G-C (observability):** the `gateway.health.v1` 1 Hz snapshot, JSONL run log, and `GATEWAY_HEALTH_*` envs live in a sibling runbook — see [`g-c-observability.md`](g-c-observability.md). The G-C health gate (`scripts/g-c-health-gate.ps1`) re-uses the smoke from this runbook as a regression check, so any change here that affects `td.frame.v1` must keep the G-C gate green too.
+
 ## G-A.5 / G-B — WebSocket outbound (2026-05-03)
 
 Gateway `GatewayWebSocketServer` (`apps/gateway/src/websocket-server.ts`) no longer calls `ws.send()` synchronously from `broadcast()` for every client on the hot path.

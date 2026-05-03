@@ -149,7 +149,8 @@ flowchart TB
 | **G-A** _(done 2026-05-03)_ | `FrameClock` + `FrameAssembler`, флаг `GATEWAY_V2_FRAME_MODE`; чистый cut: при `true` на WS нет `dsp.bandpower`/`sync.matrix`; `statusDelta` — реальная дельта; `esp32-bridge → Gateway` exponential backoff + `/health.gateway`. Gate: [`scripts/g-a-frame-gate.ps1`](../../scripts/g-a-frame-gate.ps1). Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). | `td.frame.v1` доступен клиентам; smoke ≥25 Hz в gate-конфигурации |
 | **G-A.5** _(done 2026-05-03)_ | Per-client outbound queue в `GatewayWebSocketServer`: `td.frame.v1` — latest-only (один pending-слот); остальные типы — FIFO max 512 с отбрасыванием старых; soft cap `bufferedAmount` **4 MiB**/сокет (раньше до 100 MiB); drain через `setImmediate` при backpressure. | Заметное снижение лагов при burst; медленный клиент не блокирует event loop на `send()` |
 | **G-B** _(done 2026-05-03)_ | WS: `classifyWsOutboundPriority` + три очереди (P0/P1/P2), счётчики дропов, P2 cap при давлении; DSP→Gateway **compact** `/neiry/compact/v1` (`osc.compact_gateway` или `GATEWAY_OSC_COMPACT_MODE`). | Деградация предсказуема; опционально меньше UDP на loopback |
-| **G-C** | `gateway.health.v1`, логи в `var/logs/` | Dashboard / оператор видят здоровье |
+| **G-C** _(done 2026-05-03)_ | `gateway.health.v1` 1 Hz WS broadcast (P0) + JSONL append `var/logs/gateway/run-<iso>.jsonl`; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; Dashboard `Sidebar` блок Gateway Health (FPS / jitter / WS drops / ESP32 fleet). Gate: [`scripts/g-c-health-gate.ps1`](../../scripts/g-c-health-gate.ps1) (включает регрессию `smoke_ga_frame`). Runbook: [`g-c-observability.md`](../ops/g-c-observability.md). | Dashboard / оператор видят health 1 Hz; smoke в gate ≥5 сообщений + ≥5 строк JSONL; регрессия `td.frame.v1` ≥25 Hz |
+| **G-C.5** _(next)_ | Авто-деградация Gateway по health-сигналам: `FrameClock` rate switch (30 → 15 Hz при `mode=degraded` ≥ N тиков подряд), редукция `sync` метрики (3 → 1) при сильном P2 drop, динамическая P2 cap-политика; гистерезис; `gateway.health.v1.mode` становится actionable. | Под burst-нагрузкой Gateway сам понижает кадр до устойчивого; восстановление автоматическое при возврате в `normal` ≥ M тиков |
 | **G-D** | Валидация 12 устройств / пересмотр топологии | Отчёт в `var/logs/`, критерии DoD v2 |
 
 **Зависимость:** **G0** логически блокирует смысл G-A, если вход остаётся event-driven штормом.
@@ -175,10 +176,10 @@ flowchart TB
 
 ### 6.5 Дорожка O — Операции и безопасность
 
-| ID | Содержание | Критерий выхода |
-|----|------------|-----------------|
-| **O0** | Preflight: fleet health + «DSP видит N потоков» + один кадр TD | Один скрипт или чеклист в `docs/ops/` |
-| **O1** | Threat model: WS, fleet HTTP, bind localhost в зале | Короткий документ в `docs/ops/` или секция здесь + ссылка |
+| ID     | Содержание                                                     | Критерий выхода                                           |
+| ------ | -------------------------------------------------------------- | --------------------------------------------------------- |
+| **O0** | Preflight: fleet health + «DSP видит N потоков» + один кадр TD | Один скрипт или чеклист в `docs/ops/`                     |
+| **O1** | Threat model: WS, fleet HTTP, bind localhost в зале            | Короткий документ в `docs/ops/` или секция здесь + ссылка |
 
 ---
 
@@ -252,6 +253,7 @@ flowchart LR
 | 2026-05-03 | **G-A done:** `td.frame.v1` + `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; Dashboard на кадре; legacy `dsp.bandpower`/`sync.matrix` на WS отключены в frame mode; `statusDelta` — дельта, snapshot при новом WS; OSC batch hooks в Gateway; gate [`g-a-frame-gate.ps1`](../../scripts/g-a-frame-gate.ps1) + [`smoke_ga_frame.mjs`](../../apps/gateway/tests/smoke_ga_frame.mjs); bridge `GatewayClient` backoff + `/health.gateway`; опционально `GATEWAY_SKIP_LSL` / `GATEWAY_SKIP_SYSTEM_MONITOR` для smoke. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). Протокол: [`gateway-websocket-api.md`](../protocols/gateway-websocket-api.md). |
 | 2026-05-03 | **G-A.5 done:** per-client WS outbound queue (`apps/gateway/src/websocket-server.ts`): latest-only для `td.frame.v1`, FIFO 512 для прочих broadcast/sendTo, soft backpressure 75% от 4 MiB `bufferedAmount`, без terminate при переполнении буфера как раньше. |
 | 2026-05-03 | **G-B done:** WS P0/P1/P2 lanes + `getTransportQoSCounters()` + P2 pressure cap; DSP `compact_gateway` / env `GATEWAY_OSC_COMPACT_MODE` → `/neiry/compact/v1` JSON; Gateway `Unifier` разбор compact. |
+| 2026-05-03 | **G-C done (observability only):** `gateway.health.v1` 1 Hz (P0) + JSONL append `var/logs/gateway/run-<iso>.jsonl`; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; `FrameClock.getStats().jitterMs`; `Unifier.getDeviceFreshness()`; `GatewayWebSocketServer.getOutboundMetrics()`; `SystemMonitor.checkESP32Fleet()` пробрасывает `silenceMs/discovered/connected/packets`; Dashboard `Sidebar` блок Gateway Health. Gate: [`scripts/g-c-health-gate.ps1`](../../scripts/g-c-health-gate.ps1) — `smoke_gc_health.mjs` (≥5 msg + ≥5 JSONL lines) + регрессия `smoke_ga_frame.mjs` (≥25 Hz). Runbook: [`g-c-observability.md`](../ops/g-c-observability.md). Авто-деградация выделена отдельной строкой G-C.5 (next). |
 
 ---
 
