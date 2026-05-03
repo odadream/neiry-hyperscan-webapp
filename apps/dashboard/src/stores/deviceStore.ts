@@ -83,8 +83,53 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
         };
 
         for (const m of batch) {
-          if (m.type === 'sync.matrix') {
-            syncPairsUpdate = m.pairs;
+          if (m.type === 'td.frame.v1') {
+            // G-A: one snapshot replaces N×dsp.bandpower + 1×sync.matrix.
+            for (const d of m.devices) {
+              const dev = ensureDevice(d.id);
+              next.set(d.id, {
+                ...dev,
+                bandpower: {
+                  theta: d.theta,
+                  alpha: d.alpha,
+                  beta: d.beta,
+                  gamma: d.gamma,
+                },
+              });
+              deviceChanged = true;
+            }
+            for (const s of m.statusDelta) {
+              const dev = ensureDevice(s.id);
+              const patch: Partial<DeviceUIState> = {};
+              if (s.state === 'disconnected' || s.state === 'connecting' ||
+                  s.state === 'connected' || s.state === 'streaming') {
+                patch.connectionState = s.state;
+              }
+              if (s.battery !== null && s.battery !== undefined) {
+                patch.battery = s.battery;
+              }
+              if (Object.keys(patch).length > 0) {
+                next.set(s.id, { ...dev, ...patch });
+                deviceChanged = true;
+              }
+            }
+            // Reproject sync pairs to the legacy plv/wpli/coherence shape
+            // used by sync UI panels. Frame currently carries one metric
+            // (default 'plv'); other metrics fall back to {} so existing
+            // selectors stay defensive.
+            const bandKeys = m.sync.bands;
+            syncPairsUpdate = m.sync.pairs.map((p) => {
+              const obj: Record<string, number> = {};
+              for (let i = 0; i < bandKeys.length; i++) {
+                obj[bandKeys[i]] = p.v[i] ?? 0;
+              }
+              return {
+                devices: [p.a, p.b] as [string, string],
+                plv: m.sync.metric === 'plv' ? obj : {},
+                wpli: m.sync.metric === 'wpli' ? obj : {},
+                coherence: m.sync.metric === 'coherence' ? obj : {},
+              };
+            });
             continue;
           }
 
@@ -153,24 +198,6 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
 
             case 'device.impedance': {
               updateDevice(m.deviceId, { impedance: m.channels });
-              break;
-            }
-
-            case 'dsp.bandpower': {
-              const id = m.deviceId;
-              if (id === 'all') break;
-              const dev = ensureDevice(id);
-              const prev = dev.bandpower ?? { theta: 0, alpha: 0, beta: 0, gamma: 0 };
-              next.set(id, {
-                ...dev,
-                bandpower: {
-                  theta: m.theta ?? prev.theta,
-                  alpha: m.alpha ?? prev.alpha,
-                  beta: m.beta ?? prev.beta,
-                  gamma: m.gamma ?? prev.gamma,
-                },
-              });
-              deviceChanged = true;
               break;
             }
 

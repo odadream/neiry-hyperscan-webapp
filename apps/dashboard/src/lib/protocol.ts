@@ -46,6 +46,12 @@ export interface WSDeviceImpedance {
   timestamp: number;
 }
 
+/**
+ * Legacy bandpower / sync messages (gateway G0 path).
+ * Active only when GATEWAY_V2_FRAME_MODE=false on Gateway. Kept as a type
+ * for non-dashboard clients (TD legacy patch) — dashboard itself receives
+ * `td.frame.v1` and ignores these.
+ */
 export interface WSDSPBandpower {
   type: 'dsp.bandpower';
   deviceId: string;
@@ -62,6 +68,35 @@ export interface WSSyncMatrix {
     plv: Record<string, number>;
     wpli: Record<string, number>;
     coherence: Record<string, number>;
+  }[];
+}
+
+/**
+ * G-A frame snapshot. Emitted by Gateway when GATEWAY_V2_FRAME_MODE=true,
+ * at GATEWAY_FRAME_RATE_HZ (default 30 Hz).
+ *
+ *  - `devices[]`   — bandpower per device, full snapshot every frame.
+ *  - `sync.pairs[].v[]` — bands order matches `sync.bands[]`.
+ *  - `statusDelta[]`    — only devices whose state/battery/quality changed
+ *                         since the previous tick (the first frame after
+ *                         a client connects is a full snapshot).
+ */
+export interface WSTdFrameV1 {
+  type: 'td.frame.v1';
+  frameId: number;
+  ts: number;
+  fpsTarget: number;
+  devices: { id: string; theta: number; alpha: number; beta: number; gamma: number }[];
+  sync: {
+    metric: string;
+    bands: string[];
+    pairs: { a: string; b: string; v: number[] }[];
+  };
+  statusDelta: {
+    id: string;
+    state: string;
+    battery: number | null;
+    quality: string;
   }[];
 }
 
@@ -94,8 +129,7 @@ export type WSMessage =
   | WSDeviceStats
   | WSDeviceBattery
   | WSDeviceImpedance
-  | WSDSPBandpower
-  | WSSyncMatrix
+  | WSTdFrameV1
   | WSSystemStatus
   | WSCommandAck;
 
