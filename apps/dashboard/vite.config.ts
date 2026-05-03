@@ -18,6 +18,7 @@ export default defineConfig({
           'vendor-react': ['react', 'react-dom'],
           'vendor-ui': ['@radix-ui/react-slot', 'class-variance-authority', 'clsx', 'tailwind-merge'],
           'vendor-icons': ['lucide-react'],
+          'vendor-cytoscape': ['cytoscape', 'react-cytoscapejs'],
         },
       },
     },
