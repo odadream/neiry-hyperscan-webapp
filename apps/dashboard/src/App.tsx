@@ -1,23 +1,32 @@
 import { useState, useCallback } from 'react';
 import { Toaster } from 'sonner';
 import { AppShell } from '@/components/layout/AppShell';
+import { TopBar } from '@/components/layout/TopBar';
+import { Sidebar } from '@/components/layout/Sidebar';
+import { GlobalControlsBar } from '@/components/controls/GlobalControlsBar';
+import DeviceCard from '@/components/device/DeviceCard';
 import DevicePanel from '@/components/device/DevicePanel';
+import { SystemStatusPanel } from '@/components/system/SystemStatusPanel';
+import { SyncGraphPlaceholder } from '@/components/charts/SyncGraphPlaceholder';
 import { SyncHeatmap } from '@/components/charts/SyncHeatmap';
 import { BandpowerBars } from '@/components/charts/BandpowerBars';
 import { ImpedanceModal } from '@/components/impedance/ImpedanceModal';
+import { Sheet, SheetContent } from '@/components/ui/sheet';
+import { Badge } from '@/components/ui/badge';
+import { Activity, Bluetooth } from 'lucide-react';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useGateway } from '@/hooks/useGateway';
 import { FEATURES } from '@/lib/features';
+import { DEVICE_REGISTRY } from '@/lib/deviceRegistry';
 import type { DeviceUIState } from '@/lib/protocol';
-import { Badge } from '@/components/ui/badge';
-import { Bluetooth, Activity } from 'lucide-react';
 
 export default function App() {
-  const deviceIds = useDeviceStore((s) => s.deviceIds);
   const { connected, send } = useGateway();
+  const deviceIds = useDeviceStore((s) => s.deviceIds);
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
   const [impedanceOpen, setImpedanceOpen] = useState(false);
+  const [drawerOpen, setDrawerOpen] = useState(false);
 
   const handleCheckImpedance = useCallback((deviceId: string) => {
     const dev = useDeviceStore.getState().getDevice(deviceId);
@@ -26,20 +35,97 @@ export default function App() {
     setImpedanceOpen(true);
   }, []);
 
+  const handleCalibrate = useCallback(
+    (deviceId: string) => {
+      send({
+        type: 'command',
+        scope: 'calibration',
+        action: 'start',
+        deviceId,
+        id: `cal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      });
+    },
+    [send],
+  );
+
+  const handleRebootRequested = useCallback(() => {
+    if (!FEATURES.systemReboot) return;
+    send({
+      type: 'command',
+      scope: 'system',
+      action: 'reboot',
+      id: `reboot-${Date.now()}`,
+    });
+  }, [send]);
+
+  if (FEATURES.dashboardV3) {
+    return (
+      <AppShell>
+        <TopBar
+          connected={connected}
+          onOpenSidebar={() => setDrawerOpen(true)}
+          onRebootRequested={handleRebootRequested}
+        />
+        {FEATURES.globalControls && <GlobalControlsBar send={send} connected={connected} />}
+
+        <main className="p-3 space-y-3">
+          {/* 12-card device grid driven by the static registry. */}
+          <div className="grid gap-2 grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            {DEVICE_REGISTRY.map((entry) => (
+              <DeviceCard
+                key={entry.slot}
+                entry={entry}
+                send={send}
+                onCheckImpedance={handleCheckImpedance}
+                onCalibrate={handleCalibrate}
+              />
+            ))}
+          </div>
+
+          <div className="grid gap-2 grid-cols-1 lg:grid-cols-3">
+            <div className="lg:col-span-2 min-h-[260px]">
+              {FEATURES.syncGraphV3 ? <SyncGraphPlaceholder /> : <SyncHeatmap metric="plv" band="alpha" />}
+            </div>
+            <div className="min-h-[260px]">
+              <SystemStatusPanel connected={connected} />
+            </div>
+          </div>
+        </main>
+
+        <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+          <SheetContent side="left" className="w-[320px] p-0 bg-slate-50">
+            <Sidebar connected={connected} />
+          </SheetContent>
+        </Sheet>
+
+        {FEATURES.impedanceUI && (
+          <ImpedanceModal
+            device={impedanceDevice}
+            open={impedanceOpen}
+            onOpenChange={setImpedanceOpen}
+          />
+        )}
+        <Toaster position="bottom-right" richColors />
+      </AppShell>
+    );
+  }
+
+  // ---- Legacy v2 layout (kept until FEATURES.dashboardV3 is flipped on). ----
   return (
     <AppShell>
-      {/* Top Bar */}
       <div className="flex items-center justify-between mb-4">
         <div className="flex items-center gap-3">
           <h1 className="text-lg font-bold text-slate-900">Neiry Hyperscan Dashboard</h1>
-          <Badge variant={connected ? 'default' : 'destructive'} className={`text-[10px] h-5 gap-1 ${connected ? 'bg-blue-600' : ''}`}>
+          <Badge
+            variant={connected ? 'default' : 'destructive'}
+            className={`text-[10px] h-5 gap-1 ${connected ? 'bg-blue-600' : ''}`}
+          >
             {connected ? <Bluetooth className="w-3 h-3" /> : <Activity className="w-3 h-3" />}
             {connected ? 'Gateway Online' : 'Gateway Offline'}
           </Badge>
         </div>
       </div>
 
-      {/* Device Grid */}
       {deviceIds.length === 0 ? (
         <div className="flex items-center justify-center h-96">
           <div className="text-center">
@@ -54,12 +140,17 @@ export default function App() {
         </div>
       ) : (
         <>
-          <div className={`grid gap-4 mb-4 ${
-            deviceIds.length === 1 ? 'grid-cols-1' :
-            deviceIds.length === 2 ? 'grid-cols-1 lg:grid-cols-2' :
-            deviceIds.length === 3 ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3' :
-            'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
-          }`}>
+          <div
+            className={`grid gap-4 mb-4 ${
+              deviceIds.length === 1
+                ? 'grid-cols-1'
+                : deviceIds.length === 2
+                  ? 'grid-cols-1 lg:grid-cols-2'
+                  : deviceIds.length === 3
+                    ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3'
+                    : 'grid-cols-1 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4'
+            }`}
+          >
             {deviceIds.map((id) => (
               <DevicePanel
                 key={id}
@@ -70,7 +161,6 @@ export default function App() {
             ))}
           </div>
 
-          {/* Bottom Row: Sync + Bandpower */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <SyncHeatmap metric="plv" band="alpha" />
             <BandpowerBars />
