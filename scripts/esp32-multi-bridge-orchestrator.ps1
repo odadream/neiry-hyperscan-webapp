@@ -232,6 +232,14 @@ if (-not $listener) {
 Write-Host "[ORCHESTRATOR] Fleet control server listening on http://127.0.0.1:$FleetPort"
 Write-Host "  Endpoints: /health, /shutdown, /modules"
 
+function Test-ShutdownUnreachable([System.Management.Automation.ErrorRecord]$err) {
+    $msg = @($err.Exception.Message)
+    if ($err.Exception.InnerException) { $msg += $err.Exception.InnerException.Message }
+    $flat = ($msg -join ' ')
+    # Windows RU: "конечный компьютер отверг запрос на подключение" — module control HTTP already down.
+    return [bool]($flat -match 'отверг|refused|actively refused|No connection could be made|тайм-аут|timed out|Could not connect')
+}
+
 function Get-FleetHealth {
     $modHealth = @()
     foreach ($bp in $bridgeProcesses) {
@@ -262,13 +270,33 @@ function Get-FleetHealth {
 # ---------------------------------------------------------------------------
 # Request handler loop
 # ---------------------------------------------------------------------------
-$shutdownRequested = $false
+# Use script: scope so assignments inside $handleRequest update the main loop.
+$script:ShutdownRequested = $false
+$script:FleetShutdownDispatched = $false
+
+function Invoke-ModuleShutdownGraceful {
+    foreach ($bp in $bridgeProcesses) {
+        try {
+            Invoke-RestMethod -Uri "http://127.0.0.1:$($bp.ControlPort)/shutdown" -Method POST -TimeoutSec 5 | Out-Null
+            Write-Host "  -> $($bp.Id) shutdown accepted"
+        } catch {
+            if (Test-ShutdownUnreachable $_) {
+                Write-Host "  -> $($bp.Id) control port already closed (module stopped)" -ForegroundColor DarkGray
+            } else {
+                Write-Warning "  -> $($bp.Id) shutdown failed: $_"
+                if (-not $bp.Process.HasExited) { $bp.Process.Kill() }
+            }
+        }
+    }
+}
+
 $handleRequest = {
     param($ctx)
     $req = $ctx.Request
     $res = $ctx.Response
     $path = $req.Url.LocalPath
     $method = $req.HttpMethod
+    $body = '{}'
 
     try {
         switch ($path) {
@@ -283,20 +311,17 @@ $handleRequest = {
             }
             '/shutdown' {
                 if ($method -eq 'POST') {
-                    Write-Host "[ORCHESTRATOR] Fleet shutdown requested. Stopping all modules..."
-                    foreach ($bp in $bridgeProcesses) {
-                        try {
-                            Invoke-RestMethod -Uri "http://127.0.0.1:$($bp.ControlPort)/shutdown" -Method POST -TimeoutSec 5 | Out-Null
-                            Write-Host "  -> $($bp.Id) shutdown accepted"
-                        } catch {
-                            Write-Warning "  -> $($bp.Id) shutdown failed: $_"
-                            # Force kill if graceful fails
-                            if (-not $bp.Process.HasExited) { $bp.Process.Kill() }
-                        }
+                    if ($script:FleetShutdownDispatched) {
+                        $body = '{"ok":true,"status":"already_shutting_down"}'
+                        $res.StatusCode = 200
+                    } else {
+                        $script:FleetShutdownDispatched = $true
+                        Write-Host "[ORCHESTRATOR] Fleet shutdown requested. Stopping all modules..."
+                        Invoke-ModuleShutdownGraceful
+                        $script:ShutdownRequested = $true
+                        $body = '{"ok":true,"status":"shutting_down"}'
+                        $res.StatusCode = 202
                     }
-                    $shutdownRequested = $true
-                    $body = '{"ok":true,"status":"shutting_down"}'
-                    $res.StatusCode = 202
                 } else {
                     $body = '{"error":"POST required"}'
                     $res.StatusCode = 405
@@ -325,28 +350,32 @@ $handleRequest = {
 $startTime = Get-Date
 Write-Host "[ORCHESTRATOR] Running. Press Ctrl+C to stop or POST to /shutdown."
 
-while (-not $shutdownRequested) {
+while (-not $script:ShutdownRequested) {
     # Auto-shutdown in test mode
     if ($Duration -gt 0 -and ((Get-Date) - $startTime).TotalSeconds -ge $Duration) {
         Write-Host "[ORCHESTRATOR] Duration limit ($Duration s) reached. Shutting down..."
-        & $handleRequest -ctx ([System.Net.HttpListenerContext]::new()) # dummy for shutdown logic
-        # Actually just call shutdown directly
-        foreach ($bp in $bridgeProcesses) {
-            try { Invoke-RestMethod -Uri "http://127.0.0.1:$($bp.ControlPort)/shutdown" -Method POST -TimeoutSec 5 | Out-Null } catch {}
+        if (-not $script:FleetShutdownDispatched) {
+            $script:FleetShutdownDispatched = $true
+            Invoke-ModuleShutdownGraceful
         }
-        $shutdownRequested = $true
+        $script:ShutdownRequested = $true
         break
     }
 
     $task = $listener.GetContextAsync()
-    while (-not $task.IsCompleted -and -not $shutdownRequested) {
+    while (-not $task.IsCompleted -and -not $script:ShutdownRequested) {
         if ($Duration -gt 0 -and ((Get-Date) - $startTime).TotalSeconds -ge $Duration) {
-            $shutdownRequested = $true
+            Write-Host "[ORCHESTRATOR] Duration limit ($Duration s) reached. Shutting down..."
+            if (-not $script:FleetShutdownDispatched) {
+                $script:FleetShutdownDispatched = $true
+                Invoke-ModuleShutdownGraceful
+            }
+            $script:ShutdownRequested = $true
             break
         }
         Start-Sleep -Milliseconds 100
     }
-    if ($task.IsCompleted -and -not $shutdownRequested) {
+    if ($task.IsCompleted -and -not $script:ShutdownRequested) {
         & $handleRequest -ctx $task.Result
     }
 }
