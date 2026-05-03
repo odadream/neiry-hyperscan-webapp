@@ -174,6 +174,7 @@ class DSPEngine:
             gateway_port=config.osc.gateway_port,
             device_id_mode=config.osc.device_id_mode,
             bundle_mode=config.osc.bundle_mode,
+            compact_gateway=config.osc.compact_gateway,
         )
         # G0: frame tick for Gateway-bound OSC bundles. Default 30 Hz.
         self.frame_interval_sec = 1.0 / max(1.0, float(config.osc.frame_rate_hz))
@@ -404,6 +405,12 @@ def main():
     """Entry point."""
     config_path = os.environ.get("DSP_CONFIG", "apps/dsp-engine/config.json")
     config = load_config(config_path)
+
+    # G-B: optional env forces compact Gateway OSC (same name as Gateway docs).
+    compact_env = os.environ.get("GATEWAY_OSC_COMPACT_MODE", "").strip().lower()
+    if compact_env in ("1", "true", "yes", "on"):
+        config.osc.compact_gateway = True
+        print("[Main] G-B: GATEWAY_OSC_COMPACT_MODE — DSP will send /neiry/compact/v1 to Gateway.")
 
     engine = DSPEngine(config)
     engine.init_devices()

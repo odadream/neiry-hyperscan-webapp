@@ -11,6 +11,8 @@ Two output channels with different policies:
   tick. When ``bundle_mode=False`` Gateway receives the same per-message
   stream as TD (debug / legacy fallback).
 """
+import json
+import time
 from typing import Dict, Iterable, List, Optional, Tuple
 
 from pythonosc import osc_bundle_builder, osc_message_builder, udp_client
@@ -33,6 +35,7 @@ class OSCSender:
         gateway_port: int = 7000,
         device_id_mode: str = "label",
         bundle_mode: bool = True,
+        compact_gateway: bool = False,
     ):
         self.td_client = udp_client.SimpleUDPClient(td_host, td_port)
         # SimpleUDPClient is kept for legacy / bundle_mode=False path.
@@ -41,6 +44,7 @@ class OSCSender:
         self.gateway_udp = udp_client.UDPClient(gateway_host, gateway_port)
         self.device_id_mode = device_id_mode
         self.bundle_mode = bundle_mode
+        self.compact_gateway = compact_gateway
 
     def _make_device_id(self, label: str, serial: str, mac: str) -> str:
         """Generate device ID for OSC path."""
@@ -172,6 +176,11 @@ class OSCSender:
             # In legacy mode the per-message senders above already wrote to Gateway.
             return 0
 
+        if self.compact_gateway:
+            return self._send_compact_gateway_json(
+                device_frames, sync_pairs, average_bandpower
+            )
+
         # Build a flat list of (address, value) pairs first; emit them across
         # one or more bundles so each bundle stays under MAX_BUNDLE_BYTES.
         items: List[Tuple[str, object]] = []
@@ -227,6 +236,62 @@ class OSCSender:
             return 0
 
         return self._send_items_as_bundles(items)
+
+    def _send_compact_gateway_json(
+        self,
+        device_frames: Iterable[dict],
+        sync_pairs: Optional[Iterable[dict]] = None,
+        average_bandpower: Optional[Dict[str, float]] = None,
+    ) -> int:
+        """G-B: one OSC string message with JSON snapshot for Gateway (low packet size)."""
+        rows: List[dict] = []
+        for entry in device_frames:
+            mac = (entry.get("mac") or "").strip().lower()
+            if not mac:
+                continue
+            bp = entry.get("bandpower") or {}
+            st = entry.get("status") or {}
+            row: Dict[str, object] = {
+                "id": mac,
+                "theta": float(bp.get("theta", 0) or 0),
+                "alpha": float(bp.get("alpha", 0) or 0),
+                "beta": float(bp.get("beta", 0) or 0),
+                "gamma": float(bp.get("gamma", 0) or 0),
+                "c": 1.0 if st.get("connected") else 0.0,
+                "y": 1.0 if st.get("streaming") else 0.0,
+            }
+            battery = st.get("battery")
+            if battery is not None:
+                row["bat"] = float(battery)
+            rows.append(row)
+
+        payload: Dict[str, object] = {
+            "v": 1,
+            "ts": int(time.time() * 1000),
+            "devices": rows,
+        }
+
+        if average_bandpower:
+            payload["avg"] = {k: float(v) for k, v in average_bandpower.items()}
+
+        if sync_pairs:
+            sync_out: List[dict] = []
+            for sp in sync_pairs:
+                pair = sp.get("pair") or sp.get("pair_key")
+                metric = sp.get("metric")
+                band = sp.get("band")
+                value = sp.get("value")
+                if pair is None or metric is None or band is None or value is None:
+                    continue
+                sync_out.append(
+                    {"p": str(pair), "m": str(metric), "b": str(band), "v": float(value)}
+                )
+            if sync_out:
+                payload["sync"] = sync_out
+
+        blob = json.dumps(payload, separators=(",", ":"))
+        self.gateway_client.send_message("/neiry/compact/v1", blob)
+        return 1
 
     def _send_items_as_bundles(self, items: Iterable[Tuple[str, object]]) -> int:
         """Pack ``(address, value)`` pairs into one or more MTU-sized bundles."""

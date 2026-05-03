@@ -60,6 +60,8 @@ class OSCConfig:
     # When False, Gateway also receives per-message (debug/legacy fallback).
     frame_rate_hz: float = 30.0
     bundle_mode: bool = True
+    # G-B: send one `/neiry/compact/v1` JSON string per tick instead of many OSC messages.
+    compact_gateway: bool = False
 
 
 @dataclass

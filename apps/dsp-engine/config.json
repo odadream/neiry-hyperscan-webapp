@@ -99,7 +99,8 @@
     "gateway_port": 7000,
     "device_id_mode": "label",
     "frame_rate_hz": 30,
-    "bundle_mode": true
+    "bundle_mode": true,
+    "compact_gateway": false
   },
   "recorder": {
     "enabled": true,
