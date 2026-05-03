@@ -2,6 +2,8 @@
 
 **Назначение:** дорожка **E1** из [planned-architecture-master.md](../architecture/planned-architecture-master.md) — N процессов `esp32-bridge`, разные COM/TCP, префиксы LSL через `ESP32_MODULE_ID`, агрегированный **fleet HTTP** для health.
 
+> **Лабораторные метки `E1/E2/E3`** на корпусах ESP теперь привязаны к EFUSE MAC через [esp32-edge-registry](esp32-edge-registry.md). Перед оркестратором запускайте [`scripts/resolve-esp32-modules.ps1`](../../scripts/resolve-esp32-modules.ps1) (или `preflight-edge.ps1` без `-NoAutoResolve`) — он сам соберёт `var/temp/esp32-modules.json` с актуальной парой `id ↔ COM`.
+
 ## Предусловия
 
 - По одному **свободному** COM (или TCP-relay) на модуль; перед запуском при необходимости `com-port-guard.ps1` по каждому порту (или `scripts/preflight-edge.ps1` — он сам пройдёт по профилю).
@@ -15,7 +17,13 @@
 
 ## Профиль модулей
 
-Скопируй пример и поправь COM/relay под стенд:
+Лучший способ — сгенерировать профиль из реестра:
+
+```powershell
+pwsh -NoProfile -File .\scripts\resolve-esp32-modules.ps1
+```
+
+Альтернатива — вручную скопировать пример и поправить COM:
 
 ```powershell
 Copy-Item .\docs\ops\examples\esp32-modules-2x.example.json .\var\temp\esp32-modules.json
@@ -26,12 +34,27 @@ Copy-Item .\docs\ops\examples\esp32-modules-2x.example.json .\var\temp\esp32-mod
 
 | Поле | Смысл |
 |------|--------|
-| `id` | `ESP32_MODULE_ID` → префикс LSL `Neiry-<id>-…` |
+| `id` | `ESP32_MODULE_ID` → префикс LSL `Neiry-<id>-…`. Канон — лабораторная метка `E1`/`E2`/`E3` из реестра. |
 | `serial` | `COMn` или опущено если только TCP |
 | `relayPort` | Если задан и `serial` — COM, оркестратор поднимает `serial-relay.py` и bridge открывает `tcp:127.0.0.1:<relayPort>` |
 | `controlPort` | HTTP control bridge (по умолчанию 18777, 18778, …) |
 | `maxDevices` | Обычно 3 |
 | `gatewayUrl` | WebSocket Gateway (опционально) |
+| `baseMac` | (резолвер пишет автоматически) EFUSE MAC платы — для трассировки и cross-check с прошивкой |
+
+## Быстрый прогон E1+E2 «с нуля» (автоматизация)
+
+Один скрипт: сборка моста → профиль только **E1 и E2** → preflight → оркестратор → проверка **fleet /health** (LSL по умолчанию не гоняется; с гарнитурами добавьте `-RequireLsl`):
+
+```powershell
+pwsh -NoProfile -File .\scripts\run-e1e2-edge-from-zero.ps1
+```
+
+С LSL-валидацией (нужны реальные потоки `Neiry-E*`):
+
+```powershell
+pwsh -NoProfile -File .\scripts\run-e1e2-edge-from-zero.ps1 -RequireLsl -MinLslStreams 4
+```
 
 ## Запуск оркестратора
 
@@ -66,11 +89,11 @@ pwsh -NoProfile -File .\scripts\e1-multi-bridge-gate.ps1 -MinLslStreams 6 -Durat
 
 ## LSL: сколько потоков ждать
 
-Два модуля × до три слота = до **6** потоков `Neiry-m*`. После стабилизации всех линков:
+Два модуля × до три слота = до **6** потоков `Neiry-E*`. После стабилизации всех линков:
 
 ```powershell
 cd apps\cli\src\tools\validation
-python validate-esp32-lsl.py --duration 30 --min-streams 6 --name-pattern "Neiry-m"
+python validate-esp32-lsl.py --duration 30 --min-streams 6 --name-pattern "Neiry-E"
 ```
 
 Если модулей другое число: `--min-streams` = `3 × число_модулей` (или меньше, если слотов меньше).

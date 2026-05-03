@@ -48,7 +48,7 @@ pwsh -NoProfile -File .\scripts\fleet-observe.ps1 -DurationSec 120
 Каждые 2 секунды печатает строку вида:
 
 ```
-03:21:14 ok=True [m1 c=2 pps=510 sil=8] [m2 c=1 pps=250 sil=12] [m3 c=1 pps=240 sil=15]
+03:21:14 ok=True [E1 c=2 pps=510 sil=8] [E2 c=1 pps=250 sil=12] [E3 c=1 pps=240 sil=15]
 ```
 
 По завершении — таблица per-module: `Samples / UptimePct / AvgPps / MaxPps / MaxSilenceMs`.
@@ -56,7 +56,7 @@ pwsh -NoProfile -File .\scripts\fleet-observe.ps1 -DurationSec 120
 Окно 2 — LSL gate (опционально, чтобы зафиксировать прохождение):
 
 ```powershell
-pwsh -NoProfile -File .\scripts\e1-multi-bridge-gate.ps1 -MinLslStreams <N> -Duration 30 -NamePattern "Neiry-m"
+pwsh -NoProfile -File .\scripts\e1-multi-bridge-gate.ps1 -MinLslStreams <N> -Duration 30 -NamePattern "Neiry-E"
 ```
 
 `<N>` — фактическое число гарнитур, разнесённых по модулям в текущем профиле.
@@ -101,8 +101,8 @@ Get-Process python -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAct
   "url": "http://127.0.0.1:18889",
   "ok": true,
   "modules": [
-    {"id":"m1","port":18777,"healthy":true,"discovered":4,"connected":2,"packets":12871,"pps":510,"silenceMs":8},
-    {"id":"m2","port":18778,"healthy":true,"discovered":2,"connected":1,"packets":3531,"pps":250,"silenceMs":12}
+    {"id":"E1","port":18777,"healthy":true,"discovered":4,"connected":2,"packets":12871,"pps":510,"silenceMs":8},
+    {"id":"E2","port":18778,"healthy":true,"discovered":2,"connected":1,"packets":3531,"pps":250,"silenceMs":12}
   ]
 }
 ```

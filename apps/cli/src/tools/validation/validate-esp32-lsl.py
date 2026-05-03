@@ -10,7 +10,7 @@ Captures ALL LSL streams from ESP32 bridge(s) and validates each:
 
 Usage:
     python validate-esp32-lsl.py --duration 30
-    python validate-esp32-lsl.py --duration 30 --name-pattern "Neiry-m1-*"
+    python validate-esp32-lsl.py --duration 30 --name-pattern "Neiry-E1-*"
     python validate-esp32-lsl.py --duration 30 --min-streams 3   # E0 gate (1 ESP x 3)
 """
 
@@ -191,7 +191,7 @@ def validate_all_streams(
 def main():
     parser = argparse.ArgumentParser(description="Validate ESP32 Bridge LSL streams (multi-stream)")
     parser.add_argument("--duration", type=int, default=30, help="Capture duration in seconds")
-    parser.add_argument("--name-pattern", type=str, default=None, help="Filter streams by name pattern (e.g. 'Neiry-m1-*')")
+    parser.add_argument("--name-pattern", type=str, default=None, help="Filter streams by name pattern (e.g. 'Neiry-E1-*')")
     parser.add_argument(
         "--min-streams",
         type=int,

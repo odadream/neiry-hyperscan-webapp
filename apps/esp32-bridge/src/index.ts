@@ -1,6 +1,7 @@
 import { loadConfig } from './config.js';
+import { loadEdgeRegistry, lookupEdge, type EdgeRegistry } from './edge-registry.js';
 import { Logger } from './logger.js';
-import type { BridgeEvent, BridgeCommand } from './protocol.js';
+import type { BridgeEvent, BridgeCommand, BridgeReadyPayload } from './protocol.js';
 import { createCommandId } from './utils/ids.js';
 import { AutoRunner } from './services/auto-runner.js';
 import { DiagnosticsReporter } from './services/diagnostics-reporter.js';
@@ -22,10 +23,35 @@ const EEG_SAMPLE_RATE = 250;
 // TODO: clarify exact SDK unit with Neiry documentation.
 const UV_SCALE = 2.53e-6;
 
+/** Latest identity reported by firmware via `bridge.ready` (refreshed on each ready event). */
+interface EdgeIdentity {
+  efuseMac: string | null;
+  bleMac: string | null;
+  registryLabel: string | null;
+  mismatch: boolean;
+}
+const edgeIdentity: EdgeIdentity = {
+  efuseMac: null,
+  bleMac: null,
+  registryLabel: null,
+  mismatch: false,
+};
+
 async function main(): Promise<void> {
   const config = loadConfig();
   const logger = new Logger('esp32-bridge');
   const monitor = new HealthMonitor();
+  const edgeRegistry = await loadEdgeRegistry();
+  if (edgeRegistry) {
+    logger.info('edge-registry-loaded', {
+      path: edgeRegistry.sourcePath,
+      entries: edgeRegistry.entries.length,
+    });
+  } else {
+    logger.warn('edge-registry-missing', {
+      hint: 'docs/devices/esp32-edge-registry.json not found; ESP32_MODULE_ID will be trusted as-is.',
+    });
+  }
   const targetMacs = (process.env.ESP32_TARGET_MACS ?? '')
     .split(',')
     .map((x) => x.trim().toLowerCase())
@@ -57,7 +83,18 @@ async function main(): Promise<void> {
   gateway?.connect();
 
   serial.on('event', (event) => {
-    handleEvent(event, manager, monitor, gateway, serial, logger, reporter, lslExporter, config.moduleId).catch((error: unknown) => {
+    handleEvent(
+      event,
+      manager,
+      monitor,
+      gateway,
+      serial,
+      logger,
+      reporter,
+      lslExporter,
+      config.moduleId,
+      edgeRegistry,
+    ).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       logger.error('event handler failed', { message });
     });
@@ -145,7 +182,19 @@ async function main(): Promise<void> {
       const health = monitor.getStats();
       res.statusCode = 200;
       res.setHeader('content-type', 'application/json');
-      res.end(JSON.stringify({ ok: true, status: { ...status, ...health } }));
+      res.end(
+        JSON.stringify({
+          ok: true,
+          moduleId: config.moduleId,
+          edge: {
+            efuseMac: edgeIdentity.efuseMac,
+            bleMac: edgeIdentity.bleMac,
+            registryLabel: edgeIdentity.registryLabel,
+            mismatch: edgeIdentity.mismatch,
+          },
+          status: { ...status, ...health },
+        }),
+      );
       return;
     }
     if (req.method === 'POST' && req.url === '/command') {
@@ -242,11 +291,52 @@ async function handleEvent(
   reporter: DiagnosticsReporter,
   lslExporter: LSLExporter,
   moduleId: string,
+  edgeRegistry: EdgeRegistry | null,
 ): Promise<void> {
   gateway?.sendEvent(event);
   await reporter.onEvent(event);
   if (event.type === 'bridge.ready') {
-    logger.info('Bridge ready');
+    const payload = (event.payload ?? {}) as BridgeReadyPayload;
+    edgeIdentity.efuseMac = payload.efuseMac?.toLowerCase() || null;
+    edgeIdentity.bleMac = payload.bleMac?.toLowerCase() || null;
+    edgeIdentity.registryLabel = null;
+    edgeIdentity.mismatch = false;
+    if (edgeRegistry && (edgeIdentity.efuseMac || edgeIdentity.bleMac)) {
+      const entry =
+        lookupEdge(edgeRegistry, edgeIdentity.efuseMac ?? undefined) ??
+        lookupEdge(edgeRegistry, edgeIdentity.bleMac ?? undefined);
+      if (entry) {
+        edgeIdentity.registryLabel = entry.label;
+        if (entry.label !== moduleId) {
+          edgeIdentity.mismatch = true;
+          logger.warn('edge-registry-mismatch', {
+            moduleId,
+            registryLabel: entry.label,
+            efuseMac: edgeIdentity.efuseMac,
+            bleMac: edgeIdentity.bleMac,
+            hint: 'USB cable likely swapped; rerun resolve-esp32-modules.ps1 or correct ESP32_MODULE_ID.',
+          });
+        } else {
+          logger.info('edge-registry-match', {
+            moduleId,
+            efuseMac: edgeIdentity.efuseMac,
+            bleMac: edgeIdentity.bleMac,
+          });
+        }
+      } else {
+        logger.warn('edge-registry-unknown-mac', {
+          moduleId,
+          efuseMac: edgeIdentity.efuseMac,
+          bleMac: edgeIdentity.bleMac,
+          hint: 'Add this MAC to docs/devices/esp32-edge-registry.json.',
+        });
+      }
+    }
+    logger.info('Bridge ready', {
+      efuseMac: edgeIdentity.efuseMac,
+      bleMac: edgeIdentity.bleMac,
+      registryLabel: edgeIdentity.registryLabel,
+    });
     await serial.send({ id: createCommandId(), type: 'config.binary', payload: { enabled: true } });
     logger.info('Binary stream mode enabled');
   }

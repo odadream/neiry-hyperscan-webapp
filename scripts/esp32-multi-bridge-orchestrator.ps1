@@ -9,7 +9,7 @@
     - A fleet HTTP control server for aggregated health/shutdown
 
     Each module gets its own:
-    - ESP32_MODULE_ID (m1, m2, ...)
+    - ESP32_MODULE_ID (E1, E2, ... — lab labels from docs/devices/esp32-edge-registry.json)
     - ESP32_SERIAL_PATH (COM4, COM5, ... or tcp:127.0.0.1:5555)
     - ESP32_CONTROL_PORT (18777, 18778, ...)
     - ESP32_MAX_DEVICES (default 3)
@@ -27,11 +27,16 @@
     Aggregated fleet HTTP listen port (default 18888 — same as Gateway SystemMonitor).
 
 .EXAMPLE
-    # Create profile and run
+    # Generate the profile from the MAC registry (preferred):
+    pwsh -NoProfile -File .\scripts\resolve-esp32-modules.ps1
+    pwsh -NoProfile -File .\scripts\esp32-multi-bridge-orchestrator.ps1
+
+.EXAMPLE
+    # Or hand-write the profile (label = lab E*):
     @'
     [
-      {"id":"m1","serial":"COM4","relayPort":5555,"controlPort":18777,"maxDevices":3},
-      {"id":"m2","serial":"COM5","relayPort":5556,"controlPort":18778,"maxDevices":3}
+      {"id":"E1","serial":"COM4","relayPort":5555,"controlPort":18777,"maxDevices":3},
+      {"id":"E2","serial":"COM5","relayPort":5556,"controlPort":18778,"maxDevices":3}
     ]
     '@ | Set-Content .\var\temp\esp32-modules.json
 

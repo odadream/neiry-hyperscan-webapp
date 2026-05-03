@@ -5,6 +5,7 @@
 #include <stdarg.h>
 
 #include "esp_log.h"
+#include "esp_mac.h"
 #include "esp_timer.h"
 #include "led_strip.h"
 #include "cJSON.h"
@@ -191,7 +192,28 @@ static void emit_serial_json(const char *fmt, ...) {
     }
 }
 
-static void emit_ready_event(void) { emit_serial_json("{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
+static void emit_ready_event(void) {
+    /* Include EFUSE base + Bluetooth MAC so esp32-bridge can sanity-check
+     * ESP32_MODULE_ID against docs/devices/esp32-edge-registry.json
+     * (online cable-swap detection). See docs/ops/esp32-edge-registry.md. */
+    uint8_t base[6] = {0};
+    uint8_t bt[6] = {0};
+    bool have_base = (esp_read_mac(base, ESP_MAC_EFUSE_FACTORY) == ESP_OK);
+    bool have_bt = (esp_read_mac(bt, ESP_MAC_BT) == ESP_OK);
+    char base_str[18] = "";
+    char bt_str[18] = "";
+    if (have_base) {
+        (void)snprintf(base_str, sizeof(base_str), "%02x:%02x:%02x:%02x:%02x:%02x",
+                       base[0], base[1], base[2], base[3], base[4], base[5]);
+    }
+    if (have_bt) {
+        (void)snprintf(bt_str, sizeof(bt_str), "%02x:%02x:%02x:%02x:%02x:%02x",
+                       bt[0], bt[1], bt[2], bt[3], bt[4], bt[5]);
+    }
+    emit_serial_json(
+        "{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"efuseMac\":\"%s\",\"bleMac\":\"%s\"}}\n",
+        esp_timer_get_time(), base_str, bt_str);
+}
 static void emit_pong_event(void) { emit_serial_json("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
 static void emit_device_connected(const char *mac) { emit_serial_json("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
 static void emit_device_disconnected(const char *mac) { emit_serial_json("{\"type\":\"device.disconnected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }

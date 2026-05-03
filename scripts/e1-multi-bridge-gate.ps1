@@ -11,12 +11,16 @@
 
 .EXAMPLE
     pwsh -NoProfile -File .\scripts\e1-multi-bridge-gate.ps1 -MinLslStreams 6 -Duration 30
+
+.EXAMPLE
+    pwsh -NoProfile -File .\scripts\e1-multi-bridge-gate.ps1 -FleetUrl http://127.0.0.1:18890 -SkipLsl
 #>
 param(
     [string]$FleetUrl = 'http://127.0.0.1:18888',
     [int]$MinLslStreams = 6,
     [int]$Duration = 30,
-    [string]$NamePattern = 'Neiry-m'
+    [string]$NamePattern = 'Neiry-E',
+    [switch]$SkipLsl
 )
 
 $ErrorActionPreference = 'Stop'
@@ -35,11 +39,21 @@ Write-Host "[E1] GET $healthUrl ..." -ForegroundColor Cyan
 try {
     $fleet = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 5
     if (-not $fleet.ok) {
-        Write-Warning "[E1] Fleet reports ok=false (modules may be degraded). Continuing to LSL check..."
+        Write-Warning "[E1] Fleet reports ok=false (modules may be degraded)."
+        if ($SkipLsl) {
+            Write-Host ($fleet | ConvertTo-Json -Depth 5 -Compress)
+            exit 1
+        }
+        Write-Warning '[E1] Continuing to LSL check...'
     }
     Write-Host ($fleet | ConvertTo-Json -Depth 5 -Compress)
 } catch {
     Write-Error "[E1] Fleet health unreachable: $_`nStart esp32-multi-bridge-orchestrator.ps1 first (or set GATEWAY_FLEET_CONTROL_URL)."
+}
+
+if ($SkipLsl) {
+    Write-Host '[E1] -SkipLsl: fleet ok, LSL validation skipped.' -ForegroundColor Green
+    exit 0
 }
 
 $args = @(

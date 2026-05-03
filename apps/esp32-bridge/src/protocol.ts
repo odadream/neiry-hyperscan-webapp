@@ -38,6 +38,19 @@ export interface BridgeEvent {
   payload?: Record<string, unknown>;
 }
 
+/**
+ * Optional payload fields on `bridge.ready` (firmware reports its identity
+ * for runtime cross-check against the lab edge registry; both fields may be
+ * absent on older firmware).
+ *
+ * See docs/ops/esp32-edge-registry.md and apps/esp32-firmware/main/app_main.c
+ * (`emit_ready_event`).
+ */
+export interface BridgeReadyPayload {
+  efuseMac?: string;
+  bleMac?: string;
+}
+
 export interface HeadbandDescriptor {
   mac: string;
   name: string;

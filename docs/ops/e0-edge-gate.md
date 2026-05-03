@@ -23,7 +23,7 @@ pwsh -NoProfile -File .\scripts\e0-edge-gate.ps1 -SkipComGuard -Duration 60 -Min
 Только один модуль в имени LSL (пример multi-ESP):
 
 ```powershell
-pwsh -NoProfile -File .\scripts\e0-edge-gate.ps1 -NamePattern "Neiry-m1-" -MinStreams 3
+pwsh -NoProfile -File .\scripts\e0-edge-gate.ps1 -NamePattern "Neiry-E1-" -MinStreams 3
 ```
 
 Прямой вызов Python (тот же смысл):

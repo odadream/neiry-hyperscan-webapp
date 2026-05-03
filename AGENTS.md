@@ -126,6 +126,11 @@ neiry-hyperscan-webapp/
   workaround for `serialport` v13 + USB Serial/JTAG on Windows) and
   `scripts/debug/` (ad-hoc probes, not part of any test suite). Detailed
   protocol notes live in `docs/research/esp32-multi-device-pipeline.md`.
+- **Module identity (E1/E2/E3)**: `ESP32_MODULE_ID` ⇄ EFUSE MAC mapping is
+  the single source of truth in `docs/devices/esp32-edge-registry.json`.
+  The bridge cross-checks it against `bridge.ready` payload at startup
+  (warning `edge-registry-mismatch` on swapped USB cable). Runbook:
+  `docs/ops/esp32-edge-registry.md`.
 
 ### `docs/` — Documentation
 - **Rule**: ALL documentation goes here, scattered `.md` files are forbidden
