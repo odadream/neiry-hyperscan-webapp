@@ -158,8 +158,8 @@ flowchart TB
 
 | ID | Содержание | Критерий выхода |
 |----|------------|-----------------|
-| **D0** | Репозиторий / пакет `apps/dsp-engine/` (или согласованное имя): один процесс, множественные LSL inlet, конфиг устройств | 12 inlet в одном процессе в тесте; запись в `var/` по политике |
-| **D1** | Модули признаков: качество, bandpower, артефакты (минимум для сцены) | Выход на батч 30 Hz к Gateway |
+| **D0** _(done 2026-05-03)_ | Репозиторий / пакет `apps/dsp-engine/` (или согласованное имя): один процесс, множественные LSL inlet, конфиг устройств | 12 inlet в одном процессе в тесте; запись в `var/` по политике. Gate: [`scripts/d0-dsp-engine-gate.ps1 -Mode mock|hybrid`](../../scripts/d0-dsp-engine-gate.ps1), runbook: [`docs/ops/d0-d1-dsp-engine.md`](../ops/d0-d1-dsp-engine.md). |
+| **D1** _(done 2026-05-03)_ | Модули признаков: качество, bandpower, артефакты (минимум для сцены) | Выход на батч 30 Hz к Gateway. Измерение фактической частоты на проводе: [`apps/dsp-engine/tests/smoke_d1_bundle_rate.py`](../../apps/dsp-engine/tests/smoke_d1_bundle_rate.py). |
 | **D2** | Neurosync (PLV / wPLI / coherence по политике), чтение `sync-groups.json` | Sync matrix без полного O(n²) если не нужно |
 | **D3** | Интеграция с Gateway: замена разрозненных скриптов на один продакшен-процесс в `start-services` / runbook | Документированный один процесс в зале |
 
@@ -247,6 +247,7 @@ flowchart LR
 | 2026-05-03 | **LED v2.0 включён:** `app_main.c` теперь использует `neiry_led.c` (15 sys-состояний + 6 flash-событий + rainbow на STREAMING_3) через `recompute_led_state()` каждые 50 мс. До этого `neiry_led.c` был мёртвым кодом, а app_main.c вёл свой 6-state движок. JSONL `diag.state` сохранён для совместимости. Спека: [`docs/ops/esp32-led-indication.md`](../ops/esp32-led-indication.md). |
 | 2026-05-03 | **E1 done:** оркестратор: запуск Python-реле через `ProcessStartInfo.ArgumentList` (фикс пробела в `LAB Neiry`), авто-fallback fleet HTTP `18888 → 18889..18892` при URL ACL коллизии, поиск `python.exe` через `Get-Command`, обязательная сборка `dist/index.js`. |
 | 2026-05-03 | **E2 done:** `scripts/preflight-edge.ps1` и `scripts/fleet-observe.ps1`; runbook [e2-edge-observability.md](../ops/e2-edge-observability.md) с критериями (`fleet.ok ≥ 95 %`, `MaxSilenceMs ≤ 3000`, `AvgPps ≥ 150` per active device). |
+| 2026-05-03 | **D0 / D1 done:** DSP Engine теперь матчит LSL inlet по 4-hex mac-суффиксу (совпадает и с bridge `Neiry-<moduleId>-<mac4>`, и с `Neiry-mock-<mac4>`); `LSLMultiReader.connect_all()` — один общий `resolve_streams()`. `SessionRecorder` всегда пишет в репозиторный `<repo>/var/data/sessions/` (или `DSP_RECORDER_DIR`). `main.py` каждую секунду печатает машинно-читаемую `[stats] {json}`-ленту, добавлены env `DSP_AUTO_RECORD=1` и `DSP_CONNECT_TIMEOUT`. Mock-генератор: `--n-devices 1..12 --name-template Neiry-mock-{mac4}`, читает `apps/dsp-engine/config.json`. Gate: [`scripts/d0-dsp-engine-gate.ps1`](../../scripts/d0-dsp-engine-gate.ps1) (`-Mode mock|hybrid`, парсит `[stats]`, валидирует recorder-сессию по `MinSamplesPerDevice`, гоняет [`smoke_d1_bundle_rate.py`](../../apps/dsp-engine/tests/smoke_d1_bundle_rate.py) на gateway-порту). Runbook: [`docs/ops/d0-d1-dsp-engine.md`](../ops/d0-d1-dsp-engine.md). |
 
 ---
 
