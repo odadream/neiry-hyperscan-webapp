@@ -35,6 +35,7 @@ Options:
   --diagnose-device         Profile device with SDK cross-reference & health score
   --test-single             Test connect → validate → stream → stop one device
   --ble-scan                Scan and show advertised BLE services
+  --rssi-monitor            Live RSSI (+ optional GATT battery poll) via Noble; see --rssi-*
   --sdk-compare             Compare BLE scan against SDK-validated profiles
   --history                 Show connection history for all devices
   --history-device <id>     Show history for specific device
@@ -44,6 +45,10 @@ Options:
   --verbose                 Enable debug logging
   --help                    Show this help
 
+  --rssi-name-prefix <s>   Advertisement localName prefix (repeatable; default Headband)
+  --rssi-battery-interval <sec>  Battery GATT poll period; 0 = RSSI only (default 30)
+  --rssi-refresh-ms <n>    TUI refresh (default 250)
+
 Examples:
   npx tsx cli/src/index.ts --auto --max-devices 3 --duration 300
   npx tsx cli/src/index.ts --diagnose --verbose
@@ -51,6 +56,8 @@ Examples:
   npx tsx cli/src/index.ts --test-single
   npx tsx cli/src/index.ts --status
   npx tsx cli/src/index.ts --kill-stale
+  npx tsx cli/src/index.ts --rssi-monitor
+  npx tsx cli/src/index.ts --rssi-monitor --rssi-battery-interval 0
 `;
 
 function parseArgs(): { command: string; config: Partial<AppConfig>; duration: number; verbose: boolean; historyDeviceId?: string } {
@@ -71,6 +78,7 @@ function parseArgs(): { command: string; config: Partial<AppConfig>; duration: n
   if (args.includes('--diagnose-device')) command = 'diagnose-device';
   if (args.includes('--test-single')) command = 'test-single';
   if (args.includes('--ble-scan')) command = 'ble-scan';
+  if (args.includes('--rssi-monitor')) command = 'rssi-monitor';
   if (args.includes('--sdk-compare')) command = 'sdk-compare';
   if (args.includes('--history')) command = 'history';
   if (args.includes('--history-device')) command = 'history-device';
@@ -111,6 +119,18 @@ async function main() {
 
   if (command === 'help') {
     console.log(HELP);
+    process.exit(0);
+  }
+
+  if (command === 'rssi-monitor') {
+    const { runBleRssiMonitor, parseBleRssiMonitorArgv } = await import(
+      '../tools/development/ble-rssi-monitor.js'
+    );
+    const { options } = parseBleRssiMonitorArgv(process.argv.slice(2));
+    console.error(
+      'Tip: stop other BLE-heavy processes on this PC (CLI --auto, Neiry SDK) before --rssi-monitor.',
+    );
+    await runBleRssiMonitor(options);
     process.exit(0);
   }
 
