@@ -70,6 +70,11 @@ export class Unifier {
   private bandpowerDirty = new Set<string>();
   private syncDirty = false;
 
+  // G-C: per-device freshness of the latest bandpower / sync update,
+  // exposed via getDeviceFreshness for HealthReporter.
+  private lastBandpowerAtByDevice = new Map<string, number>();
+  private lastSyncAtByDevice = new Map<string, number>();
+
   // G-A: frame pipeline (active when frameMode === true).
   private readonly frameMode: boolean;
   private readonly frameRateHz: number;
@@ -114,6 +119,37 @@ export class Unifier {
 
   getFrameClockStats(): ReturnType<FrameClock['getStats']> | null {
     return this.frameClock ? this.frameClock.getStats() : null;
+  }
+
+  /** G-C: HealthReporter needs the FrameClock instance for its `getStats()`. */
+  getFrameClock(): FrameClock | null {
+    return this.frameClock ?? null;
+  }
+
+  /**
+   * G-C: per-device freshness for HealthReporter. `null` means no value
+   * has ever been seen for that channel (vs 0 = updated this tick).
+   */
+  getDeviceFreshness(now: number = Date.now()): {
+    id: string;
+    lastBandpowerMs: number | null;
+    lastSyncMs: number | null;
+  }[] {
+    const result: {
+      id: string;
+      lastBandpowerMs: number | null;
+      lastSyncMs: number | null;
+    }[] = [];
+    for (const [id] of this.devices) {
+      const bpAt = this.lastBandpowerAtByDevice.get(id);
+      const syncAt = this.lastSyncAtByDevice.get(id);
+      result.push({
+        id,
+        lastBandpowerMs: bpAt === undefined ? null : Math.max(0, now - bpAt),
+        lastSyncMs: syncAt === undefined ? null : Math.max(0, now - syncAt),
+      });
+    }
+    return result;
   }
 
   /** Called by OSCListener before each UDP datagram's messages. */
@@ -504,6 +540,7 @@ export class Unifier {
     if (!dev.bandpower) dev.bandpower = { theta: 0, alpha: 0, beta: 0, gamma: 0 };
     (dev.bandpower as Record<string, number>)[band] = value;
     this.bandpowerDirty.add(deviceId);
+    this.lastBandpowerAtByDevice.set(deviceId, Date.now());
     // G-A: feed assembler once per UDP datagram (see oscBatchEnd) to avoid
     // O(bands × devices) work per OSC message inside a tight loop.
     if (this.assembler && !(this.frameMode && this.oscInBatch)) {
@@ -522,6 +559,9 @@ export class Unifier {
     target[band] = value;
     // G0: mark dirty; one sync.matrix broadcast per tick, not per value.
     this.syncDirty = true;
+    const now = Date.now();
+    this.lastSyncAtByDevice.set(pair.devices[0], now);
+    this.lastSyncAtByDevice.set(pair.devices[1], now);
     if (!(this.frameMode && this.oscInBatch)) {
       this.refreshAssemblerSync();
     }

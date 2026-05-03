@@ -10,6 +10,8 @@ export type FrameTickHandler = () => void;
 export interface FrameClockStats {
   rateHz: number;
   actualFps: number;
+  /** Sample stddev of inter-tick gaps over the sliding window, in ms. */
+  jitterMs: number;
   ticks: number;
   uptimeMs: number;
 }
@@ -55,15 +57,30 @@ export class FrameClock {
   getStats(): FrameClockStats {
     const now = Date.now();
     let actualFps = 0;
+    let jitterMs = 0;
     if (this.ringTimes.length >= 2) {
       const span = this.ringTimes[this.ringTimes.length - 1] - this.ringTimes[0];
       if (span > 0) {
         actualFps = ((this.ringTimes.length - 1) * 1000) / span;
       }
+      // Sample stddev of inter-tick gaps. Single pass: mean, then variance.
+      const n = this.ringTimes.length - 1;
+      let sum = 0;
+      for (let i = 1; i < this.ringTimes.length; i++) {
+        sum += this.ringTimes[i] - this.ringTimes[i - 1];
+      }
+      const mean = sum / n;
+      let varSum = 0;
+      for (let i = 1; i < this.ringTimes.length; i++) {
+        const d = this.ringTimes[i] - this.ringTimes[i - 1] - mean;
+        varSum += d * d;
+      }
+      jitterMs = n > 1 ? Math.sqrt(varSum / (n - 1)) : 0;
     }
     return {
       rateHz: this.rateHz,
       actualFps: Number(actualFps.toFixed(2)),
+      jitterMs: Number(jitterMs.toFixed(2)),
       ticks: this.tickCount,
       uptimeMs: this.startedAt ? now - this.startedAt : 0,
     };

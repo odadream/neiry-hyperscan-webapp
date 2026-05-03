@@ -7,6 +7,7 @@ import { GatewayWebSocketServer } from './websocket-server.js';
 import { SystemMonitor } from './system-monitor.js';
 import { Unifier } from './unifier.js';
 import { CommandExecutor } from './command-executor.js';
+import { HealthReporter } from './health-reporter.js';
 
 const WS_PORT = Number(process.env.GATEWAY_WS_PORT) || 8081;
 const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
@@ -97,9 +98,26 @@ async function main() {
     sysmon.start();
   }
 
+  // G-C: HealthReporter — periodic gateway.health.v1 + JSONL run log.
+  const skipHealth = parseBool(process.env.GATEWAY_SKIP_HEALTH, false);
+  const healthIntervalMs = Number(process.env.GATEWAY_HEALTH_INTERVAL_MS) || 1000;
+  const healthLogDir = process.env.GATEWAY_HEALTH_LOG_DIR ?? undefined;
+  const reporter = skipHealth
+    ? null
+    : new HealthReporter(unifier.getFrameClock(), unifier, wss, skipSysmon ? null : sysmon, {
+        intervalMs: healthIntervalMs,
+        logDir: healthLogDir,
+      });
+  if (reporter) {
+    await reporter.start();
+  } else {
+    console.log('[HealthReporter] skipped (GATEWAY_SKIP_HEALTH=true)');
+  }
+
   // Graceful shutdown
   const shutdown = () => {
     console.log('\n[Gateway] Shutting down...');
+    void reporter?.stop();
     lsl.stop();
     osc.stop();
     if (!skipSysmon) sysmon.stop();

@@ -13,12 +13,23 @@ export interface AdapterInfo {
   status: 'ok' | 'busy' | 'error' | 'offline';
 }
 
+export interface ESP32BridgeInfo {
+  id: string;
+  controlPort: number;
+  healthy: boolean;
+  /** Latest known per-bridge metrics from `/health.status` (G-C). */
+  silenceMs?: number;
+  discovered?: number;
+  connected?: number;
+  packets?: number;
+}
+
 export interface SystemStatus {
   modules: Record<string, boolean>;
   ports: Record<string, number | string>;
   adapters: AdapterInfo[];
   timestamp: number;
-  esp32_bridges: { id: string; controlPort: number; healthy: boolean }[];
+  esp32_bridges: ESP32BridgeInfo[];
 }
 
 const LOCK_FILE = join(tmpdir(), 'neiry-cli.pid');
@@ -96,22 +107,59 @@ export class SystemMonitor {
     }
   }
 
-  private checkESP32Fleet(): { id: string; controlPort: number; healthy: boolean }[] {
+  private checkESP32Fleet(): ESP32BridgeInfo[] {
     try {
       const out = execSync(`curl -s ${this.fleetControlUrl}/health`, { encoding: 'utf-8', timeout: 3000 });
-      const fleet = JSON.parse(out);
+      const fleet = JSON.parse(out) as {
+        modules?: {
+          id: string;
+          port: number;
+          healthy: boolean;
+          status?: {
+            discovered?: number;
+            connected?: number;
+            packets?: number;
+            silenceMs?: number;
+          };
+        }[];
+      };
       if (fleet.modules && Array.isArray(fleet.modules)) {
-        return fleet.modules.map((m: { id: string; port: number; healthy: boolean }) => ({
+        return fleet.modules.map((m) => ({
           id: m.id,
           controlPort: m.port,
           healthy: m.healthy,
+          silenceMs: m.status?.silenceMs,
+          discovered: m.status?.discovered,
+          connected: m.status?.connected,
+          packets: m.status?.packets,
         }));
       }
     } catch {
       // Fleet control not running — check legacy single bridge
       try {
-        execSync('curl -s http://127.0.0.1:18777/health', { encoding: 'utf-8', timeout: 2000 });
-        return [{ id: 'm1', controlPort: 18777, healthy: true }];
+        const raw = execSync('curl -s http://127.0.0.1:18777/health', {
+          encoding: 'utf-8',
+          timeout: 2000,
+        });
+        const data = JSON.parse(raw) as {
+          status?: {
+            discovered?: number;
+            connected?: number;
+            packets?: number;
+            silenceMs?: number;
+          };
+        };
+        return [
+          {
+            id: 'm1',
+            controlPort: 18777,
+            healthy: true,
+            silenceMs: data.status?.silenceMs,
+            discovered: data.status?.discovered,
+            connected: data.status?.connected,
+            packets: data.status?.packets,
+          },
+        ];
       } catch {
         return [];
       }

@@ -25,6 +25,7 @@ export function classifyWsOutboundPriority(msg: WSMessage): WsOutboundPriority {
     case 'device.battery':
     case 'system.status':
     case 'esp32.error':
+    case 'gateway.health.v1':
       return 'p0';
     case 'td.frame.v1':
       return 'p1';
@@ -122,6 +123,31 @@ export class GatewayWebSocketServer {
   /** G-B: counters since process start (for future gateway.health.v1). */
   getTransportQoSCounters(): GatewayTransportQoSCounters {
     return { ...this.qosCounters };
+  }
+
+  /** G-C: per-broadcast outbound queue / buffer metrics for HealthReporter. */
+  getOutboundMetrics(): {
+    clientCount: number;
+    maxBufferedBytes: number;
+    queuedP1: number;
+    queuedP2: number;
+  } {
+    let maxBuffered = 0;
+    let queuedP1 = 0;
+    let queuedP2 = 0;
+    for (const ws of this.clients) {
+      if (ws.bufferedAmount > maxBuffered) maxBuffered = ws.bufferedAmount;
+      const o = this.pending.get(ws);
+      if (!o) continue;
+      if (o.p1Payload !== null) queuedP1 += 1;
+      queuedP2 += o.p2Fifo.length;
+    }
+    return {
+      clientCount: this.clients.size,
+      maxBufferedBytes: maxBuffered,
+      queuedP1,
+      queuedP2,
+    };
   }
 
   start(): void {
