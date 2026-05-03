@@ -45,6 +45,8 @@ const MAX_BUFFERED_AMOUNT_BYTES = 4 * 1024 * 1024;
 const P0_FIFO_MAX = 96;
 const P2_FIFO_MAX_NORMAL = 384;
 const P2_FIFO_MAX_DEGRADED = 96;
+/** G-C.5: forced tight P2 cap while Gateway auto-degradation is active. */
+const P2_FIFO_MAX_GC55 = 48;
 /** Sum of P2 queue depths across clients — above this, tighten P2 caps. */
 const P2_PRESSURE_THRESHOLD = 600;
 
@@ -112,6 +114,9 @@ export class GatewayWebSocketServer {
   /** G-B: current P2 FIFO cap per client (tightened under backlog pressure). */
   private p2FifoCap = P2_FIFO_MAX_NORMAL;
 
+  /** G-C.5: when true, per-client P2 enqueue cap is capped at P2_FIFO_MAX_GC55. */
+  private transportGc55Degraded = false;
+
   private readonly qosCounters: GatewayTransportQoSCounters = {
     p0Dropped: 0,
     p2Dropped: 0,
@@ -126,6 +131,27 @@ export class GatewayWebSocketServer {
   }
 
   /** G-C: per-broadcast outbound queue / buffer metrics for HealthReporter. */
+  /**
+   * G-C.5: Gateway auto-degradation tightens P2 outbound FIFO regardless of
+   * the 5 s pressure sampler (which may still raise/lower the baseline cap).
+   */
+  setGc55TransportDegraded(active: boolean): void {
+    this.transportGc55Degraded = active;
+    if (active) {
+      this.p2FifoCap = Math.min(this.p2FifoCap, P2_FIFO_MAX_GC55);
+      console.warn(`[WS QoS] G-C.5 transport degraded — per-client P2 cap≤${P2_FIFO_MAX_GC55}`);
+    } else {
+      this.sampleP2Pressure();
+    }
+  }
+
+  private getEnqueueP2Cap(): number {
+    if (this.transportGc55Degraded) {
+      return P2_FIFO_MAX_GC55;
+    }
+    return this.p2FifoCap;
+  }
+
   getOutboundMetrics(): {
     clientCount: number;
     maxBufferedBytes: number;
@@ -256,7 +282,7 @@ export class GatewayWebSocketServer {
     if (priority === 'p1' && o.hasP1Pending()) {
       this.qosCounters.p1Coalesced += 1;
     }
-    const drops = o.enqueue(serialized, priority, this.p2FifoCap);
+    const drops = o.enqueue(serialized, priority, this.getEnqueueP2Cap());
     this.qosCounters.p0Dropped += drops.p0Dropped;
     this.qosCounters.p2Dropped += drops.p2Dropped;
     this.scheduleDrain(ws);
@@ -267,7 +293,10 @@ export class GatewayWebSocketServer {
     for (const o of this.pending.values()) {
       sum += o.p2Fifo.length;
     }
-    const nextCap = sum > P2_PRESSURE_THRESHOLD ? P2_FIFO_MAX_DEGRADED : P2_FIFO_MAX_NORMAL;
+    const pressureCap = sum > P2_PRESSURE_THRESHOLD ? P2_FIFO_MAX_DEGRADED : P2_FIFO_MAX_NORMAL;
+    const nextCap = this.transportGc55Degraded
+      ? Math.min(pressureCap, P2_FIFO_MAX_GC55)
+      : pressureCap;
     if (nextCap !== this.p2FifoCap) {
       this.p2FifoCap = nextCap;
       console.warn(`[WS QoS] P2 backlog≈${sum} — per-client P2 cap=${nextCap} (pressure mode)`);

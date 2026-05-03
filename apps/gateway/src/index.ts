@@ -8,6 +8,7 @@ import { SystemMonitor } from './system-monitor.js';
 import { Unifier } from './unifier.js';
 import { CommandExecutor } from './command-executor.js';
 import { HealthReporter } from './health-reporter.js';
+import { GatewayDegradationController } from './gateway-degradation.js';
 
 const WS_PORT = Number(process.env.GATEWAY_WS_PORT) || 8081;
 const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
@@ -31,7 +32,8 @@ async function main() {
   console.log('║  LSL + OSC → WebSocket                   ║');
   console.log('╚══════════════════════════════════════════╝');
   console.log(`[Config] WS port=${WS_PORT}, OSC port=${OSC_PORT}`);
-  console.log(`[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz`);
+  const autoDegrade = parseBool(process.env.GATEWAY_AUTO_DEGRADE, FRAME_MODE);
+  console.log(`[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz autoDegrade=${autoDegrade}`);
   if (parseBool(process.env.GATEWAY_OSC_COMPACT_MODE, false)) {
     console.log(
       '[Config] GATEWAY_OSC_COMPACT_MODE=true — run DSP with same env or osc.compact_gateway so Gateway receives /neiry/compact/v1.',
@@ -102,11 +104,20 @@ async function main() {
   const skipHealth = parseBool(process.env.GATEWAY_SKIP_HEALTH, false);
   const healthIntervalMs = Number(process.env.GATEWAY_HEALTH_INTERVAL_MS) || 1000;
   const healthLogDir = process.env.GATEWAY_HEALTH_LOG_DIR ?? undefined;
+  const degradationCtl =
+    !skipHealth && FRAME_MODE && autoDegrade
+      ? new GatewayDegradationController(unifier, {
+          nominalFps: FRAME_RATE_HZ,
+          enabled: true,
+        })
+      : null;
+
   const reporter = skipHealth
     ? null
     : new HealthReporter(unifier.getFrameClock(), unifier, wss, skipSysmon ? null : sysmon, {
         intervalMs: healthIntervalMs,
         logDir: healthLogDir,
+        degradation: degradationCtl,
       });
   if (reporter) {
     await reporter.start();

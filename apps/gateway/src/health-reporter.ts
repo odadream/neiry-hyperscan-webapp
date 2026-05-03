@@ -5,14 +5,14 @@
 // message (priority class is configured in classifyWsOutboundPriority) and
 // appends one JSON line per tick to var/logs/gateway/run-<ISO>.jsonl.
 //
-// No HTTP / control surface here — operators read the WS stream or tail the
-// log file. Auto-degradation (FrameClock rate switch, sync metric reduction)
-// is intentionally NOT in this module — see G-C.5 in the master plan.
+// G-C.5: optional `GatewayDegradationController` (injected) runs once per
+// health tick after computing p2Delta and before advancing QoS baselines.
 
 import { mkdir, open, type FileHandle } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 import type { FrameClock } from './frame-clock.js';
+import type { GatewayDegradationController } from './gateway-degradation.js';
 import type { SystemMonitor, ESP32BridgeInfo } from './system-monitor.js';
 import type { Unifier } from './unifier.js';
 import type { GatewayWebSocketServer, WSMessage } from './websocket-server.js';
@@ -38,6 +38,12 @@ export interface GatewayHealthV1 extends WSMessage {
     connected: number | null;
   }[];
   mode: 'normal' | 'degraded';
+  /** G-C.5: hysteresis-applied pipeline + transport knobs (independent of `mode`). */
+  degradation: {
+    active: boolean;
+    nominalFpsTarget: number;
+    effectiveFrameRateHz: number;
+  };
 }
 
 export interface HealthReporterOptions {
@@ -50,6 +56,8 @@ export interface HealthReporterOptions {
   logDir?: string;
   /** Skip JSONL writing (still emits WS). For headless gates / read-only filesystems. */
   disableLog?: boolean;
+  /** G-C.5: when set, `tick()` drives auto-degrade / recovery on this controller. */
+  degradation?: GatewayDegradationController | null;
 }
 
 const DEFAULT_INTERVAL_MS = 1000;
@@ -62,6 +70,7 @@ export class HealthReporter {
   private intervalMs: number;
   private logDir: string;
   private disableLog: boolean;
+  private readonly degradation: GatewayDegradationController | null;
 
   private interval: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
@@ -83,6 +92,7 @@ export class HealthReporter {
     this.intervalMs = Math.max(100, opts.intervalMs ?? DEFAULT_INTERVAL_MS);
     this.disableLog = opts.disableLog ?? false;
     this.logDir = opts.logDir ?? join('var', 'logs', 'gateway');
+    this.degradation = opts.degradation ?? null;
   }
 
   async start(): Promise<void> {
@@ -164,11 +174,21 @@ export class HealthReporter {
     const freshness = this.unifier.getDeviceFreshness(now);
 
     const p2Delta = qos.p2Dropped - this.lastQosP2;
-    const fpsTarget = fpsStats?.rateHz ?? 0;
+    const nominalFps = this.unifier.getNominalFrameRateHz();
     const fpsActual = fpsStats?.actualFps ?? 0;
-    const degradedFps = fpsTarget > 0 && fpsActual < fpsTarget * DEGRADED_FPS_RATIO;
+    // Heuristic `mode` uses **nominal** target so halving the clock under G-C.5
+    // does not mask sustained under-performance vs the operator-configured rate.
+    const degradedFps = nominalFps > 0 && fpsActual < nominalFps * DEGRADED_FPS_RATIO;
     const degradedDrops = p2Delta > DEGRADED_P2_DROP_RATE;
     const mode: 'normal' | 'degraded' = degradedFps || degradedDrops ? 'degraded' : 'normal';
+
+    const degradation = this.degradation
+      ? this.degradation.tick({ actualFps: fpsActual, p2Delta })
+      : {
+          active: false,
+          nominalFpsTarget: nominalFps,
+          effectiveFrameRateHz: fpsStats?.rateHz ?? nominalFps,
+        };
 
     this.lastQosP0 = qos.p0Dropped;
     this.lastQosP2 = qos.p2Dropped;
@@ -189,7 +209,7 @@ export class HealthReporter {
       ts: now,
       uptimeMs: this.startedAt ? now - this.startedAt : 0,
       fps: {
-        target: fpsTarget,
+        target: fpsStats?.rateHz ?? nominalFps,
         actual: fpsActual,
         jitterMs: fpsStats?.jitterMs ?? 0,
         ticks: fpsStats?.ticks ?? 0,
@@ -203,6 +223,7 @@ export class HealthReporter {
       devices: freshness,
       espNodes,
       mode,
+      degradation,
     };
   }
 }

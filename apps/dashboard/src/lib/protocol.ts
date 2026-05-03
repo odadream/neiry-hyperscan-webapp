@@ -152,6 +152,12 @@ export interface WSGatewayHealthV1 {
     connected: number | null;
   }[];
   mode: 'normal' | 'degraded';
+  /** G-C.5: hysteresis-applied auto-degradation (frame/sync/P2). */
+  degradation: {
+    active: boolean;
+    nominalFpsTarget: number;
+    effectiveFrameRateHz: number;
+  };
 }
 
 export type WSMessage =

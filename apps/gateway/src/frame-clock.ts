@@ -54,6 +54,20 @@ export class FrameClock {
     this.handler = null;
   }
 
+  /**
+   * G-C.5: change tick cadence at runtime (e.g. 30 → 15 Hz under load).
+   * If the clock is running, the interval is recreated with the new period.
+   */
+  setRateHz(rateHz: number): void {
+    const next = Math.max(1, Math.floor(rateHz));
+    this.rateHz = next;
+    this.intervalMs = Math.max(1, Math.round(1000 / this.rateHz));
+    if (this.interval && this.handler) {
+      clearInterval(this.interval);
+      this.interval = setInterval(() => this.onTick(), this.intervalMs);
+    }
+  }
+
   getStats(): FrameClockStats {
     const now = Date.now();
     let actualFps = 0;

@@ -126,6 +126,31 @@ export class Unifier {
     return this.frameClock ?? null;
   }
 
+  /** G-C.5: nominal `GATEWAY_FRAME_RATE_HZ` (before any runtime halving). */
+  getNominalFrameRateHz(): number {
+    return this.frameRateHz;
+  }
+
+  /**
+   * G-C.5: apply or clear auto-degradation (frame rate, sync density, WS P2).
+   * No-op when not in frame mode.
+   */
+  applyPipelineDegradation(active: boolean): void {
+    if (!this.frameMode || !this.frameClock || !this.assembler) return;
+    if (active) {
+      const half = Math.max(1, Math.floor(this.frameRateHz / 2));
+      this.frameClock.setRateHz(half);
+      this.assembler.setFpsTarget(half);
+      this.assembler.setSyncBandsReduced(true);
+      this.wss.setGc55TransportDegraded(true);
+    } else {
+      this.frameClock.setRateHz(this.frameRateHz);
+      this.assembler.setFpsTarget(this.frameRateHz);
+      this.assembler.setSyncBandsReduced(false);
+      this.wss.setGc55TransportDegraded(false);
+    }
+  }
+
   /**
    * G-C: per-device freshness for HealthReporter. `null` means no value
    * has ever been seen for that channel (vs 0 = updated this tick).

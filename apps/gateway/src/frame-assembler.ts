@@ -85,11 +85,27 @@ export class FrameAssembler {
   private fpsTarget: number;
   private syncMetric: string;
   private syncBands: string[];
+  /** Full band list from ctor / options; used when toggling G-C.5 sync reduction. */
+  private readonly syncBandsFull: string[];
 
   constructor(opts: FrameAssemblerOptions) {
     this.fpsTarget = opts.fpsTarget;
     this.syncMetric = opts.syncMetric ?? 'plv';
-    this.syncBands = opts.syncBands ?? DEFAULT_BANDS;
+    this.syncBandsFull = opts.syncBands ?? DEFAULT_BANDS;
+    this.syncBands = [...this.syncBandsFull];
+  }
+
+  /** G-C.5: keep `td.frame.v1.fpsTarget` aligned with FrameClock after rate change. */
+  setFpsTarget(hz: number): void {
+    this.fpsTarget = Math.max(1, Math.floor(hz));
+  }
+
+  /**
+   * G-C.5: under degradation, emit only one sync band (`theta`) in `pairs[].v`
+   * instead of four — smaller WS payload and less client work.
+   */
+  setSyncBandsReduced(reduced: boolean): void {
+    this.syncBands = reduced ? ['theta'] : [...this.syncBandsFull];
   }
 
   // --- Notes from Unifier ---------------------------------------------------

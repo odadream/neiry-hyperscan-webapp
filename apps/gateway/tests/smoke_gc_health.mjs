@@ -61,6 +61,10 @@ function validateHealth(msg) {
   if (!Array.isArray(msg.espNodes)) return 'espNodes not array';
   if (msg.mode !== 'normal' && msg.mode !== 'degraded') return 'mode invalid';
   if (msg.fps.target <= 0) return 'fps.target must be > 0';
+  const d = msg.degradation;
+  if (!d || typeof d.active !== 'boolean') return 'degradation.active missing';
+  if (typeof d.nominalFpsTarget !== 'number') return 'degradation.nominalFpsTarget missing';
+  if (typeof d.effectiveFrameRateHz !== 'number') return 'degradation.effectiveFrameRateHz missing';
   return null;
 }
 

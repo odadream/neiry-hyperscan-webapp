@@ -135,13 +135,20 @@ export function Sidebar({ connected }: Props) {
                 Live Gateway metrics: frame rate, jitter, WebSocket queue / drops, ESP32 fleet freshness. Pushed at 1 Hz via gateway.health.v1.
               </TooltipContent>
             </Tooltip>
-            <Badge
-              variant={health.mode === 'normal' ? 'default' : 'destructive'}
-              className={`text-[9px] h-4 ${health.mode === 'normal' ? 'bg-green-600' : ''}`}
-              title={`Heuristic mode (G-C); auto-degradation arrives in G-C.5`}
-            >
-              {health.mode}
-            </Badge>
+            <div className="flex items-center gap-1">
+              <Badge
+                variant={health.mode === 'normal' ? 'default' : 'destructive'}
+                className={`text-[9px] h-4 ${health.mode === 'normal' ? 'bg-green-600' : ''}`}
+                title="Heuristic load signal (fps vs nominal, P2 burst). Distinct from applied G-C.5 degradation."
+              >
+                {health.mode}
+              </Badge>
+              {health.degradation.active && (
+                <Badge variant="outline" className="text-[9px] h-4 border-amber-400 text-amber-800" title="G-C.5 auto-degradation applied (halved frame rate, reduced sync, tight P2)">
+                  degrade
+                </Badge>
+              )}
+            </div>
           </div>
           <div className="flex items-center gap-2 text-[10px] text-slate-500">
             <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
