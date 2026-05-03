@@ -192,6 +192,7 @@ async function main(): Promise<void> {
             registryLabel: edgeIdentity.registryLabel,
             mismatch: edgeIdentity.mismatch,
           },
+          gateway: gateway?.getStatus() ?? { url: '(disabled)', state: 'closed' },
           status: { ...status, ...health },
         }),
       );
