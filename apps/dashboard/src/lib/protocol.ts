@@ -122,6 +122,38 @@ export interface WSCommandAck {
   message: string;
 }
 
+/**
+ * G-C: Gateway observability snapshot, broadcast at GATEWAY_HEALTH_INTERVAL_MS
+ * (default 1 Hz). Mirrors the JSONL line written to var/logs/gateway/run-*.jsonl.
+ *
+ *  - `mode = 'degraded'` is heuristic only (fps below 80% of target OR a P2 drop
+ *    burst). G-C does NOT change Gateway behaviour based on it; G-C.5 will.
+ *  - `devices[].lastBandpowerMs / lastSyncMs` are `null` until the first sample.
+ *  - `espNodes[]` is empty when the ESP32 fleet is not running.
+ */
+export interface WSGatewayHealthV1 {
+  type: 'gateway.health.v1';
+  ts: number;
+  uptimeMs: number;
+  fps: { target: number; actual: number; jitterMs: number; ticks: number };
+  ws: {
+    clientCount: number;
+    maxBufferedBytes: number;
+    queuedP1: number;
+    queuedP2: number;
+  };
+  qos: { p0Dropped: number; p2Dropped: number; p1Coalesced: number };
+  devices: { id: string; lastBandpowerMs: number | null; lastSyncMs: number | null }[];
+  espNodes: {
+    id: string;
+    healthy: boolean;
+    silenceMs: number | null;
+    discovered: number | null;
+    connected: number | null;
+  }[];
+  mode: 'normal' | 'degraded';
+}
+
 export type WSMessage =
   | WSDeviceInfo
   | WSDeviceState
@@ -131,7 +163,8 @@ export type WSMessage =
   | WSDeviceImpedance
   | WSTdFrameV1
   | WSSystemStatus
-  | WSCommandAck;
+  | WSCommandAck
+  | WSGatewayHealthV1;
 
 export interface EEGPoint {
   timestamp: number;

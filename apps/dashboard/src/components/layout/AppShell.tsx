@@ -3,6 +3,7 @@ import { toast } from 'sonner';
 import { useGateway } from '@/hooks/useGateway';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useSystemStore } from '@/stores/systemStore';
+import { useHealthStore } from '@/stores/healthStore';
 import { Sidebar } from './Sidebar';
 
 interface Props {
@@ -13,11 +14,13 @@ export function AppShell({ children }: Props) {
   const { subscribe, connected } = useGateway();
   const handleDeviceMessage = useDeviceStore((s) => s.handleMessage);
   const handleSystemMessage = useSystemStore((s) => s.handleMessage);
+  const handleHealthMessage = useHealthStore((s) => s.handleMessage);
 
   useEffect(() => {
     const unsub = subscribe((msg) => {
       handleDeviceMessage(msg);
       handleSystemMessage(msg);
+      handleHealthMessage(msg);
 
       if (msg.type === 'command.ack') {
         const ack = msg as { action: string; status: string; message: string };
@@ -29,7 +32,7 @@ export function AppShell({ children }: Props) {
       }
     });
     return unsub;
-  }, [subscribe, handleDeviceMessage, handleSystemMessage]);
+  }, [subscribe, handleDeviceMessage, handleSystemMessage, handleHealthMessage]);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">

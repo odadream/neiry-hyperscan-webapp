@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useSystemStore } from '@/stores/systemStore';
+import { useHealthStore } from '@/stores/healthStore';
 import { useGateway } from '@/hooks/useGateway';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -9,7 +10,7 @@ import { Tooltip, TooltipTrigger, TooltipContent } from '@/components/ui/tooltip
 import {
   Activity, Battery, Bluetooth, BluetoothOff, Play, Square,
   CircleOff, Radio, Server, Usb, Cable, Terminal, Link, Zap, ScanLine,
-  Eye, EyeOff, Signal
+  Eye, EyeOff, Signal, HeartPulse
 } from 'lucide-react';
 
 interface Props {
@@ -27,6 +28,7 @@ export function Sidebar({ connected }: Props) {
   const deviceIds = useDeviceStore((s) => s.deviceIds);
   const devices = useDeviceStore((s) => s.devices);
   const system = useSystemStore();
+  const health = useHealthStore((s) => s.health);
   const { send } = useGateway();
   const [showAllAdapters, setShowAllAdapters] = useState(false);
 
@@ -118,6 +120,73 @@ export function Sidebar({ connected }: Props) {
           </div>
         </div>
       </div>
+
+      {/* G-C: Gateway Health (compact) */}
+      {health && (
+        <div className="p-3 border-b border-slate-200 space-y-1.5">
+          <div className="flex items-center justify-between">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <h2 className="text-[10px] font-semibold text-slate-500 uppercase tracking-wider flex items-center gap-1 cursor-help">
+                  <HeartPulse className="w-3 h-3" /> Gateway Health
+                </h2>
+              </TooltipTrigger>
+              <TooltipContent side="right" className="max-w-52">
+                Live Gateway metrics: frame rate, jitter, WebSocket queue / drops, ESP32 fleet freshness. Pushed at 1 Hz via gateway.health.v1.
+              </TooltipContent>
+            </Tooltip>
+            <Badge
+              variant={health.mode === 'normal' ? 'default' : 'destructive'}
+              className={`text-[9px] h-4 ${health.mode === 'normal' ? 'bg-green-600' : ''}`}
+              title={`Heuristic mode (G-C); auto-degradation arrives in G-C.5`}
+            >
+              {health.mode}
+            </Badge>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-slate-500">
+            <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
+              <span className="text-slate-400">FPS </span>
+              <span className="font-mono font-semibold">
+                {health.fps.actual.toFixed(0)}/{health.fps.target}
+              </span>
+            </div>
+            <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
+              <span className="text-slate-400">Jitter </span>
+              <span className="font-mono font-semibold">{health.fps.jitterMs.toFixed(1)}ms</span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 text-[10px] text-slate-500">
+            <div className="bg-slate-50 rounded px-2 py-0.5 border border-slate-100 flex-1 text-center">
+              <span className="text-slate-400">WS </span>
+              <span className="font-mono font-semibold">{health.ws.clientCount}</span>
+              <span className="text-slate-400"> · drops </span>
+              <span className="font-mono font-semibold">
+                {health.qos.p0Dropped + health.qos.p2Dropped}
+              </span>
+            </div>
+          </div>
+          {health.espNodes.length > 0 && (
+            <div className="space-y-0.5 pt-0.5">
+              {health.espNodes.map((n) => (
+                <div
+                  key={n.id}
+                  className={`flex items-center justify-between text-[10px] rounded px-2 py-0.5 border ${
+                    n.healthy ? 'bg-green-50 border-green-100' : 'bg-red-50 border-red-100'
+                  }`}
+                >
+                  <span className="text-slate-700 font-mono">{n.id}</span>
+                  <span className="text-slate-500 font-mono">
+                    {n.connected ?? 0}/{n.discovered ?? 0}
+                    {n.silenceMs !== null && n.silenceMs >= 0
+                      ? ` · ${n.silenceMs > 9999 ? '>9s' : `${n.silenceMs}ms`}`
+                      : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Bluetooth Adapters */}
       {system.adapters.length > 0 && (
