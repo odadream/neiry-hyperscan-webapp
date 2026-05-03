@@ -420,6 +420,22 @@ static int gatt_write_done(uint16_t conn_handle, const struct ble_gatt_error *er
     return 0;
 }
 
+/** After GO_IDLE write completes (or fails), always terminate GAP (H1 graceful host disconnect). */
+static int disconnect_go_idle_done(uint16_t conn_handle, const struct ble_gatt_error *error,
+                                   struct ble_gatt_attr *attr, void *arg) {
+    (void)attr;
+    device_session_t *session = (device_session_t *)arg;
+    if (session == NULL || !session->active) return 0;
+    if (error->status != 0) {
+        emit_diag_alert_rc("DISCONNECT_GO_IDLE_CB", error->status, "go_idle before gap_terminate");
+    }
+    if (conn_handle != BLE_HS_CONN_HANDLE_NONE) {
+        int trc = ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+        if (trc != 0) ESP_LOGW(TAG, "ble_gap_terminate after go_idle rc=%d", trc);
+    }
+    return 0;
+}
+
 static int mtu_exchange_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t mtu, void *arg) {
     (void)mtu; (void)arg;
     device_session_t *session = find_session_by_conn_handle(conn_handle);
@@ -852,6 +868,18 @@ static void start_connect(const char *mac) {
 
 static void disconnect_session(device_session_t *session) {
     if (session == NULL || session->conn_handle == BLE_HS_CONN_HANDLE_NONE) return;
+    /* Tell headset to leave streaming (0x02) before BLE drop — pairs with host stream.stop + gap terminate. */
+    if (session->write_handle != 0 && session->services_ready) {
+        emit_diag_command("disconnect-go-idle", session->mac);
+        int rc = ble_gattc_write_flat(session->conn_handle, session->write_handle, &CMD_GO_IDLE, 1,
+                                    disconnect_go_idle_done, session);
+        if (rc != 0) {
+            emit_diag_alert_rc("DISCONNECT_GO_IDLE_RC", rc, "ble_gattc_write_flat go_idle");
+            rc = ble_gap_terminate(session->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            if (rc != 0) ESP_LOGW(TAG, "ble_gap_terminate rc=%d", rc);
+        }
+        return;
+    }
     int rc = ble_gap_terminate(session->conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     if (rc != 0) ESP_LOGW(TAG, "ble_gap_terminate rc=%d", rc);
 }
