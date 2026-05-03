@@ -9,19 +9,31 @@ export interface OSCMessage {
 
 export type OSCMessageCallback = (msg: OSCMessage) => void;
 
+/** Optional hooks around one UDP datagram (one OSC bundle or single msg). */
+export interface OSCListenerHooks {
+  onBatchStart?: () => void;
+  onBatchEnd?: () => void;
+}
+
 export class OSCListener {
   private socket = createSocket('udp4');
   private running = false;
 
-  constructor(private port: number, private onMessage: OSCMessageCallback) {}
+  constructor(
+    private port: number,
+    private onMessage: OSCMessageCallback,
+    private hooks?: OSCListenerHooks,
+  ) {}
 
   start(): void {
     this.running = true;
     this.socket.on('message', (buf: Buffer, _rinfo: RemoteInfo) => {
       try {
+        this.hooks?.onBatchStart?.();
         for (const msg of this.parseAll(buf)) {
           this.onMessage(msg);
         }
+        this.hooks?.onBatchEnd?.();
       } catch (err) {
         console.error('[OSC] Parse error:', err);
       }

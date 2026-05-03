@@ -7,6 +7,12 @@ import type { GatewayWebSocketServer, WSMessage } from './websocket-server.js';
 import type { WebSocket } from 'ws';
 import { CommandExecutor } from './command-executor.js';
 import { DEVICE_REGISTRY, DEVICE_SERIALS } from 'neiry-ble-core';
+import {
+  FrameAssembler,
+  type DeviceStatus,
+  type SyncPairInput,
+} from './frame-assembler.js';
+import { FrameClock } from './frame-clock.js';
 
 export interface DeviceState {
   deviceId: string;
@@ -42,29 +48,98 @@ export interface SyncPair {
   coherence: Record<string, number>;
 }
 
+export interface UnifierOptions {
+  /** G-A: when true, broadcast td.frame.v1 and suppress legacy
+   *  dsp.bandpower / sync.matrix. Other channels (device.eeg, device.battery,
+   *  device.state, device.stats, device.info, system.status, command.ack)
+   *  are unaffected. */
+  frameMode?: boolean;
+  /** G-A FrameClock target rate. Default 30 Hz. */
+  frameRateHz?: number;
+}
+
 export class Unifier {
   private devices = new Map<string, DeviceState>();
   private syncPairs: SyncPair[] = [];
   private systemStatus: SystemStatus | null = null;
   private eegFlushInterval?: ReturnType<typeof setInterval>;
-  // G0: coalesce per-message OSC updates into one broadcast per frame tick.
-  // Without this, 30 Hz × 12 devices × 4 bands floods the WS layer.
+  // G0 (legacy): coalesce per-message OSC updates into one broadcast per
+  // frame tick. Without this, 30 Hz × 12 devices × 4 bands floods the WS
+  // layer. Only used when frameMode === false.
   private frameInterval?: ReturnType<typeof setInterval>;
   private bandpowerDirty = new Set<string>();
   private syncDirty = false;
 
-  constructor(private wss: GatewayWebSocketServer, private executor: CommandExecutor) {}
+  // G-A: frame pipeline (active when frameMode === true).
+  private readonly frameMode: boolean;
+  private readonly frameRateHz: number;
+  private frameClock?: FrameClock;
+  private assembler?: FrameAssembler;
+  /** True while processing one UDP OSC datagram — defers assembler writes. */
+  private oscInBatch = false;
+
+  constructor(
+    private wss: GatewayWebSocketServer,
+    private executor: CommandExecutor,
+    opts: UnifierOptions = {},
+  ) {
+    this.frameMode = opts.frameMode ?? false;
+    this.frameRateHz = Math.max(1, Math.floor(opts.frameRateHz ?? 30));
+    if (this.frameMode) {
+      this.assembler = new FrameAssembler({ fpsTarget: this.frameRateHz });
+    }
+  }
 
   start(): void {
     // Flush EEG buffers every 200ms (~5 Hz WebSocket updates)
     this.eegFlushInterval = setInterval(() => this.flushEEG(), 200);
-    const frameMs = Number(process.env.GATEWAY_FRAME_INTERVAL_MS) || 33;
-    this.frameInterval = setInterval(() => this.flushFrame(), frameMs);
+    if (this.frameMode) {
+      this.frameClock = new FrameClock(this.frameRateHz);
+      this.frameClock.start(() => this.emitFrame());
+    } else {
+      const frameMs = Number(process.env.GATEWAY_FRAME_INTERVAL_MS) || 33;
+      this.frameInterval = setInterval(() => this.flushFrame(), frameMs);
+    }
   }
 
   stop(): void {
     if (this.eegFlushInterval) clearInterval(this.eegFlushInterval);
     if (this.frameInterval) clearInterval(this.frameInterval);
+    this.frameClock?.stop();
+  }
+
+  isFrameMode(): boolean {
+    return this.frameMode;
+  }
+
+  getFrameClockStats(): ReturnType<FrameClock['getStats']> | null {
+    return this.frameClock ? this.frameClock.getStats() : null;
+  }
+
+  /** Called by OSCListener before each UDP datagram's messages. */
+  oscBatchStart(): void {
+    if (this.frameMode) this.oscInBatch = true;
+  }
+
+  /** Called by OSCListener after each UDP datagram — flush assembler once. */
+  oscBatchEnd(): void {
+    if (!this.frameMode) return;
+    this.oscInBatch = false;
+    if (!this.assembler) return;
+    for (const [, dev] of this.devices) {
+      if (dev.bandpower) {
+        this.assembler.noteBandpower(dev.deviceId, { ...dev.bandpower });
+      }
+    }
+    this.refreshAssemblerSync();
+  }
+
+  /** G-A: build one td.frame.v1 from the assembler and broadcast. */
+  private emitFrame(): void {
+    if (!this.assembler) return;
+    const frame = this.assembler.buildFrame();
+    if (!frame) return;
+    this.wss.broadcast(frame as unknown as WSMessage);
   }
 
   /** Drain coalesced bandpower / sync updates as one broadcast per device. */
@@ -154,7 +229,9 @@ export class Unifier {
       const shortId = batteryMatch[1];
       const deviceId = this.resolveShortId(shortId);
       this.updateDevice(deviceId, { battery: args[0] });
-      this.wss.broadcast({ type: 'device.battery', deviceId, level: args[0] });
+      if (!this.frameMode) {
+        this.wss.broadcast({ type: 'device.battery', deviceId, level: args[0] });
+      }
       return;
     }
 
@@ -165,7 +242,26 @@ export class Unifier {
       const deviceId = this.resolveShortId(shortId);
       const state = args[0] > 0.5 ? 'streaming' : 'connected';
       this.updateDevice(deviceId, { connectionState: state });
-      this.wss.broadcast({ type: 'device.state', deviceId, state, rssi: null });
+      if (!this.frameMode) {
+        this.wss.broadcast({ type: 'device.state', deviceId, state, rssi: null });
+      }
+      return;
+    }
+
+    const streamMatch = addr.match(/^\/neiry\/status\/([^/]+)\/streaming$/);
+    if (streamMatch && typeof args[0] === 'number') {
+      const shortId = streamMatch[1];
+      const deviceId = this.resolveShortId(shortId);
+      const streaming = args[0] > 0.5;
+      this.updateDevice(deviceId, { connectionState: streaming ? 'streaming' : 'connected' });
+      if (!this.frameMode) {
+        this.wss.broadcast({
+          type: 'device.state',
+          deviceId,
+          state: streaming ? 'streaming' : 'connected',
+          rssi: null,
+        });
+      }
       return;
     }
 
@@ -280,7 +376,8 @@ export class Unifier {
 
   // --- Send full state snapshot to a single client (called on connect) ---
   sendSnapshot(ws: WebSocket): void {
-    // Send device.info, state, battery, stats, bandpower for all known devices
+    // Send device.info, state, battery, stats for all known devices.
+    // Bandpower / sync ride a different channel depending on frameMode.
     for (const dev of this.devices.values()) {
       this.wss.sendTo(ws, {
         type: 'device.info',
@@ -301,12 +398,20 @@ export class Unifier {
         this.wss.sendTo(ws, { type: 'device.battery', deviceId: dev.deviceId, level: dev.battery });
       }
       this.wss.sendTo(ws, { type: 'device.stats', deviceId: dev.deviceId, ...dev.stats });
-      if (dev.bandpower) {
+      if (!this.frameMode && dev.bandpower) {
         this.wss.sendTo(ws, { type: 'dsp.bandpower', deviceId: dev.deviceId, ...dev.bandpower });
       }
     }
-    // Send sync pairs if any
-    if (this.syncPairs.length > 0) {
+    if (this.frameMode && this.assembler) {
+      // G-A: one-shot full snapshot frame so a freshly connected client
+      // sees current bandpower + sync + full status without waiting for
+      // changes (statusDelta is normally a real diff).
+      const snap = this.assembler.buildFullSnapshot();
+      if (snap) {
+        this.wss.sendTo(ws, snap as unknown as WSMessage);
+      }
+    } else if (this.syncPairs.length > 0) {
+      // Legacy path: send sync as standalone matrix.
       this.wss.sendTo(ws, { type: 'sync.matrix', pairs: this.syncPairs });
     }
     // Send system status if available
@@ -371,6 +476,7 @@ export class Unifier {
       this.broadcastDeviceInfo(dev);
     }
     Object.assign(dev, patch);
+    this.noteAssemblerStatus(deviceId);
   }
 
   private updateBandpower(deviceId: string, band: string, value: number): void {
@@ -380,6 +486,7 @@ export class Unifier {
       if (!this.lastAllBandpower) this.lastAllBandpower = {};
       (this.lastAllBandpower as Record<string, number>)[band] = value;
       this.bandpowerDirty.add('all');
+      // 'all' aggregate is not per-device; never feed FrameAssembler.
       return;
     }
     let dev = this.devices.get(deviceId);
@@ -391,6 +498,11 @@ export class Unifier {
     if (!dev.bandpower) dev.bandpower = { theta: 0, alpha: 0, beta: 0, gamma: 0 };
     (dev.bandpower as Record<string, number>)[band] = value;
     this.bandpowerDirty.add(deviceId);
+    // G-A: feed assembler once per UDP datagram (see oscBatchEnd) to avoid
+    // O(bands × devices) work per OSC message inside a tight loop.
+    if (this.assembler && !(this.frameMode && this.oscInBatch)) {
+      this.assembler.noteBandpower(deviceId, { ...dev.bandpower });
+    }
   }
 
   private updateSync(pairKey: string, metric: string, band: string, value: number): void {
@@ -404,6 +516,32 @@ export class Unifier {
     target[band] = value;
     // G0: mark dirty; one sync.matrix broadcast per tick, not per value.
     this.syncDirty = true;
+    if (!(this.frameMode && this.oscInBatch)) {
+      this.refreshAssemblerSync();
+    }
+  }
+
+  private refreshAssemblerSync(): void {
+    if (!this.assembler) return;
+    const inputs: SyncPairInput[] = this.syncPairs.map((p) => ({
+      devices: [p.devices[0], p.devices[1]],
+      metrics: { plv: p.plv, wpli: p.wpli, coherence: p.coherence },
+    }));
+    this.assembler.noteSync(inputs);
+  }
+
+  private noteAssemblerStatus(deviceId: string): void {
+    if (!this.assembler) return;
+    const dev = this.devices.get(deviceId);
+    if (!dev) return;
+    const status: DeviceStatus = {
+      state: dev.connectionState,
+      battery: dev.battery,
+      // No structured quality flag yet; keep stable token so dashboard can
+      // render a placeholder until DSP feeds quality summaries explicitly.
+      quality: dev.connectionState === 'streaming' ? 'ok' : 'unknown',
+    };
+    this.assembler.noteStatus(deviceId, status);
   }
 
   private resolveShortId(shortId: string): string {
@@ -429,7 +567,13 @@ export class Unifier {
       this.broadcastDeviceInfo(dev);
     }
     dev.stats = { ...dev.stats, [field]: value };
-    this.wss.broadcast({ type: 'device.stats', deviceId, ...dev.stats });
+    // G-A: DSP bundles can carry dozens of OSC messages per tick; broadcasting
+    // device.stats for each one floods the WS layer and starves FrameClock.
+    // Stats remain in DeviceState for sendSnapshot; live UI can read from
+    // td.frame.v1 statusDelta extensions in a future iteration.
+    if (!this.frameMode) {
+      this.wss.broadcast({ type: 'device.stats', deviceId, ...dev.stats });
+    }
   }
 
   private broadcastDeviceInfo(dev: DeviceState): void {

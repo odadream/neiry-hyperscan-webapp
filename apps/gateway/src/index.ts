@@ -10,6 +10,19 @@ import { CommandExecutor } from './command-executor.js';
 
 const WS_PORT = Number(process.env.GATEWAY_WS_PORT) || 8081;
 const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
+// G-A: feature flag. Default false to preserve legacy behaviour for any
+// untouched OSC/WS client; start-services.ps1 sets it to true so the
+// bundled dashboard always sees td.frame.v1.
+const FRAME_MODE = parseBool(process.env.GATEWAY_V2_FRAME_MODE, false);
+const FRAME_RATE_HZ = Number(process.env.GATEWAY_FRAME_RATE_HZ) || 30;
+
+function parseBool(value: string | undefined, fallback: boolean): boolean {
+  if (value === undefined) return fallback;
+  const v = value.trim().toLowerCase();
+  if (v === '1' || v === 'true' || v === 'yes' || v === 'on') return true;
+  if (v === '0' || v === 'false' || v === 'no' || v === 'off') return false;
+  return fallback;
+}
 
 async function main() {
   console.log('╔══════════════════════════════════════════╗');
@@ -17,6 +30,7 @@ async function main() {
   console.log('║  LSL + OSC → WebSocket                   ║');
   console.log('╚══════════════════════════════════════════╝');
   console.log(`[Config] WS port=${WS_PORT}, OSC port=${OSC_PORT}`);
+  console.log(`[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz`);
 
   // WebSocket server
   const wss = new GatewayWebSocketServer(WS_PORT);
@@ -26,7 +40,10 @@ async function main() {
   const executor = new CommandExecutor();
 
   // Unifier — merges all data sources
-  const unifier = new Unifier(wss, executor);
+  const unifier = new Unifier(wss, executor, {
+    frameMode: FRAME_MODE,
+    frameRateHz: FRAME_RATE_HZ,
+  });
   unifier.start();
 
   // Send current state to new dashboard clients
@@ -36,29 +53,51 @@ async function main() {
   wss.onCommand = (msg) => unifier.onCommand(msg);
   wss.onBridgeEvent = (event) => unifier.onBridgeEvent(event);
 
-  // LSL inlet — raw EEG
+  // LSL inlet — raw EEG (optional: skip in automated G-A smoke / headless gates
+  // where OSC-only ingress is enough — LSL child processes can starve the
+  // Node event loop and drag FrameClock below target fps).
   const lsl = new LSLInletManager((deviceId, sample) => {
     unifier.onEEGSample(deviceId, sample);
   });
-  await lsl.start();
+  const skipLsl = process.env.GATEWAY_SKIP_LSL === '1' || process.env.GATEWAY_SKIP_LSL === 'true';
+  if (skipLsl) {
+    console.log('[LSL] Skipped (GATEWAY_SKIP_LSL=true) — OSC + WS only');
+  } else {
+    await lsl.start();
+  }
 
   // OSC listener — bandpower, battery, sync
-  const osc = new OSCListener(OSC_PORT, (msg) => {
-    unifier.onOSCMessage(msg);
-  });
+  const osc = new OSCListener(
+    OSC_PORT,
+    (msg) => {
+      unifier.onOSCMessage(msg);
+    },
+    {
+      onBatchStart: () => unifier.oscBatchStart(),
+      onBatchEnd: () => unifier.oscBatchEnd(),
+    },
+  );
   osc.start();
 
-  // System monitor — CLI process, adapters
+  // System monitor — CLI process, adapters (optional: skip in headless gates —
+  // the first poll can block the event loop for seconds via execSync/curl).
+  const skipSysmon =
+    process.env.GATEWAY_SKIP_SYSTEM_MONITOR === '1' ||
+    process.env.GATEWAY_SKIP_SYSTEM_MONITOR === 'true';
   const sysmon = new SystemMonitor();
   sysmon.onUpdate = (status) => unifier.onSystemStatus(status);
-  sysmon.start();
+  if (skipSysmon) {
+    console.log('[System] monitor skipped (GATEWAY_SKIP_SYSTEM_MONITOR=true)');
+  } else {
+    sysmon.start();
+  }
 
   // Graceful shutdown
   const shutdown = () => {
     console.log('\n[Gateway] Shutting down...');
     lsl.stop();
     osc.stop();
-    sysmon.stop();
+    if (!skipSysmon) sysmon.stop();
     unifier.stop();
     wss.stop();
     process.exit(0);
