@@ -2,15 +2,19 @@
 
 Runbook for Gateway **frame mode**, smoke gate, and **esp32-bridge → Gateway** reconnect behavior (Phase A in [`gateway-v2-tech-design.md`](../architecture/gateway-v2-tech-design.md)).
 
-## G-A.5 — WebSocket outbound queue (2026-05-03)
+## G-A.5 / G-B — WebSocket outbound (2026-05-03)
 
-Gateway `GatewayWebSocketServer` (`apps/gateway/src/websocket-server.ts`) no longer calls `ws.send()` synchronously from `broadcast()` for every client on the hot path:
+Gateway `GatewayWebSocketServer` (`apps/gateway/src/websocket-server.ts`) no longer calls `ws.send()` synchronously from `broadcast()` for every client on the hot path.
 
-- **`td.frame.v1`:** at most one pending serialized frame per client; each new frame **replaces** the previous if it was not flushed yet (latest-only).
-- **All other JSON messages:** queued per client (FIFO, max **512**); if the client is slow, **oldest** non-frame messages are dropped first.
-- **Backpressure:** draining stops when `ws.bufferedAmount` exceeds **75%** of **4 MiB** per socket; drain resumes on the next `setImmediate` tick when the kernel buffer drains.
+**G-A.5 baseline:** `td.frame.v1` latest-only; bounded queues; **4 MiB** soft `bufferedAmount` cap.
 
-No env flag: behavior is always on. TouchDesigner / Dashboard clients should consume the socket regularly; under overload they still receive the freshest `td.frame.v1` when in frame mode.
+**G-B extension:** three **P0 > P1 > P2** lanes per client — P0 (e.g. `command.ack`, `device.state`, `system.status`), P1 (`td.frame.v1` latest-only), P2 (EEG, legacy dsp, `esp32.event`, …). P2 FIFO cap **384** per client, tightened to **96** when summed P2 backlog across all sockets exceeds **600**. Counters: `getTransportQoSCounters()` (`p0Dropped`, `p2Dropped`, `p1Coalesced`).
+
+No env flag for WS QoS: always on. TouchDesigner / Dashboard clients should read the socket promptly; under overload the freshest `td.frame.v1` is still prioritized in frame mode.
+
+### OSC compact (G-B, optional)
+
+When DSP runs with **`GATEWAY_OSC_COMPACT_MODE=true`** or `osc.compact_gateway: true` in `apps/dsp-engine/config.json`, the fast path sends **one** UDP message **`/neiry/compact/v1`** (JSON string) per frame instead of a large OSC bundle. Gateway accepts this **in addition** to legacy expanded OSC.
 
 ## Environment
 

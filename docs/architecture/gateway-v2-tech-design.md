@@ -119,12 +119,12 @@ Two modes:
 1. **Legacy mode** (default for v2 transition):
    - `/neiry/<id>/theta|alpha|beta|gamma`
    - `/neiry/sync/<pair>/<metric>/<band>`
-2. **Compact frame mode** (opt-in via `GATEWAY_OSC_COMPACT_MODE=true`):
-   - `/neiry/frame/id`
-   - `/neiry/frame/dev/<idx>/bands` (4 float args)
-   - `/neiry/frame/sync/<idx>` (packed tuple)
+2. **Compact frame mode** (G-B, opt-in) — one OSC message per tick:
+   - Address **`/neiry/compact/v1`**, single string argument: minified JSON `{ "v":1, "ts":…, "devices":[{ "id":"<mac>", "theta", "alpha", "beta", "gamma", "c", "y", "bat?" }], "avg"?, "sync"? }`.
+   - `c` / `y` = connected / streaming as `0`/`1` floats; optional `sync` array `{p,m,b,v}` for pair / metric / band / value.
+   - Enable in DSP: `osc.compact_gateway` in `apps/dsp-engine/config.json`, or env **`GATEWAY_OSC_COMPACT_MODE=true`** when starting `main.py` (sets `compact_gateway` at runtime). Gateway **always** parses this address alongside legacy bundle ingress.
 
-Gateway v2 **defaults to legacy mode** to avoid breaking existing TD patches. Compact mode is enabled explicitly when TD scene is updated.
+Gateway v2 **defaults to legacy expanded bundles** to avoid breaking existing deployments. Compact reduces UDP datagram size and Gateway parse work when enabled.
 
 ## Scheduling and QoS
 
@@ -246,12 +246,12 @@ Dashboard must show:
    - Drain respects `ws.bufferedAmount` soft cap (**75%** of max) to avoid piling into kernel buffer.
 2. **`MAX_BUFFERED_AMOUNT`:** per-socket cap lowered from **100 MB** to **4 MiB** for backpressure semantics (pause drain until the client drains TCP, instead of holding 100 MB in flight).
 
-### Phase B: Full QoS transport + OSC compact
+### Phase B: Full QoS transport + OSC compact — _done 2026-05-03_
 
-1. Formalize priority scheduler (`P0 > P1 > P2`) in `WSTransportQoS`.
-2. Add metrics and thresholds for automatic drop/degrade (CPU%, queue depth, client lag).
-3. Add OSC compact batch sender behind `GATEWAY_OSC_COMPACT_MODE=true`.
-4. Default legacy OSC remains enabled until TD scenes are migrated.
+1. **Priority scheduler (`P0 > P1 > P2`)** — `classifyWsOutboundPriority` + `WSTransportQoS` in `apps/gateway/src/websocket-server.ts`; per-client queues: P0 FIFO (cap 96), P1 latest-only `td.frame.v1`, P2 FIFO (cap 384 → 96 under summed P2 backlog > 600).
+2. **Metrics / pressure** — counters `p0Dropped`, `p2Dropped`, `p1Coalesced` via `GatewayWebSocketServer.getTransportQoSCounters()`; periodic P2 backlog sampler (5 s). Automatic CPU-based throttle deferred to observability phase.
+3. **OSC compact** — DSP `OSCSender._send_compact_gateway_json` + `osc.compact_gateway` / env `GATEWAY_OSC_COMPACT_MODE`; Gateway `Unifier.applyCompactGatewayJson` for `/neiry/compact/v1`.
+4. **Legacy default** — expanded OSC bundles unchanged when `compact_gateway` is false.
 
 ### Phase C: Observability
 

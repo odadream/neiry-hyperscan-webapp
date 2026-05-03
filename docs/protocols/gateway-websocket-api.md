@@ -7,6 +7,14 @@
 
 ---
 
+## OSC ingress (DSP → Gateway)
+
+Default: expanded **OSC bundles** on `GATEWAY_OSC_PORT` (default **7000**), one bundle per frame from `apps/dsp-engine` when `osc.bundle_mode` is true.
+
+**Compact mode (G-B, optional):** single message **`/neiry/compact/v1`** with one string argument (minified JSON). Same semantic content as the expanded bundle (per-device bandpower + status; optional `avg`, `sync`). Enable in DSP via `osc.compact_gateway` in config or environment **`GATEWAY_OSC_COMPACT_MODE=true`** when launching the DSP process. Gateway parses compact messages alongside legacy paths.
+
+---
+
 ## Quick Start
 
 Connect any WebSocket client to the Gateway and listen for incoming JSON messages.
@@ -405,6 +413,7 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
+| 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
 | 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |
 | 2026-04-26 | Initial API docs. Color labels changed to numbers (`1`, `2`, `3`). Scan fix allows stable 3-device discovery. |
