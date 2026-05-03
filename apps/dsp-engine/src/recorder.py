@@ -9,14 +9,38 @@ from typing import Dict, List, Optional
 import numpy as np
 
 
+# Repository root, derived from this file: apps/dsp-engine/src/recorder.py
+# parents[0]=src, [1]=dsp-engine, [2]=apps, [3]=repo root.
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _resolve_output_dir(output_dir: str) -> Path:
+    """Resolve recorder output directory.
+
+    Resolution order:
+      1. ``DSP_RECORDER_DIR`` env var (absolute or repo-relative);
+      2. The provided ``output_dir`` if absolute;
+      3. ``output_dir`` resolved against the repository root, so a config
+         value like ``"var/data/sessions"`` lands in ``<repo>/var/data/sessions``
+         regardless of the process current working directory.
+    """
+    env_override = os.environ.get("DSP_RECORDER_DIR", "").strip()
+    if env_override:
+        candidate = Path(env_override)
+        return candidate if candidate.is_absolute() else (_REPO_ROOT / candidate)
+    candidate = Path(output_dir)
+    return candidate if candidate.is_absolute() else (_REPO_ROOT / candidate)
+
+
 class SessionRecorder:
     """Record all DSP outputs to disk."""
-    
-    def __init__(self, output_dir: str = "var/data/sessions", 
+
+    def __init__(self, output_dir: str = "var/data/sessions",
                  tag: str = "neiry_lab", compression: str = "gzip"):
-        self.output_dir = Path(output_dir)
+        self.output_dir = _resolve_output_dir(output_dir)
         self.tag = tag
         self.compression = compression
+        print(f"[Recorder] Output directory resolved to: {self.output_dir}")
         
         self.session_id: Optional[str] = None
         self.session_path: Optional[Path] = None

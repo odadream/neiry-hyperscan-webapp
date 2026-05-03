@@ -1,4 +1,5 @@
 """DSP Engine main entry point."""
+import json
 import os
 import sys
 import time
@@ -193,17 +194,29 @@ class DSPEngine:
         self._last_impedance_check = 0
     
     def init_devices(self):
-        """Initialize device pipelines from config."""
+        """Initialize device pipelines from config.
+
+        Each device is matched on the LSL side by its 4-char MAC suffix
+        (``DeviceConfig.mac_suffix``); placeholder MACs ``00:00:00:00:00:0N``
+        in config.json still get unique suffixes (``000n``) so the 12-device
+        mock generator can target them.
+        """
         for dev in self.config.devices:
-            stream_name = dev.lsl_stream_name or f"Neiry-{dev.mac}"
-            self.lsl.add_device(dev.label, stream_name)
+            self.lsl.add_device(
+                label=dev.label,
+                mac_suffix=dev.mac_suffix,
+                stream_name=dev.lsl_stream_name,
+            )
             self.pipelines[dev.label] = DevicePipeline(
                 label=dev.label,
                 serial=dev.serial,
                 mac=dev.mac,
                 config=self.config,
             )
-            print(f"[Engine] Registered device {dev.label} (MAC: {dev.mac})")
+            print(
+                f"[Engine] Registered device {dev.label} "
+                f"(MAC: {dev.mac}, suffix: {dev.mac_suffix})"
+            )
     
     def connect(self, timeout: float = 10.0) -> Dict[str, bool]:
         """Connect to all LSL streams."""
@@ -391,14 +404,16 @@ def main():
     """Entry point."""
     config_path = os.environ.get("DSP_CONFIG", "apps/dsp-engine/config.json")
     config = load_config(config_path)
-    
+
     engine = DSPEngine(config)
     engine.init_devices()
-    
-    # Connect
-    results = engine.connect(timeout=15.0)
+
+    # Connect: single shared resolve_streams() under the hood, so a longer
+    # wait is cheap and lets late-arriving outlets register.
+    connect_timeout = float(os.environ.get("DSP_CONNECT_TIMEOUT", "10.0"))
+    results = engine.connect(timeout=connect_timeout)
     print(f"[Main] Connection results: {results}")
-    
+
     if not any(results.values()):
         print("[Main] No devices connected. Exiting.")
         return
@@ -406,9 +421,12 @@ def main():
     # Start
     engine.start()
     
-    # Auto-start recording if configured
-    if config.recorder.auto_start_on_stream:
+    # Auto-start recording if configured (or explicitly requested via env)
+    auto_record_env = os.environ.get("DSP_AUTO_RECORD", "").strip().lower()
+    auto_record = config.recorder.auto_start_on_stream or auto_record_env in ("1", "true", "yes")
+    if auto_record:
         engine.start_recording()
+        print(f"[Main] Recording auto-started (env={auto_record_env or 'unset'}).")
     
     # Run until interrupted
     def signal_handler(sig, frame):
@@ -426,6 +444,27 @@ def main():
         active = sum(1 for d in stats['devices'].values() if d['streaming'])
         print(f"[Main] Active devices: {active}/{len(stats['devices'])}, "
               f"Recording: {stats['recording']['active']}")
+
+        # Machine-readable stats line for gate scripts (one JSON per second).
+        # Schema: { ts, devices: { label: {connected, streaming, samples} },
+        #          connected_count, streaming_count, recording: bool }
+        gate_stats = {
+            "ts": time.time(),
+            "devices": {
+                label: {
+                    "connected": d["connected"],
+                    "streaming": d["streaming"],
+                    "samples": d["samples"],
+                }
+                for label, d in stats["devices"].items()
+            },
+            "connected_count": sum(
+                1 for d in stats["devices"].values() if d["connected"]
+            ),
+            "streaming_count": active,
+            "recording": stats["recording"]["active"],
+        }
+        print(f"[stats] {json.dumps(gate_stats, separators=(',', ':'))}", flush=True)
 
 
 if __name__ == "__main__":
