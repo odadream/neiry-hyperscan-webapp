@@ -134,6 +134,40 @@ export class SerialTransport {
     });
   }
 
+  /**
+   * G-D D-3: trigger an ESP32 hard reset by pulsing DTR.
+   *
+   * On Windows + ESP32-C5 USB Serial/JTAG the auto-reset circuit on the
+   * dev kit grounds EN when DTR is asserted, causing
+   * `rst:0x15 (USB_UART_HPSYS)` and a clean reboot. The pulse holds DTR
+   * high for `pulseMs` (default 50 ms) and restores the production
+   * `dtr=false / rts=false` afterwards. TCP-relay transports (used in
+   * production via `serial-relay.py`) cannot drive DTR — calling
+   * `pulseDtr()` over TCP rejects with a clear error so callers can
+   * fall back to a software reset path.
+   */
+  async pulseDtr(pulseMs: number = 50): Promise<void> {
+    if (this.isTcp) {
+      throw new Error('pulseDtr unsupported over TCP relay; use direct serial');
+    }
+    if (!this.port || !this.port.isOpen) {
+      throw new Error('Serial port closed; cannot pulse DTR');
+    }
+    await new Promise<void>((resolve, reject) => {
+      this.port!.set({ dtr: true, rts: false }, (err: Error | null | undefined) => {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+    await new Promise<void>((resolve) => setTimeout(resolve, Math.max(20, pulseMs)));
+    await new Promise<void>((resolve, reject) => {
+      this.port!.set({ dtr: false, rts: false }, (err: Error | null | undefined) => {
+        if (err) reject(err);
+        else resolve();
+      });
+    });
+  }
+
   async send(command: BridgeCommand): Promise<void> {
     const payload = `${JSON.stringify(command)}\n`;
     if (this.isTcp) {

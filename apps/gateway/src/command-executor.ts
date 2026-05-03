@@ -1,4 +1,6 @@
-// Executes dashboard commands by spawning or signaling CLI processes.
+// Executes dashboard commands by spawning or signaling CLI processes,
+// proxying to the DSP control server (G-D D-3), or running internal Gateway
+// sequencers (G-D D-7 system reboot).
 
 import { spawn, execSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
@@ -10,9 +12,24 @@ const PID_FILE = join(tmpdir(), 'neiry-cli.pid');
 const CLI_ROOT = 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp\\apps\\cli';
 const TSX_CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
+const DSP_CONTROL_URL =
+  process.env.DSP_CONTROL_URL?.trim() ||
+  `http://127.0.0.1:${process.env.DSP_CONTROL_PORT || '8082'}`;
+
+export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system';
+
 export interface CommandResult {
   success: boolean;
   message: string;
+}
+
+export interface ScopedCommand {
+  scope: CommandScope;
+  action: string;
+  deviceId?: string;
+  params?: Record<string, unknown>;
+  /** Optional correlation id, surfaced verbatim on the resulting ack. */
+  id?: string;
 }
 
 interface PendingCommand {
@@ -24,29 +41,202 @@ export class CommandExecutor {
   private cliProc?: ReturnType<typeof spawn>;
   private pendingCommands = new Map<string, PendingCommand>();
 
+  /** Legacy single-arg entry (still used by older `command.ack` paths). */
   async execute(action: string, deviceId?: string): Promise<CommandResult> {
+    return this.executeScoped(this.classifyLegacy(action, deviceId));
+  }
+
+  async executeScoped(cmd: ScopedCommand): Promise<CommandResult> {
+    switch (cmd.scope) {
+      case 'global':
+        return this.executeGlobal(cmd.action);
+      case 'device':
+        return this.executeDevice(cmd.action, cmd.deviceId, cmd.params);
+      case 'session':
+        return this.executeSession(cmd.action, cmd.params);
+      case 'calibration':
+        return this.executeCalibration(cmd.action, cmd.deviceId);
+      case 'system':
+        return this.executeSystem(cmd.action);
+      default:
+        return { success: false, message: `Unknown scope: ${String(cmd.scope)}` };
+    }
+  }
+
+  // --- Routing helpers ----------------------------------------------------
+
+  private classifyLegacy(action: string, deviceId?: string): ScopedCommand {
+    if (action === 'start_all' || action === 'stop_all' || action === 'scan' ||
+        action === 'release' || action === 'pair_mode' || action === 'rescan' ||
+        action === 'connect_all' || action === 'disconnect_all') {
+      return { scope: 'global', action };
+    }
+    if (action === 'connect' || action === 'disconnect' || action === 'start' ||
+        action === 'stop' || action === 'validate' || action === 'bipolar.toggle') {
+      return { scope: 'device', action, deviceId };
+    }
+    return { scope: 'global', action };
+  }
+
+  private async executeGlobal(action: string): Promise<CommandResult> {
     switch (action) {
       case 'start_all':
         return this.startCLI();
       case 'stop_all':
         return this.stopCLI();
       case 'scan':
+      case 'rescan':
         return this.scanRestart();
       case 'release':
         return this.releaseDevices();
+      case 'connect_all':
+      case 'disconnect_all':
+        // Forwarded to CLI IPC as broadcast actions; CLI fans out per-device.
+        return this.sendCLIBroadcast(action);
       case 'pair_mode':
-        return { success: false, message: 'Pair mode requires manual hotswap CLI. Use: python hotswap/hotswap.py pair --device <MAC>' };
-      case 'connect':
-      case 'disconnect':
-      case 'start':
-      case 'stop':
-        if (!deviceId) {
-          return { success: false, message: `${action} requires deviceId` };
-        }
-        return this.sendDeviceCommand(action, deviceId);
+        return {
+          success: false,
+          message:
+            'Pair mode requires manual hotswap CLI. Use: python hotswap/hotswap.py pair --device <MAC>',
+        };
       default:
-        return { success: false, message: `Unknown command: ${action}` };
+        return { success: false, message: `Unknown global action: ${action}` };
     }
+  }
+
+  private async executeDevice(
+    action: string,
+    deviceId: string | undefined,
+    params: Record<string, unknown> | undefined,
+  ): Promise<CommandResult> {
+    if (!deviceId) {
+      return { success: false, message: `${action} requires deviceId` };
+    }
+    if (action === 'bipolar.toggle') {
+      // Resolve enabled flag locally if the dashboard sends one; otherwise
+      // leave to DSP to flip the boolean.
+      const enabled = params?.enabled;
+      try {
+        const resp = await this.postDsp(`/api/bipolar/${encodeURIComponent(deviceId)}`, {
+          enabled: typeof enabled === 'boolean' ? enabled : true,
+        });
+        return { success: !!resp.ok, message: resp.message };
+      } catch (err) {
+        return {
+          success: false,
+          message: `bipolar relay failed: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    if (action === 'validate') {
+      // Future: drive impedance/SDK validation via CLI. For now ack stub.
+      return this.sendDeviceCommand('impedance', deviceId);
+    }
+    return this.sendDeviceCommand(action, deviceId);
+  }
+
+  private async executeSession(
+    action: string,
+    params: Record<string, unknown> | undefined,
+  ): Promise<CommandResult> {
+    if (action === 'start') {
+      try {
+        const resp = await this.postDsp('/api/session/start', params ?? {});
+        return { success: !!resp.ok, message: resp.message };
+      } catch (err) {
+        return {
+          success: false,
+          message: `session.start relay failed: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    if (action === 'stop') {
+      try {
+        const resp = await this.postDsp('/api/session/stop', {});
+        return { success: !!resp.ok, message: resp.message };
+      } catch (err) {
+        return {
+          success: false,
+          message: `session.stop relay failed: ${err instanceof Error ? err.message : String(err)}`,
+        };
+      }
+    }
+    return { success: false, message: `Unknown session action: ${action}` };
+  }
+
+  private async executeCalibration(
+    action: string,
+    deviceId: string | undefined,
+  ): Promise<CommandResult> {
+    if (action !== 'start') {
+      return { success: false, message: `Unknown calibration action: ${action}` };
+    }
+    if (!deviceId) {
+      return { success: false, message: 'calibration.start requires deviceId' };
+    }
+    try {
+      const resp = await this.postDsp('/api/calibration/start', { deviceId });
+      return { success: !!resp.ok, message: resp.message };
+    } catch (err) {
+      return {
+        success: false,
+        message: `calibration relay failed: ${err instanceof Error ? err.message : String(err)}`,
+      };
+    }
+  }
+
+  private async executeSystem(action: string): Promise<CommandResult> {
+    if (action === 'reboot') {
+      // Real sequencer ships in D-7. For now surface an explicit not-implemented.
+      return {
+        success: false,
+        message: 'system.reboot sequencer is not implemented yet (G-D D-7).',
+      };
+    }
+    return { success: false, message: `Unknown system action: ${action}` };
+  }
+
+  // --- DSP HTTP relay -----------------------------------------------------
+
+  private async postDsp(
+    path: string,
+    body: Record<string, unknown>,
+  ): Promise<{ ok: boolean; message: string; data?: unknown }> {
+    const url = `${DSP_CONTROL_URL}${path}`;
+    let resp: Response;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(5000),
+      });
+    } catch (err) {
+      throw new Error(
+        `unable to reach DSP control server at ${url}: ${err instanceof Error ? err.message : String(err)}`,
+      );
+    }
+    let data: unknown = null;
+    try {
+      data = await resp.json();
+    } catch {
+      /* not JSON */
+    }
+    const dataObj = (data ?? {}) as Record<string, unknown>;
+    if (!resp.ok) {
+      const msg = (dataObj.error as string) || `DSP HTTP ${resp.status}`;
+      return { ok: false, message: msg, data };
+    }
+    const messageParts: string[] = [];
+    if (typeof dataObj.session_path === 'string') messageParts.push(dataObj.session_path);
+    if (typeof dataObj.deviceId === 'string') messageParts.push(`device=${dataObj.deviceId}`);
+    if (typeof dataObj.bipolar === 'boolean') messageParts.push(`bipolar=${dataObj.bipolar}`);
+    if (typeof dataObj.duration_sec === 'number') messageParts.push(`${dataObj.duration_sec}s`);
+    return {
+      ok: true,
+      message: messageParts.length ? `OK ${messageParts.join(' ')}` : `OK ${path}`,
+      data,
+    };
   }
 
   private getCLIPid(): number | null {
@@ -175,6 +365,28 @@ export class CommandExecutor {
 
       this.pendingCommands.set(id, { resolve, timeout });
       this.cliProc.send({ id, action, deviceId });
+    });
+  }
+
+  /**
+   * Fan-out helper for `connect_all` / `disconnect_all`. The CLI does not yet
+   * accept these as first-class actions; we send the broadcast verbatim and
+   * rely on the CLI ipc-router to handle (or warn). If the CLI is not running
+   * we surface a soft error so the dashboard pill flips to amber, not red.
+   */
+  private sendCLIBroadcast(action: string): Promise<CommandResult> {
+    return new Promise((resolve) => {
+      if (!this.cliProc || this.cliProc.killed) {
+        resolve({ success: false, message: `CLI not running for ${action}` });
+        return;
+      }
+      const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const timeout = setTimeout(() => {
+        this.pendingCommands.delete(id);
+        resolve({ success: false, message: `Command timeout (${action})` });
+      }, 15000);
+      this.pendingCommands.set(id, { resolve, timeout });
+      this.cliProc.send({ id, action });
     });
   }
 }

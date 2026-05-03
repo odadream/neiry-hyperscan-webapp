@@ -490,15 +490,33 @@ export class Unifier {
   // --- Commands from dashboard ---
   async onCommand(msg: WSMessage): Promise<void> {
     console.log('[Unifier] Command received:', msg);
-    const action = (msg as Record<string, unknown>).action as string;
-    const deviceId = (msg as Record<string, unknown>).deviceId as string | undefined;
+    const raw = msg as Record<string, unknown>;
+    const action = String(raw.action ?? '');
+    const deviceId = typeof raw.deviceId === 'string' ? raw.deviceId : undefined;
+    const id = typeof raw.id === 'string' ? raw.id : undefined;
+    const params =
+      raw.params && typeof raw.params === 'object'
+        ? (raw.params as Record<string, unknown>)
+        : undefined;
+    const scope = typeof raw.scope === 'string' ? raw.scope : undefined;
 
-    const result = await this.executor.execute(action, deviceId);
+    const result = scope
+      ? await this.executor.executeScoped({
+          scope: scope as 'global' | 'device' | 'session' | 'calibration' | 'system',
+          action,
+          deviceId,
+          params,
+          id,
+        })
+      : await this.executor.execute(action, deviceId);
+
     this.wss.broadcast({
       type: 'command.ack',
       action,
       status: result.success ? 'success' : 'error',
       message: result.message,
+      ...(id ? { id } : {}),
+      ...(scope ? { scope } : {}),
     });
   }
 

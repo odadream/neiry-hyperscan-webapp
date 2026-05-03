@@ -18,6 +18,7 @@ from quality import SignalQualityTracker
 from artifacts import ArtifactDetector
 from osc_sender import OSCSender
 from recorder import SessionRecorder
+from control_server import DSPControlServer
 
 
 class DevicePipeline:
@@ -193,6 +194,17 @@ class DSPEngine:
         
         # Impedance tracking
         self._last_impedance_check = 0
+
+        # G-D D-3: optional informational filter for /api/session/start; the
+        # recorder still opens CSVs for every registered pipeline.
+        self.requested_recording_devices: Optional[list] = None
+
+        # G-D D-3: HTTP control surface (Gateway proxies session/calibration/
+        # bipolar commands here). Started in start() so binding happens after
+        # the rest of the engine is initialised.
+        control_port = int(os.environ.get("DSP_CONTROL_PORT", "8082"))
+        self.control_server: Optional[DSPControlServer] = None
+        self._control_port = control_port
     
     def init_devices(self):
         """Initialize device pipelines from config.
@@ -252,6 +264,12 @@ class DSPEngine:
         self._update_thread = threading.Thread(target=self._update_loop, daemon=True)
         self._update_thread.start()
         
+        # G-D D-3: HTTP control surface for Gateway-proxied commands.
+        skip_control = os.environ.get("DSP_SKIP_CONTROL_SERVER", "").strip().lower()
+        if skip_control not in ("1", "true", "yes", "on"):
+            self.control_server = DSPControlServer(self, port=self._control_port)
+            self.control_server.start()
+
         print("[Engine] DSP Engine started.")
     
     def stop(self):
@@ -261,6 +279,9 @@ class DSPEngine:
         self.lsl.stop_all()
         if self._update_thread:
             self._update_thread.join(timeout=3.0)
+        if self.control_server is not None:
+            self.control_server.stop()
+            self.control_server = None
         self.recorder.stop()
         print("[Engine] DSP Engine stopped.")
     

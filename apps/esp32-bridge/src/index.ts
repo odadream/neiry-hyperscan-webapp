@@ -198,6 +198,40 @@ async function main(): Promise<void> {
       );
       return;
     }
+    if (req.method === 'POST' && req.url === '/reboot') {
+      // G-D D-3: hard-reset the ESP32 by pulsing DTR. Caller can override
+      // pulse width via JSON body { "pulseMs": <number> }; default 50 ms.
+      let body = '';
+      req.on('data', (chunk) => { body += chunk; });
+      req.on('end', () => {
+        let pulseMs = 50;
+        try {
+          if (body) {
+            const parsed = JSON.parse(body) as { pulseMs?: unknown };
+            if (typeof parsed.pulseMs === 'number' && parsed.pulseMs >= 20) {
+              pulseMs = Math.min(2000, Math.floor(parsed.pulseMs));
+            }
+          }
+        } catch {
+          /* ignore malformed body, use default */
+        }
+        serial
+          .pulseDtr(pulseMs)
+          .then(() => {
+            logger.info('reboot-pulse', { moduleId: config.moduleId, pulseMs });
+            res.statusCode = 202;
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ ok: true, moduleId: config.moduleId, pulseMs }));
+          })
+          .catch((err: Error) => {
+            logger.warn('reboot-pulse-failed', { message: err.message });
+            res.statusCode = 500;
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ ok: false, error: err.message }));
+          });
+      });
+      return;
+    }
     if (req.method === 'POST' && req.url === '/command') {
       let body = '';
       req.on('data', (chunk) => { body += chunk; });
