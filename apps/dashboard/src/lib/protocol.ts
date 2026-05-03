@@ -107,6 +107,90 @@ export interface WSDeviceImpedanceMessage {
   timestamp: number;
 }
 
+/**
+ * G-D Dashboard v3 contracts (planned/active depending on DSP/Gateway phase).
+ *
+ * All messages below are emitted by Gateway based on either OSC input from DSP
+ * or internal Gateway events. They are versioned `*.v1` and live alongside the
+ * legacy `device.impedance` placeholder while we cut over.
+ */
+
+/** Per-device channel quality, 1 Hz cadence. */
+export interface WSDeviceQualityV1 {
+  type: 'device.quality.v1';
+  deviceId: string;
+  channels: Record<string, 'good' | 'fair' | 'bad'>;
+  notOnHead: boolean;
+  ts: number;
+}
+
+/** Per-device artifact events, sporadic. */
+export interface WSDeviceArtifactsV1 {
+  type: 'device.artifacts.v1';
+  deviceId: string;
+  events: {
+    kind: 'blink' | 'jaw_clench' | 'saturation' | 'baseline_drift';
+    channels: string[];
+    ts: number;
+    durationMs: number;
+    amplitude: number;
+  }[];
+}
+
+/** Per-device impedance kΩ snapshot. Replaces the legacy `device.impedance` placeholder. */
+export interface WSDeviceImpedanceV1 {
+  type: 'device.impedance.v1';
+  deviceId: string;
+  channels: Record<string, number>;
+  ts: number;
+}
+
+/** Recording session status. Emitted on transitions and periodically while recording. */
+export interface WSSessionStatusV1 {
+  type: 'session.status.v1';
+  sessionId: string | null;
+  recording: boolean;
+  startedAt: number | null;
+  path: string | null;
+  devices: string[];
+  ts: number;
+}
+
+/** Calibration progress for a single device. */
+export interface WSCalibrationStatusV1 {
+  type: 'calibration.status.v1';
+  deviceId: string;
+  state: 'idle' | 'running' | 'done' | 'failed';
+  progress: number;
+  baseline?: Record<string, number>;
+  message?: string;
+  ts: number;
+}
+
+/** System reboot orchestration progress (D-7). */
+export interface WSSystemRebootStatusV1 {
+  type: 'system.reboot.status.v1';
+  step: number;
+  totalSteps: number;
+  message: string;
+  ok: boolean;
+  done: boolean;
+  ts: number;
+}
+
+/**
+ * Optional dedicated full sync matrix channel for Dashboard's Sync Graph.
+ * Cadence ~5 Hz, carries all 3 metrics × N bands × M pairs; Gateway falls back
+ * to packing one metric+bands into `td.frame.v1.sync` when this channel is off.
+ */
+export interface WSSyncMatrixV1 {
+  type: 'sync.matrix.v1';
+  ts: number;
+  metrics: string[];
+  bands: string[];
+  pairs: { a: string; b: string; v: Record<string, number[]> }[];
+}
+
 export interface WSSystemStatus {
   type: 'system.status';
   modules: Record<string, boolean>;
@@ -120,6 +204,25 @@ export interface WSCommandAck {
   action: string;
   status: string;
   message: string;
+  /** Correlation id, present when the originating command carried one. */
+  id?: string;
+}
+
+/**
+ * G-D scoped command schema sent from Dashboard to Gateway. Routed by Gateway
+ * `command-executor` to the right backend (CLI IPC, DSP HTTP, bridge HTTP, or
+ * an internal sequencer) based on `scope`.
+ */
+export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system';
+
+export interface WSCommand {
+  type: 'command';
+  scope: CommandScope;
+  action: string;
+  deviceId?: string;
+  params?: Record<string, unknown>;
+  /** Optional correlation id, echoed back in the matching `command.ack`. */
+  id?: string;
 }
 
 /**
@@ -170,7 +273,14 @@ export type WSMessage =
   | WSTdFrameV1
   | WSSystemStatus
   | WSCommandAck
-  | WSGatewayHealthV1;
+  | WSGatewayHealthV1
+  | WSDeviceQualityV1
+  | WSDeviceArtifactsV1
+  | WSDeviceImpedanceV1
+  | WSSessionStatusV1
+  | WSCalibrationStatusV1
+  | WSSystemRebootStatusV1
+  | WSSyncMatrixV1;
 
 export interface EEGPoint {
   timestamp: number;

@@ -365,11 +365,23 @@ System health snapshot (adapters, modules, ports).
 
 ---
 
+## G-D Dashboard v3 contracts (planned)
+
+The following messages are introduced in milestone **G-D** (Dashboard v3). They are planned in `apps/dashboard/src/lib/protocol.ts` (D-0) and become live as DSP/Gateway phases land. Until each one is wired the Dashboard stores accept the message type silently; Gateway never emits unknown types.
+
+- **`device.quality.v1`** — per-device channel quality (`good`/`fair`/`bad` per channel + `notOnHead`), 1 Hz, classified WS **P2**.
+- **`device.artifacts.v1`** — burst of artifact events (blink/jaw_clench/saturation/baseline_drift), sporadic, WS **P2**.
+- **`device.impedance.v1`** — replaces the legacy `device.impedance` placeholder; kΩ per channel + ts, ~0.1 Hz, WS **P2**.
+- **`session.status.v1`** — recording session metadata (sessionId, recording, startedAt, path, devices), emitted on transitions and ~1 Hz while recording, WS **P0**.
+- **`calibration.status.v1`** — per-device calibration state (`idle|running|done|failed` + 0..1 progress + optional baseline), WS **P2**.
+- **`system.reboot.status.v1`** — Gateway-side reboot sequencer progress (step/totalSteps/message/ok/done), WS **P0**.
+- **`sync.matrix.v1`** *(optional dedicated channel)* — full PLV/wPLI/Coherence × all bands × all pairs, ~5 Hz, WS **P2**. When off, Dashboard derives a single-metric view from `td.frame.v1.sync` instead.
+
 ## Outbound Messages (Client → Gateway)
 
-The client can send commands to control devices. Gateway forwards them to the CLI process via IPC.
+The client can send commands to control devices. Gateway forwards them to the CLI process (per-device + global), the DSP control server (session/calibration), or runs them itself (system reboot).
 
-### Command message
+### Legacy command shape (still accepted)
 
 ```json
 {
@@ -379,14 +391,37 @@ The client can send commands to control devices. Gateway forwards them to the CL
 }
 ```
 
+**Per-device actions:** `connect`, `disconnect`, `start`, `stop`  
+**Global actions (no `deviceId`):** `start_all`, `stop_all`, `scan`, `release`
+
+### G-D scoped command shape (preferred)
+
+```json
+{
+  "type": "command",
+  "scope": "session",
+  "action": "start",
+  "params": { "devices": ["1", "3", "4"] },
+  "id": "c-1734400000-abc"
+}
+```
+
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | yes | Must be `"command"` |
-| `action` | string | yes | `connect`, `disconnect`, `start`, `stop` |
-| `deviceId` | string | yes* | Device MAC (*required for per-device actions) |
+| `scope` | string | yes | `global`, `device`, `session`, `calibration`, `system` |
+| `action` | string | yes | Scope-specific verb (see table below) |
+| `deviceId` | string | scope=device | Device id (label or MAC) |
+| `params` | object | no | Action-specific arguments |
+| `id` | string | no | Correlation id, echoed in matching `command.ack.id` |
 
-**Per-device actions:** `connect`, `disconnect`, `start`, `stop`  
-**Global actions (no `deviceId`):** `start_all`, `stop_all`, `scan`, `release`
+**Scoped action matrix:**
+
+- `global` → `scan`, `connect_all`, `disconnect_all`, `start_all`, `stop_all`, `pair_mode`, `release`
+- `device` → `connect`, `disconnect`, `start`, `stop`, `validate`, `bipolar.toggle`
+- `session` → `start`, `stop`
+- `calibration` → `start`
+- `system` → `reboot`
 
 ### Acknowledgment response
 
@@ -468,6 +503,7 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
+| 2026-05-03 | **G-D D-0:** Dashboard v3 contracts declared (planned): `device.quality.v1`, `device.artifacts.v1`, `device.impedance.v1`, `session.status.v1`, `calibration.status.v1`, `system.reboot.status.v1`, optional `sync.matrix.v1`. New scoped command schema (`scope`, `action`, `deviceId?`, `params?`, `id?`). |
 | 2026-05-03 | **G-C.5:** `GATEWAY_AUTO_DEGRADE`; `gateway.health.v1.degradation`; `GatewayDegradationController` (3-tick enter / 5-tick exit); `FrameClock.setRateHz`; assembler sync band reduction; `setGc55TransportDegraded`. |
 | 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). |
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
