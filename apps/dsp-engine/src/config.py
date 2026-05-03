@@ -11,7 +11,19 @@ class DeviceConfig:
     label: str           # e.g. "4", "5"
     serial: str          # e.g. "822058"
     mac: str             # full MAC, e.g. "c0:33:3e:e4:e5:1c"
-    lsl_stream_name: str = ""  # auto-resolved if empty
+    lsl_stream_name: str = ""  # legacy: explicit LSL name; if empty, match by mac suffix
+
+    @property
+    def mac_suffix(self) -> str:
+        """Last 2 bytes of MAC without colons, lower-case (e.g. 'e51c').
+
+        Bridge publishes streams as ``Neiry-<moduleId>-<mac.slice(-5)>``
+        (apps/esp32-bridge/src/index.ts), which yields 4 hex chars after
+        stripping ':'. Mock generator uses ``Neiry-mock-<mac4>``.
+        Matching by this suffix decouples DSP from which ESP module a
+        particular headband currently runs on.
+        """
+        return self.mac.replace(':', '').lower()[-4:]
 
 
 @dataclass

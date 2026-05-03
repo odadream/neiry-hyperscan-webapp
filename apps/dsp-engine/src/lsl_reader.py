@@ -7,41 +7,75 @@ from pylsl import StreamInlet, resolve_byprop, resolve_streams, proc_clocksync, 
 
 
 class LSLDeviceReader:
-    """Reader for a single LSL stream."""
-    
-    def __init__(self, stream_name: str, label: str, expected_channels: int = 4):
-        self.stream_name = stream_name
+    """Reader for a single LSL stream.
+
+    Streams are matched by **mac suffix** (last 4 hex chars, lower-case),
+    not by full name. Bridge publishes ``Neiry-<moduleId>-<mac4>`` and the
+    mock generator publishes ``Neiry-mock-<mac4>``; both belong to the same
+    headband, so DSP should consume whichever is available.
+
+    Backwards-compat: if ``mac_suffix`` is empty but ``stream_name`` is
+    provided, fall back to substring match on full name (legacy path used
+    by older configs).
+    """
+
+    def __init__(
+        self,
+        label: str,
+        mac_suffix: str = "",
+        stream_name: str = "",
+        expected_channels: int = 4,
+    ):
         self.label = label
+        self.mac_suffix = mac_suffix.lower()
+        self.stream_name = stream_name
         self.expected_channels = expected_channels
-        
+
         self.inlet: Optional[StreamInlet] = None
         self.connected = False
+        self.resolved_name: Optional[str] = None
         self.sample_rate = 250.0
         self._callback: Optional[Callable] = None
         self._thread: Optional[threading.Thread] = None
         self._stop_event = threading.Event()
         self.samples_received = 0
-    
+
+    def _matches(self, name: str) -> bool:
+        """Decide whether an advertised LSL stream belongs to this device."""
+        n = name.lower()
+        if self.mac_suffix:
+            return n.endswith(self.mac_suffix)
+        if self.stream_name:
+            return self.stream_name.lower() in n
+        return False
+
     def connect(self, timeout: float = 10.0) -> bool:
         """Resolve and connect to LSL stream.
-        
+
         On Windows, resolve_byprop is unreliable across process boundaries.
         We use resolve_streams() and filter locally.
         """
-        print(f"[LSL] Resolving stream '{self.stream_name}' for device {self.label}...")
+        target = self.mac_suffix or self.stream_name or "<unknown>"
+        print(f"[LSL] Resolving stream for device {self.label} (match='{target}')...")
         streams = resolve_streams(timeout)
-        streams = [s for s in streams if s.type() == 'EEG' and self.stream_name in s.name()]
-        
-        if not streams:
-            print(f"[LSL] Stream '{self.stream_name}' not found for {self.label}")
+        return self.connect_from(streams)
+
+    def connect_from(self, streams) -> bool:
+        """Pick a matching stream from a pre-resolved list and bind an inlet."""
+        target = self.mac_suffix or self.stream_name or "<unknown>"
+        candidates = [s for s in streams if s.type() == 'EEG' and self._matches(s.name())]
+
+        if not candidates:
+            print(f"[LSL] No stream matching '{target}' for device {self.label}")
             return False
-        
-        self.inlet = StreamInlet(streams[0], 
+
+        self.inlet = StreamInlet(candidates[0],
                                  processing_flags=proc_clocksync | proc_dejitter)
         info = self.inlet.info()
         self.sample_rate = info.nominal_srate()
-        print(f"[LSL] Connected to {self.stream_name} @ {self.sample_rate}Hz, "
-              f"channels={info.channel_count()}")
+        self.resolved_name = info.name()
+        print(f"[LSL] Connected to {self.resolved_name} @ {self.sample_rate}Hz, "
+              f"channels={info.channel_count()} (device {self.label})")
         self.connected = True
         return True
     
@@ -91,9 +125,15 @@ class LSLMultiReader:
         self.readers: Dict[str, LSLDeviceReader] = {}
         self._global_callback: Optional[Callable] = None
     
-    def add_device(self, label: str, stream_name: str):
-        """Add a device to monitor."""
-        reader = LSLDeviceReader(stream_name, label)
+    def add_device(self, label: str, mac_suffix: str = "", stream_name: str = ""):
+        """Add a device to monitor.
+
+        Prefer ``mac_suffix`` (e.g. ``'e51c'``) — it matches both the bridge
+        name template ``Neiry-<moduleId>-<mac4>`` and the mock generator
+        template ``Neiry-mock-<mac4>``. ``stream_name`` is kept for legacy
+        callers that still want substring-based matching.
+        """
+        reader = LSLDeviceReader(label=label, mac_suffix=mac_suffix, stream_name=stream_name)
         reader.set_callback(self._on_samples)
         self.readers[label] = reader
     
@@ -106,13 +146,21 @@ class LSLMultiReader:
             self._global_callback(label, timestamp, samples)
     
     def connect_all(self, timeout: float = 10.0) -> Dict[str, bool]:
-        """Connect to all streams sequentially. Returns {label: success}.
-        
-        Sequential resolve avoids LSL multicast conflicts on Windows.
+        """Connect to all streams. Returns {label: success}.
+
+        Performs **one** ``resolve_streams(timeout)`` for the whole fleet —
+        per-device resolves would multiply the wait when some streams are
+        absent (e.g. 12 placeholder devices). Each reader then picks its
+        match from the shared list by ``mac_suffix``.
         """
-        results = {}
+        print(f"[LSL] Resolving all EEG streams (timeout={timeout}s) ...")
+        all_streams = resolve_streams(timeout)
+        eeg_streams = [s for s in all_streams if s.type() == 'EEG']
+        print(f"[LSL] Discovered {len(eeg_streams)} EEG stream(s); "
+              f"matching {len(self.readers)} device(s) by MAC suffix.")
+        results: Dict[str, bool] = {}
         for label, reader in self.readers.items():
-            results[label] = reader.connect(timeout=timeout)
+            results[label] = reader.connect_from(eeg_streams)
         return results
     
     def start_all(self):
@@ -133,6 +181,8 @@ class LSLMultiReader:
                 'connected': r.connected,
                 'samples_received': r.samples_received,
                 'sample_rate': r.sample_rate,
+                'resolved_name': r.resolved_name,
+                'mac_suffix': r.mac_suffix,
             }
             for label, r in self.readers.items()
         }

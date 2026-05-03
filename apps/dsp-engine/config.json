@@ -18,49 +18,46 @@
     {
       "label": "4",
       "serial": "821654",
-      "mac": "c0:33:3e:e4:e5:1c",
-      "lsl_stream_name": "Neiry-e51c"
+      "mac": "c0:33:3e:e4:e5:1c"
     },
     {
       "label": "5",
       "serial": "822222",
-      "mac": "c1:b9:9b:4e:88:70",
-      "lsl_stream_name": "Neiry-8870"
+      "mac": "c1:b9:9b:4e:88:70"
     },
     {
       "label": "6",
       "serial": "822273",
-      "mac": "d3:78:f1:2d:93:bd",
-      "lsl_stream_name": "Neiry-93bd"
+      "mac": "d3:78:f1:2d:93:bd"
     },
     {
       "label": "7",
-      "serial": "TBD",
-      "mac": "00:00:00:00:00:07"
+      "serial": "822096",
+      "mac": "d3:a1:df:fd:ec:98"
     },
     {
       "label": "8",
-      "serial": "TBD",
+      "serial": "tbd",
       "mac": "00:00:00:00:00:08"
     },
     {
       "label": "9",
-      "serial": "TBD",
+      "serial": "tbd",
       "mac": "00:00:00:00:00:09"
     },
     {
       "label": "10",
-      "serial": "TBD",
+      "serial": "tbd",
       "mac": "00:00:00:00:00:0a"
     },
     {
       "label": "11",
-      "serial": "TBD",
+      "serial": "tbd",
       "mac": "00:00:00:00:00:0b"
     },
     {
       "label": "12",
-      "serial": "TBD",
+      "serial": "tbd",
       "mac": "00:00:00:00:00:0c"
     }
   ],
