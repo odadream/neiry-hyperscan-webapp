@@ -263,12 +263,20 @@ Dashboard must show:
 2. **Transport** — `gateway.health.v1` is classified as **P0** (strict FIFO, no coalescing) so observability never gets coalesced under load.
 3. **JSONL** — same payload appended to `var/logs/gateway/run-<iso>.jsonl` (override dir via `GATEWAY_HEALTH_LOG_DIR`); file closed on `SIGINT`/`SIGTERM`. No end-of-run summary in this phase — append-only stream is intentional.
 4. **Disable** — `GATEWAY_SKIP_HEALTH=true` skips both WS broadcast and JSONL writer (used by headless gates that don't need observability).
-5. **Mode flag** — `mode = 'degraded'` is heuristic only (`actualFps < 0.8 * target` **or** P2 drop rate > 100/interval). **G-C does NOT change Gateway behaviour based on it** — that is intentionally the next phase **G-C.5** (FrameClock rate switch, `sync` metric reduction, dynamic P2 cap).
+5. **Mode flag** — `mode = 'degraded'` is a **heuristic signal** for operators (`actualFps` vs **nominal** `GATEWAY_FRAME_RATE_HZ`, not the halved clock — so G-C.5 cannot hide sustained under-performance). It does not by itself change behaviour; **G-C.5** applies separate hysteresis-gated actions (below).
 6. **Dashboard** — `WSGatewayHealthV1` type in `apps/dashboard/src/lib/protocol.ts`, `useHealthStore` zustand store, compact "Gateway Health" block in `Sidebar.tsx` (FPS / jitter, WS clients + drops, ESP32 fleet rows, `mode` badge).
 7. **Smoke / gate** — `apps/gateway/tests/smoke_gc_health.mjs` (shape + count + JSONL line count) wrapped by `scripts/g-c-health-gate.ps1`, which also runs `smoke_ga_frame.mjs` as a `td.frame.v1` regression so HealthReporter cannot silently starve the FrameClock.
 
 Runbook: [`docs/ops/g-c-observability.md`](../ops/g-c-observability.md).
 Protocol: [`docs/protocols/gateway-websocket-api.md` §`gateway.health.v1`](../protocols/gateway-websocket-api.md#gatewayhealthv1-g-c-observability).
+
+### Phase C.5: Auto-degradation — _done 2026-05-03_
+
+1. **`GatewayDegradationController`** (`apps/gateway/src/gateway-degradation.ts`) — invoked from `HealthReporter` once per health interval with `{ actualFps, p2Delta }`. **Enter:** 3 consecutive bad intervals (`actualFps < 0.8 * nominal` **or** `p2Delta > 100`). **Exit:** 5 consecutive good intervals while degraded (`actualFps >= 0.85 * current clock target` **and** `p2Delta <= 20`). Current clock target is `floor(nominal/2)` while degraded, else nominal.
+2. **Frame pipeline** — `Unifier.applyPipelineDegradation(active)` calls `FrameClock.setRateHz`, `FrameAssembler.setFpsTarget` (keeps `td.frame.v1.fpsTarget` aligned), `FrameAssembler.setSyncBandsReduced` (4 bands → `['theta']` only in `sync.pairs[].v`), and `GatewayWebSocketServer.setGc55TransportDegraded`.
+3. **Transport** — while degraded, P2 enqueue cap is forced to **48** (`P2_FIFO_MAX_GC55`) regardless of the 5 s pressure sampler baseline; clearing degradation re-runs pressure sampling.
+4. **`GATEWAY_AUTO_DEGRADE`** — defaults to **on** when `GATEWAY_V2_FRAME_MODE=true` (unset env mirrors frame mode). Set `false` to disable the controller entirely. Auto-degrade is not wired when `GATEWAY_SKIP_HEALTH=true` (no 1 Hz tick to drive hysteresis).
+5. **Health payload** — `degradation: { active, nominalFpsTarget, effectiveFrameRateHz }` mirrors applied state; Dashboard shows a `degrade` outline badge when `active`.
 
 ### Phase D: Validation
 

@@ -2,7 +2,7 @@
 
 Runbook for Gateway **observability** delivered in Phase C: 1 Hz `gateway.health.v1` WebSocket broadcast, persistent JSONL run log, and the compact Sidebar block in the Dashboard. Source design: [`gateway-v2-tech-design.md`](../architecture/gateway-v2-tech-design.md) §Phase C.
 
-> **Scope.** G-C is **observability only**. Gateway reports a heuristic `mode = degraded` flag but does **not** change its behaviour based on it. Automatic degradation (FrameClock rate switch, sync-metric reduction, dynamic P2 cap shrink) is tracked separately as **G-C.5** in [`planned-architecture-master.md`](../architecture/planned-architecture-master.md) §6.2.
+> **Scope.** **G-C** adds observability (`gateway.health.v1` + JSONL). **G-C.5** (same runbook § below) adds **automatic degradation** driven off the 1 Hz health tick: halved `FrameClock` rate, reduced `td.frame.v1` sync bands, and a forced tight P2 WebSocket cap, with hysteresis. The heuristic `mode` field is still an operator signal (computed vs **nominal** fps); `degradation.active` reflects applied G-C.5 state.
 
 ## What ships
 
@@ -23,8 +23,27 @@ All envs are read at Gateway startup; changing them requires a Gateway restart.
 | `GATEWAY_HEALTH_INTERVAL_MS` | `1000` | Tick period for emit + log append. Floored to ≥ 100 ms. |
 | `GATEWAY_HEALTH_LOG_DIR` | `var/logs/gateway` (relative to Gateway cwd) | Directory that receives `run-<iso>.jsonl`. Created if missing. |
 | `GATEWAY_SKIP_HEALTH` | unset | Set to `true` / `1` to disable both the WS broadcast and the JSONL writer entirely. Used by headless gates that don't need observability. |
+| `GATEWAY_AUTO_DEGRADE` | mirrors `GATEWAY_V2_FRAME_MODE` when unset | When `true` **and** frame mode **and** health reporter are active, enables **G-C.5** `GatewayDegradationController`. Set `false` to keep observability without ever changing frame rate / sync / P2 cap. |
 
 `HealthReporter` is wired in `apps/gateway/src/index.ts` after `Unifier.start()` so the FrameClock instance already exists. On `SIGINT` / `SIGTERM` the reporter's `stop()` is awaited before the WebSocket server shuts down.
+
+## G-C.5 — Auto-degradation (actionable health)
+
+Implemented in `apps/gateway/src/gateway-degradation.ts` and invoked from `HealthReporter` **after** computing `p2Delta` for the interval and **before** advancing the QoS baseline counters.
+
+| Transition | Condition |
+|------------|-----------|
+| **Enter degraded** | **3** consecutive health intervals where `actualFps < 0.8 × nominal` (`GATEWAY_FRAME_RATE_HZ`) **or** `p2Delta > 100`. |
+| **Exit degraded** | **5** consecutive intervals where `actualFps ≥ 0.85 × current clock target` **and** `p2Delta ≤ 20`. While degraded, clock target is `max(1, floor(nominal/2))`. |
+
+**Effects while `degradation.active === true`:**
+- `FrameClock` + `FrameAssembler` tick at **half** the nominal Hz (`30 → 15`, `25 → 12`, …).
+- `td.frame.v1.sync.bands` collapses to **`["theta"]`** only (smaller `pairs[].v`).
+- WebSocket P2 per-client enqueue cap is forced to **48** (`P2_FIFO_MAX_GC55`), on top of G-B pressure logic.
+
+**Disable:** `GATEWAY_AUTO_DEGRADE=false`, or `GATEWAY_SKIP_HEALTH=true` (no health tick ⇒ no controller), or run without frame mode.
+
+**Dashboard:** amber outline badge **`degrade`** when `degradation.active` (distinct from red/green `mode` heuristic badge).
 
 ## Format (WS = JSONL line)
 
@@ -36,7 +55,7 @@ The WebSocket message and the JSONL line are byte-identical (same `JSON.stringif
 - `qos.p1Coalesced` grows whenever a `td.frame.v1` is replaced before send (latest-only). High values are expected on slow clients and not an error.
 - `devices[].lastBandpowerMs` / `lastSyncMs` are `null` until the first sample arrives. After that, they are `now - lastUpdate`. Useful for spotting silent devices.
 - `espNodes[]` is empty when no ESP32 fleet control is running. When present, `silenceMs` of `-1` means the bridge has not yet observed any packet.
-- `mode` is heuristic (`fps.actual < 0.8 * fps.target` **or** P2 drop rate > 100/interval). G-C does not act on it; G-C.5 will.
+- `mode` is heuristic vs **nominal** `GATEWAY_FRAME_RATE_HZ` (`fps.actual < 0.8 * nominal` **or** P2 drop rate > 100/interval). It does **not** toggle degradation by itself — **G-C.5** uses the separate hysteresis table above and exposes `degradation.active`.
 
 ## Operator workflows
 
@@ -99,7 +118,7 @@ The gate asserts both:
 
 ## What is NOT here (yet)
 
-- **Auto-degradation** — G-C.5. The plan owns the trigger thresholds, hysteresis, and which knobs (`FrameClock.rateHz`, `sync` metric reduction, P2 cap policy) are in scope.
+- **Further tuning** — thresholds (`0.8` / `0.85`, P2 100 / 20, streaks 3 / 5) are code constants today; promote to env only if lab asks for per-deployment tuning.
 - **Per-client lag in milliseconds** — would require an ack-protocol round-trip. We rely on `ws.maxBufferedBytes` as a proxy.
 - **End-of-run summary report** (jitter histogram, top P1 coalesce bursts, etc.) — append-only JSONL is intentional for now; offline tools can post-process.
 - **Changes to esp32-bridge `/health` JSON shape** — G-C consumes the existing fields (`silenceMs`, `discovered`, `connected`, `packets`).

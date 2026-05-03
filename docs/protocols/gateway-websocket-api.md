@@ -107,7 +107,7 @@ Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GAT
 
 ### `gateway.health.v1` *(G-C, observability)*
 
-Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_MS` (default **1000 ms**, override via env). The same JSON line is appended to **`var/logs/gateway/run-<iso>.jsonl`** (controlled by `GATEWAY_HEALTH_LOG_DIR`). Set **`GATEWAY_SKIP_HEALTH=true`** to disable both the WS broadcast and the JSONL write (useful for headless gates).
+Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_MS` (default **1000 ms**, override via env). The same JSON line is appended to **`var/logs/gateway/run-<iso>.jsonl`** (controlled by `GATEWAY_HEALTH_LOG_DIR`). Set **`GATEWAY_SKIP_HEALTH=true`** to disable both the WS broadcast and the JSONL write (useful for headless gates). **`GATEWAY_AUTO_DEGRADE`** (default mirrors `GATEWAY_V2_FRAME_MODE`) enables **G-C.5** hysteresis-driven pipeline + transport changes described under `degradation` below.
 
 `gateway.health.v1` is classified as **P0** (strict FIFO, no coalescing) so observability messages are never dropped even when the P1/P2 lanes are under backpressure.
 
@@ -125,7 +125,12 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
   "espNodes": [
     { "id": "m1", "healthy": true, "silenceMs": 8, "discovered": 3, "connected": 2 }
   ],
-  "mode": "normal"
+  "mode": "normal",
+  "degradation": {
+    "active": false,
+    "nominalFpsTarget": 30,
+    "effectiveFrameRateHz": 30
+  }
 }
 ```
 
@@ -133,7 +138,7 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
 |-------|------|-------------|
 | `ts` | number | Epoch ms when this snapshot was assembled. |
 | `uptimeMs` | number | Time since `HealthReporter.start()`. |
-| `fps.target` | number | `GATEWAY_FRAME_RATE_HZ` (or 0 in legacy mode). |
+| `fps.target` | number | Current **FrameClock** configured rate (equals `GATEWAY_FRAME_RATE_HZ` in normal operation; **half** of nominal while G-C.5 degradation is active). |
 | `fps.actual` | number | Measured FrameClock rate over its sliding window. |
 | `fps.jitterMs` | number | Sample stddev of inter-tick gaps, ms. |
 | `fps.ticks` | number | FrameClock tick counter since process start. |
@@ -146,7 +151,10 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
 | `qos.p1Coalesced` | number | Cumulative P1 frames replaced before send (latest-only policy). |
 | `devices[]` | array | Per-device freshness; `lastBandpowerMs` / `lastSyncMs` are `null` until first sample. |
 | `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). |
-| `mode` | string | Heuristic only: `degraded` if `actualFps < 0.8 * target` **or** P2 drop rate > 100/interval. **No automatic Gateway behaviour change in G-C** (degraded autoresponse is G-C.5). |
+| `mode` | string | Heuristic operator signal: `degraded` if `actualFps < 0.8 * nominalFpsTarget` **or** P2 drop rate > 100/interval. Compared against **nominal** `GATEWAY_FRAME_RATE_HZ`, not the halved clock, so a slow stack still reads `degraded` even after G-C.5 halves the tick rate. |
+| `degradation.active` | boolean | **G-C.5:** hysteresis-applied auto-degradation (halved frame rate, single sync band in `td.frame.v1`, P2 cap 48). |
+| `degradation.nominalFpsTarget` | number | Always `GATEWAY_FRAME_RATE_HZ` (baseline before halving). |
+| `degradation.effectiveFrameRateHz` | number | Same as `fps.target` after the controller tick (redundant but stable for UI). |
 
 Full runbook: [`docs/ops/g-c-observability.md`](../ops/g-c-observability.md).
 
@@ -460,7 +468,8 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
-| 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). Auto-degradation deferred to G-C.5. |
+| 2026-05-03 | **G-C.5:** `GATEWAY_AUTO_DEGRADE`; `gateway.health.v1.degradation`; `GatewayDegradationController` (3-tick enter / 5-tick exit); `FrameClock.setRateHz`; assembler sync band reduction; `setGc55TransportDegraded`. |
+| 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). |
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
 | 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |
