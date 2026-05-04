@@ -29,12 +29,14 @@ interface EdgeIdentity {
   bleMac: string | null;
   registryLabel: string | null;
   mismatch: boolean;
+  firmwareVersion: string | null;
 }
 const edgeIdentity: EdgeIdentity = {
   efuseMac: null,
   bleMac: null,
   registryLabel: null,
   mismatch: false,
+  firmwareVersion: null,
 };
 
 async function main(): Promise<void> {
@@ -192,6 +194,10 @@ async function main(): Promise<void> {
             registryLabel: edgeIdentity.registryLabel,
             mismatch: edgeIdentity.mismatch,
           },
+          firmware: {
+            version: edgeIdentity.firmwareVersion,
+            bridgeReady: manager.isBridgeReady(),
+          },
           gateway: gateway?.getStatus() ?? { url: '(disabled)', state: 'closed' },
           status: { ...status, ...health },
         }),
@@ -334,6 +340,8 @@ async function handleEvent(
     const payload = (event.payload ?? {}) as BridgeReadyPayload;
     edgeIdentity.efuseMac = payload.efuseMac?.toLowerCase() || null;
     edgeIdentity.bleMac = payload.bleMac?.toLowerCase() || null;
+    const rawVer = typeof payload.fwVersion === 'string' ? payload.fwVersion.trim() : '';
+    edgeIdentity.firmwareVersion = rawVer.length > 0 ? rawVer : null;
     edgeIdentity.registryLabel = null;
     edgeIdentity.mismatch = false;
     if (edgeRegistry && (edgeIdentity.efuseMac || edgeIdentity.bleMac)) {

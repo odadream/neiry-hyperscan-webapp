@@ -33,6 +33,10 @@ export class DiagnosticsReporter {
     await mkdir(this.dir, { recursive: true });
     const jsonPath = join(this.dir, 'runtime.jsonl');
     this.stream = createWriteStream(jsonPath, { flags: 'a', highWaterMark: 64 * 1024 });
+    const rid = process.env.NEIRY_RUN_ID?.trim();
+    if (rid && this.stream.writable) {
+      this.stream.write(JSON.stringify({ _meta: true, runId: rid, ts: new Date().toISOString() }) + '\n');
+    }
   }
 
   async onEvent(event: BridgeEvent): Promise<void> {
@@ -60,7 +64,9 @@ export class DiagnosticsReporter {
     }
 
     if (this.stream && this.stream.writable) {
-      this.stream.write(JSON.stringify(event) + '\n');
+      const rid = process.env.NEIRY_RUN_ID?.trim();
+      const line = rid ? { runId: rid, ...event } : event;
+      this.stream.write(JSON.stringify(line) + '\n');
     }
   }
 

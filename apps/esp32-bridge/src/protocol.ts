@@ -49,6 +49,8 @@ export interface BridgeEvent {
 export interface BridgeReadyPayload {
   efuseMac?: string;
   bleMac?: string;
+  /** From firmware `esp_app_desc_t::version` (requires recent ESP32-C5 build). */
+  fwVersion?: string;
 }
 
 export interface HeadbandDescriptor {
