@@ -4,7 +4,7 @@
 
 import { DEVICE_REGISTRY } from 'neiry-ble-core';
 import { spawn, execSync } from 'child_process';
-import { existsSync, readFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
 import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
@@ -12,6 +12,7 @@ import { fileURLToPath } from 'url';
 const PID_FILE = join(tmpdir(), 'neiry-cli.pid');
 const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'cli');
 const TSX_CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
 const DSP_CONTROL_URL =
   process.env.DSP_CONTROL_URL?.trim() ||
@@ -23,7 +24,7 @@ function gatewayBleOrchestrationDisabled(): boolean {
   return v === '1' || v === 'true' || v === 'yes' || v === 'on';
 }
 
-export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system';
+export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system' | 'fleet';
 
 export interface CommandResult {
   success: boolean;
@@ -65,6 +66,8 @@ export class CommandExecutor {
         return this.executeCalibration(cmd.action, cmd.deviceId);
       case 'system':
         return this.executeSystem(cmd.action);
+      case 'fleet':
+        return this.executeFleet(cmd.action, cmd.params);
       default:
         return { success: false, message: `Unknown scope: ${String(cmd.scope)}` };
     }
@@ -444,5 +447,122 @@ export class CommandExecutor {
       this.pendingCommands.set(id, { resolve, timeout });
       this.cliProc.send({ id, action });
     });
+  }
+
+  private fleetHttpBase(): string {
+    const raw = process.env.GATEWAY_FLEET_CONTROL_URL?.trim();
+    if (raw) return raw.replace(/\/+$/, '');
+    return 'http://127.0.0.1:18888';
+  }
+
+  private async fetchFleetModuleControlPorts(): Promise<Map<string, number>> {
+    const base = this.fleetHttpBase();
+    const resp = await fetch(`${base}/health`, { signal: AbortSignal.timeout(4000) });
+    if (!resp.ok) {
+      throw new Error(`fleet GET /health → HTTP ${resp.status}`);
+    }
+    const data = (await resp.json()) as { modules?: { id: string; port: number }[] };
+    const out = new Map<string, number>();
+    for (const m of data.modules ?? []) {
+      if (m?.id && typeof m.port === 'number') {
+        out.set(String(m.id).trim(), m.port);
+      }
+    }
+    return out;
+  }
+
+  private async executeFleet(
+    action: string,
+    params?: Record<string, unknown>,
+  ): Promise<CommandResult> {
+    if (action === 'fleet.start') {
+      const profile = join(REPO_ROOT, 'var', 'temp', 'esp32-modules.json');
+      const resolveScript = join(REPO_ROOT, 'scripts', 'resolve-esp32-modules.ps1');
+      const orch = join(REPO_ROOT, 'scripts', 'esp32-multi-bridge-orchestrator.ps1');
+      if (!existsSync(orch)) {
+        return { success: false, message: 'esp32-multi-bridge-orchestrator.ps1 not found in repo' };
+      }
+      if (!existsSync(profile)) {
+        if (!existsSync(resolveScript)) {
+          return { success: false, message: 'Missing esp32 profile; resolve-esp32-modules.ps1 not found' };
+        }
+        try {
+          execSync(`pwsh -NoProfile -File "${resolveScript}"`, {
+            cwd: REPO_ROOT,
+            stdio: 'inherit',
+          });
+        } catch {
+          return { success: false, message: 'resolve-esp32-modules.ps1 failed (USB/registry?)' };
+        }
+      }
+      const bridgeDir = join(REPO_ROOT, 'apps', 'esp32-bridge');
+      try {
+        execSync('npm run build', { cwd: bridgeDir, stdio: 'inherit' });
+      } catch {
+        return { success: false, message: 'esp32-bridge build failed (npm run build)' };
+      }
+      const logDir = join(REPO_ROOT, 'var', 'logs', 'fleet');
+      mkdirSync(logDir, { recursive: true });
+      const child = spawn('pwsh', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', orch], {
+        cwd: REPO_ROOT,
+        detached: true,
+        stdio: 'ignore',
+      });
+      child.unref();
+      return {
+        success: true,
+        message: `ESP fleet orchestrator started (pid=${child.pid ?? '?'}). Fleet: ${this.fleetHttpBase()}`,
+      };
+    }
+
+    if (action === 'fleet.stop') {
+      try {
+        const base = this.fleetHttpBase();
+        const resp = await fetch(`${base}/shutdown`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(15000),
+        });
+        const ok = resp.status === 200 || resp.status === 202;
+        return {
+          success: ok,
+          message: ok ? 'Fleet shutdown accepted' : `fleet /shutdown HTTP ${resp.status}`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { success: false, message: `fleet.stop: ${msg}` };
+      }
+    }
+
+    if (action === 'fleet.reboot_module') {
+      const moduleId = typeof params?.moduleId === 'string' ? params.moduleId.trim() : '';
+      if (!moduleId) {
+        return { success: false, message: 'fleet.reboot_module requires params.moduleId (e.g. E1)' };
+      }
+      try {
+        const ports = await this.fetchFleetModuleControlPorts();
+        const port = ports.get(moduleId);
+        if (port === undefined) {
+          const keys = [...ports.keys()].join(', ') || 'none';
+          return {
+            success: false,
+            message: `Module '${moduleId}' not on fleet /health (have: ${keys})`,
+          };
+        }
+        const resp = await fetch(`http://127.0.0.1:${port}/reboot`, {
+          method: 'POST',
+          signal: AbortSignal.timeout(8000),
+        });
+        const ok = resp.status === 200 || resp.status === 202;
+        return {
+          success: ok,
+          message: ok ? `${moduleId}: bridge reboot pulse accepted` : `HTTP ${resp.status}`,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        return { success: false, message: `fleet.reboot_module: ${msg}` };
+      }
+    }
+
+    return { success: false, message: `Unknown fleet action: ${action}` };
   }
 }

@@ -663,7 +663,7 @@ export class Unifier {
 
     const result = scope
       ? await this.executor.executeScoped({
-          scope: scope as 'global' | 'device' | 'session' | 'calibration' | 'system',
+          scope: scope as 'global' | 'device' | 'session' | 'calibration' | 'system' | 'fleet',
           action,
           deviceId,
           params,
