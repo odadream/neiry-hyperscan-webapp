@@ -5,6 +5,7 @@
 #include <stdarg.h>
 
 #include "esp_log.h"
+#include "esp_app_desc.h"
 #include "esp_mac.h"
 #include "esp_timer.h"
 #include "led_strip.h"
@@ -192,6 +193,29 @@ static void emit_serial_json(const char *fmt, ...) {
     }
 }
 
+/** Copy `src` into `dst` for JSON string value: drop chars that would break JSON. */
+static void emit_ready_json_escape_ver(char *dst, size_t dst_len, const char *src)
+{
+    size_t j = 0;
+    if (!src || !dst || dst_len == 0) {
+        if (dst && dst_len > 0) {
+            dst[0] = '\0';
+        }
+        return;
+    }
+    for (size_t i = 0; src[i] != '\0' && j + 1 < dst_len; i++) {
+        unsigned char c = (unsigned char)src[i];
+        if (c == '"' || c == '\\') {
+            continue;
+        }
+        if (c < 32 || c > 126) {
+            continue;
+        }
+        dst[j++] = (char)c;
+    }
+    dst[j] = '\0';
+}
+
 static void emit_ready_event(void) {
     /* Include EFUSE base + Bluetooth MAC so esp32-bridge can sanity-check
      * ESP32_MODULE_ID against docs/devices/esp32-edge-registry.json
@@ -210,9 +234,14 @@ static void emit_ready_event(void) {
         (void)snprintf(bt_str, sizeof(bt_str), "%02x:%02x:%02x:%02x:%02x:%02x",
                        bt[0], bt[1], bt[2], bt[3], bt[4], bt[5]);
     }
+    const esp_app_desc_t *app = esp_app_get_description();
+    char ver_esc[48] = "";
+    if (app != NULL) {
+        emit_ready_json_escape_ver(ver_esc, sizeof(ver_esc), app->version);
+    }
     emit_serial_json(
-        "{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"efuseMac\":\"%s\",\"bleMac\":\"%s\"}}\n",
-        esp_timer_get_time(), base_str, bt_str);
+        "{\"type\":\"bridge.ready\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"efuseMac\":\"%s\",\"bleMac\":\"%s\",\"fwVersion\":\"%s\"}}\n",
+        esp_timer_get_time(), base_str, bt_str, ver_esc);
 }
 static void emit_pong_event(void) { emit_serial_json("{\"type\":\"pong\",\"ts\":\"%" PRIu64 "\"}\n", esp_timer_get_time()); }
 static void emit_device_connected(const char *mac) { emit_serial_json("{\"type\":\"device.connected\",\"ts\":\"%" PRIu64 "\",\"deviceMac\":\"%s\"}\n", esp_timer_get_time(), mac); }
