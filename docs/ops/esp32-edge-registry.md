@@ -63,12 +63,20 @@ The registry is **the single source of truth** for module ids used in:
 5. Commit. The next `preflight-edge.ps1` run will pick the board up
    automatically.
 
-## Интерактивный мастер (рекомендуется для новых плат)
+## Интерактивный мастер (рекомендуется для новых плат и перепутанных стикеров)
+
+**Если метки на корпусе (E1, E2…) не совпадают с тем, что видит система по `bridge.ready`** — считать `baseMac` заново: тот же сценарий **«подключите только плату с наклееккой Ex»**.
 
 Первичная привязка наклеек **E1, E2, …** к чипу (без угадывания COM):
 
 ```powershell
 pwsh -NoProfile -File .\scripts\esp32-edge-lab-wizard.ps1 -Register
+```
+
+Только нужные узлы:
+
+```powershell
+pwsh -NoProfile -File .\scripts\esp32-edge-lab-wizard.ps1 -Register -Labels @('E1','E3')
 ```
 
 Скрипт по очереди просит оставить **только одну** плату с нужной меткой, читает

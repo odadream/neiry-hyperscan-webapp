@@ -45,6 +45,8 @@ Full migration + rollback: [`refactor-esp32-primary-pipeline.md`](refactor-esp32
 # Gateway must be running on 8081; optional DSP for v1 traffic
 node apps/gateway/tests/smoke_command_relay.mjs
 node apps/gateway/tests/smoke_dashboard_v3_protocol.mjs
+# Spawns its own Gateway on 18081 — cold-start cycle recorder (NEIRY_RUN_ID)
+node apps/gateway/tests/smoke_cycle_recorder.mjs
 ```
 
 ```powershell

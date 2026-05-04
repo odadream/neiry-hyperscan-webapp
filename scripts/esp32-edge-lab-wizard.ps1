@@ -177,12 +177,50 @@ if ($Register) {
         }
         Write-Host "[edge-wizard] $lab @ $com → baseMac=$($r.baseMac) btMac=$($r.btMac)" -ForegroundColor Green
 
+        $conflict = $null
         foreach ($other in $reg.modules) {
             if ($other.label -eq $lab) { continue }
             $ob = [string]$other.baseMac
             if ($ob -and $ob.ToLower() -eq $r.baseMac) {
-                throw "MAC $($r.baseMac) уже занят меткой $($other.label). Проверьте, что подключена только одна плата."
+                $conflict = $other
+                break
             }
+        }
+
+        if ($conflict) {
+            Write-Host ''
+            Write-Host "[edge-wizard] CONFLICT: baseMac $($r.baseMac) уже записан за меткой $($conflict.label)." -ForegroundColor Yellow
+            Write-Host "[edge-wizard] Это обычно означает, что наклейки перепутаны. Можно выполнить swap (обмен baseMac между $lab и $($conflict.label))." -ForegroundColor Yellow
+            $ans = (Read-Host "Сделать swap меток $lab <-> $($conflict.label)? [y/N]").Trim().ToLower()
+            if ($ans -ne 'y' -and $ans -ne 'yes') {
+                throw "MAC $($r.baseMac) уже занят меткой $($conflict.label). Если это не swap — проверьте, что подключена только одна плата."
+            }
+
+            $labMod = @($reg.modules | Where-Object { $_.label -eq $lab })[0]
+            if (-not $labMod) { throw "Internal: label $lab missing in registry." }
+
+            $prevLabBase = [string]$labMod.baseMac
+            $prevLabBt = $labMod.btMac
+
+            $labMod.baseMac = $r.baseMac
+            if ($r.btMac) { $labMod.btMac = $r.btMac }
+
+            if ($prevLabBase) {
+                $conflict.baseMac = $prevLabBase.ToLower()
+                if ($prevLabBt) { $conflict.btMac = $prevLabBt }
+            } else {
+                $conflict.baseMac = $null
+                $conflict.btMac = $null
+            }
+
+            $stamp = [DateTimeOffset]::UtcNow.ToString("yyyy-MM-dd HH:mm' UTC'")
+            $labMod.notes = "MAC записан $stamp (swap $lab<->$($conflict.label), esp32-edge-lab-wizard.ps1 -Register); COM при настройке: $com."
+            $conflict.notes = "MAC обновлён $stamp (swap $lab<->$($conflict.label), esp32-edge-lab-wizard.ps1 -Register)."
+
+            Write-RegistryJson -Path $RegistryPath -JsonObj $reg
+            Write-Host "[edge-wizard] Реестр обновлён (swap): $RegistryPath" -ForegroundColor Green
+            $reg = Read-RegistryJson -Path $RegistryPath
+            continue
         }
 
         foreach ($m in $reg.modules) {

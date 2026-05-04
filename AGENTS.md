@@ -209,6 +209,12 @@ neiry-hyperscan-webapp/
 # Full v3 hall stack: default stack + DSP engine (LSL must be up; use -DspDelaySec to tune)
 .\scripts\start-services.ps1 -KillStale -WithDsp -MaxDevices 12
 
+# Lab fleet (E1–E3 + headsets 4–7): BLE adv preflight, resolve COM→E*, headset MAC partition, then stack
+pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -KillStale
+
+# Same stack with partition only (profile already has correct COM ports)
+.\scripts\start-services.ps1 -KillStale -ApplyHeadsetPartition
+
 # Stop all services gracefully
 .\scripts\stop-services.ps1
 
@@ -218,7 +224,9 @@ neiry-hyperscan-webapp/
 
 Runbook (ESP primary ingress, dashboard fleet commands, rollback): [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md).
 
-Cold start / full shutdown (PC, ESP USB, headsets order): [`docs/ops/system-cold-start-shutdown.md`](docs/ops/system-cold-start-shutdown.md).
+Cold start / full shutdown (PC, ESP USB, headsets order): [`docs/ops/system-cold-start-shutdown.md`](docs/ops/system-cold-start-shutdown.md) — сценарии **Production** (`start-services.ps1 -NoCycle`) и **Debug** (цикл логов по умолчанию).
+
+Cycle logging (`runId`, operator `note.ps1`, `cycle-report.ps1`): [`docs/ops/cycle-logging.md`](docs/ops/cycle-logging.md).
 
 ### Production readiness audit (pre-PR)
 Static checks + optional headless stack + smoke wrappers (no BLE/ESP by default). See [`docs/ops/audit-loop.md`](docs/ops/audit-loop.md).

@@ -12,12 +12,17 @@ param(
     [switch]$WithCli,
     [switch]$NoEsp,
     [switch]$ResolveEsp,
+    [switch]$ApplyHeadsetPartition,
+    [switch]$NoCycle,
+    [string]$CycleTag = '',
+    [switch]$NewCycle,
     [switch]$Help
 )
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $profilePath = Join-Path $root 'var\temp\esp32-modules.json'
 $resolveScript = Join-Path $root 'scripts\resolve-esp32-modules.ps1'
+$mergePartitionScript = Join-Path $root 'scripts\merge-esp32-target-partition.ps1'
 $orchScript = Join-Path $root 'scripts\esp32-multi-bridge-orchestrator.ps1'
 
 if ($Help) {
@@ -37,9 +42,16 @@ unless you pass -WithCli (debug / SDK parity).
                     not run alongside ESP for the same headbands (state clash).
   -NoEsp            Skip ESP fleet build + orchestrator (Gateway + Dashboard only).
   -ResolveEsp       Re-run scripts/resolve-esp32-modules.ps1 even if profile exists.
+  -ApplyHeadsetPartition
+                    After profile is ready, merge docs/devices/esp32-lab-headset-partition.json
+                    into targetMacs (fleet lab: avoids multi-bridge connect storms).
   -MaxDevices N     CLI --max-devices when -WithCli (default 12)
   -WithDsp          Start apps/dsp-engine (waits DspDelaySec for LSL from bridges)
   -DspDelaySec N    Seconds before DSP start (default 8)
+  -NoCycle          Skip the debug cycle wrapper (no NEIRY_RUN_ID, no cycle log dir)
+  -CycleTag <name>  Free-form tag stored in run.json (e.g. "esp3-fleet-test")
+  -NewCycle         Debug only: ignore existing var/logs/cycle/current.json and
+                    allocate a fresh runId (default: reuse active cycle if present)
 
 ESP profile: var/temp/esp32-modules.json — auto-created via resolve-esp32-modules.ps1
 when missing. Single-board debug: scripts/esp32-bridge-start.ps1 (not the fleet).
@@ -77,17 +89,126 @@ if ($TouchDesigner) {
 $frameMode = if ($LegacyFrameMode) { "false" } else { "true" }
 $gatewayEnv = "set GATEWAY_V2_FRAME_MODE=$frameMode && set GATEWAY_FRAME_RATE_HZ=$FrameRateHz"
 if ($TouchDesigner) { $gatewayEnv += " && set GATEWAY_OSC_PORT=7000" }
+if ($WithCli) { $gatewayEnv += " && set GATEWAY_SCAN_USES_CLI=1" }
+
+# Cycle (debug) wrapper: single runId stamped onto every spawned process via env.
+$runId = ''
+$cycleDir = ''
+if (-not $NoCycle) {
+    $cycleRoot = Join-Path $root 'var\logs\cycle'
+    if (-not (Test-Path -LiteralPath $cycleRoot)) {
+        New-Item -ItemType Directory -Path $cycleRoot -Force | Out-Null
+    }
+    $currentPath = Join-Path $cycleRoot 'current.json'
+
+    $reuseCycle = $false
+    if (-not $NewCycle -and (Test-Path -LiteralPath $currentPath)) {
+        try {
+            $cj = Get-Content -LiteralPath $currentPath -Raw | ConvertFrom-Json
+            $candRun = [string]$cj.runId
+            $candDir = [string]$cj.cycleDir
+            if ($candRun -and $candDir -and (Test-Path -LiteralPath $candDir)) {
+                $runId = $candRun
+                $cycleDir = $candDir
+                $reuseCycle = $true
+                Write-Host "Cycle: reusing existing runId=$runId dir=$cycleDir" -ForegroundColor DarkGray
+            }
+        }
+        catch {
+            Write-Warning "Ignoring unreadable cycle current.json: $_"
+        }
+    }
+
+    if (-not $reuseCycle) {
+        $runId = "cycle-$((Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH-mm-ssZ'))"
+        $cycleDir = Join-Path $cycleRoot $runId
+        if (-not (Test-Path -LiteralPath $cycleDir)) {
+            New-Item -ItemType Directory -Path $cycleDir -Force | Out-Null
+        }
+    }
+
+    $runJsonPath = Join-Path $cycleDir 'run.json'
+    $prevManifest = $null
+    if ($reuseCycle -and (Test-Path -LiteralPath $runJsonPath)) {
+        try {
+            $prevManifest = Get-Content -LiteralPath $runJsonPath -Raw | ConvertFrom-Json
+        }
+        catch {
+            $prevManifest = $null
+        }
+    }
+
+    $startedAt = (Get-Date).ToUniversalTime().ToString('o')
+    if ($reuseCycle -and $prevManifest -and $prevManifest.startedAt) {
+        $startedAt = [string]$prevManifest.startedAt
+    }
+
+    $effectiveTag = [string]$CycleTag
+    if (-not $effectiveTag -and $reuseCycle -and $prevManifest -and $null -ne $prevManifest.tag) {
+        $effectiveTag = [string]$prevManifest.tag
+    }
+
+    $manualProfile = $false
+    if ($reuseCycle -and $prevManifest -and $prevManifest.profile -and $null -ne $prevManifest.profile.manual) {
+        $manualProfile = [bool]$prevManifest.profile.manual
+    }
+
+    $manifest = [ordered]@{
+        runId = $runId
+        startedAt = $startedAt
+        tag = $effectiveTag
+        profile = [ordered]@{
+            manual = $manualProfile
+            withCli = [bool]$WithCli
+            noEsp = [bool]$NoEsp
+            withDsp = [bool]$WithDsp
+            touchDesigner = [bool]$TouchDesigner
+            frameMode = $frameMode
+            frameRateHz = $FrameRateHz
+            maxDevices = $MaxDevices
+        }
+        env = $( $ge = @{
+                GATEWAY_V2_FRAME_MODE = $frameMode
+                GATEWAY_FRAME_RATE_HZ = $FrameRateHz
+            }
+            if ($WithCli) { $ge['GATEWAY_SCAN_USES_CLI'] = '1' }
+            $ge )
+        repoRoot = $root
+    }
+    $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $runJsonPath -Encoding utf8
+
+    $current = [ordered]@{
+        runId = $runId
+        startedAt = $startedAt
+        tag = $effectiveTag
+        cycleDir = $cycleDir
+    }
+    $current | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $currentPath -Encoding utf8
+
+    $env:NEIRY_RUN_ID = $runId
+    $env:NEIRY_CYCLE_DIR = $cycleDir
+    $gatewayEnv += " && set NEIRY_RUN_ID=$runId && set NEIRY_CYCLE_DIR=$cycleDir"
+}
 
 $cliCmd = "npx tsx src/core/index.ts --auto --max-devices $MaxDevices --duration 999999"
 
 Write-Host "=== Neiry Service Launcher ===" -ForegroundColor Cyan
 Write-Host "Root: $root" -ForegroundColor DarkGray
 Write-Host "ESP fleet: $(if ($NoEsp) { 'off (-NoEsp)' } else { 'on' }) | CLI: $(if ($WithCli) { 'on (-WithCli)' } else { 'off' }) | WithDsp: $WithDsp" -ForegroundColor DarkGray
+if ($runId) {
+    Write-Host "Cycle: runId=$runId  dir=$cycleDir" -ForegroundColor DarkGray
+}
 
 function Start-NeiryService {
     param([string]$Name, [string]$WorkingDir, [string]$Command)
     Write-Host "Starting $Name..." -ForegroundColor Green
-    $fullCmd = "title Neiry $Name && cd /d `"$WorkingDir`" && $Command"
+    # Pass NEIRY_RUN_ID / NEIRY_CYCLE_DIR into every spawned cmd window so
+    # health-reporter, esp32-bridge, dsp-engine etc. tag their JSONL.
+    $envPrefix = ''
+    if ($runId) {
+        $envPrefix = "set NEIRY_RUN_ID=$runId && set NEIRY_CYCLE_DIR=$cycleDir && "
+    }
+    $fullCmd = "title Neiry $Name && cd /d `"$WorkingDir`" && $envPrefix$Command"
     Start-Process cmd.exe -ArgumentList "/k", $fullCmd
 }
 
@@ -108,6 +229,17 @@ if (-not $NoEsp) {
         }
     } else {
         Write-Host "`n[ESP] Using existing profile: $profilePath" -ForegroundColor DarkGray
+    }
+
+    if ($ApplyHeadsetPartition) {
+        if (-not (Test-Path -LiteralPath $mergePartitionScript)) {
+            Write-Error "Missing $mergePartitionScript"
+        }
+        Write-Host "`n[ESP] Applying headset MAC partition (merge-esp32-target-partition)..." -ForegroundColor Cyan
+        & pwsh -NoProfile -File $mergePartitionScript -ProfilePath $profilePath
+        if ($LASTEXITCODE -ne 0) {
+            Write-Error "merge-esp32-target-partition.ps1 failed (exit $LASTEXITCODE)"
+        }
     }
 
     Write-Host "`n[ESP] Building esp32-bridge (dist required by orchestrator)..." -ForegroundColor Cyan
@@ -153,6 +285,10 @@ if ($WithDsp) {
 }
 
 Write-Host "`nLaunched. Stop: .\scripts\stop-services.ps1" -ForegroundColor Green
+if ($runId) {
+    Write-Host "  Cycle log: $cycleDir" -ForegroundColor DarkGray
+    Write-Host "  Operator notes: pwsh -NoProfile -File .\scripts\note.ps1 -Step A6 -Text '...'" -ForegroundColor DarkGray
+}
 Write-Host "  Dashboard: http://127.0.0.1:5173/  (if busy, Vite picks next port — see Neiry Dashboard window)" -ForegroundColor DarkGray
 Write-Host "  Gateway:   ws://127.0.0.1:8081" -ForegroundColor DarkGray
 if (-not $NoEsp) {

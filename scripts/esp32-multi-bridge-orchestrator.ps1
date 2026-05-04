@@ -246,10 +246,14 @@ function Get-FleetHealth {
         try {
             $resp = Invoke-RestMethod -Uri "http://127.0.0.1:$($bp.ControlPort)/health" -TimeoutSec 2 -ErrorAction Stop
             $modHealth += [PSCustomObject]@{
-                id      = $bp.Id
-                port    = $bp.ControlPort
-                healthy = $resp.ok
-                status  = $resp.status
+                id         = $bp.Id
+                port       = $bp.ControlPort
+                healthy    = $resp.ok
+                status     = $resp.status
+                moduleId   = $resp.moduleId
+                edge       = $resp.edge
+                firmware   = $resp.firmware
+                gatewayCli = $resp.gateway
             }
         } catch {
             $modHealth += [PSCustomObject]@{

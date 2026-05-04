@@ -123,8 +123,26 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
     { "id": "fc:e3:27:df:34:61", "lastBandpowerMs": 33, "lastSyncMs": 33 }
   ],
   "espNodes": [
-    { "id": "m1", "healthy": true, "silenceMs": 8, "discovered": 3, "connected": 2 }
+    {
+      "id": "E1",
+      "healthy": true,
+      "silenceMs": 8,
+      "discovered": 3,
+      "connected": 2,
+      "controlPort": 18777,
+      "packets": 125000,
+      "firmwareVersion": "1.0.0",
+      "bridgeReady": true,
+      "edgeRegistryLabel": "E1",
+      "edgeMismatch": false
+    }
   ],
+  "osc": {
+    "listenPort": 7002,
+    "datagrams": 4200,
+    "lastDatagramMs": 1714123456780,
+    "silenceMs": 12
+  },
   "mode": "normal",
   "degradation": {
     "active": false,
@@ -150,7 +168,8 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
 | `qos.p2Dropped` | number | Cumulative P2 oldest-message drops (capacity exceeded). |
 | `qos.p1Coalesced` | number | Cumulative P1 frames replaced before send (latest-only policy). |
 | `devices[]` | array | Per-device freshness; `lastBandpowerMs` / `lastSyncMs` are `null` until first sample. |
-| `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). Each node: `id`, `healthy`, `silenceMs`, `discovered`, `connected`, `controlPort` (bridge HTTP control, health + reboot). |
+| `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). Each node: `id`, `healthy`, `silenceMs`, `discovered`, `connected`, `controlPort`, optional `packets`, `firmwareVersion` (from firmware `bridge.ready`), `bridgeReady`, `edgeRegistryLabel`, `edgeMismatch` (USB swap vs `ESP32_MODULE_ID`). |
+| `osc` | object | **2026-05:** UDP OSC ingress on `127.0.0.1:listenPort`: `datagrams` since Gateway start, `lastDatagramMs`, `silenceMs` since last datagram (`null` if none yet). |
 | `mode` | string | Heuristic operator signal: `degraded` if `actualFps < 0.8 * nominalFpsTarget` **or** P2 drop rate > 100/interval. Compared against **nominal** `GATEWAY_FRAME_RATE_HZ`, not the halved clock, so a slow stack still reads `degraded` even after G-C.5 halves the tick rate. |
 | `degradation.active` | boolean | **G-C.5:** hysteresis-applied auto-degradation (halved frame rate, single sync band in `td.frame.v1`, P2 cap 48). |
 | `degradation.nominalFpsTarget` | number | Always `GATEWAY_FRAME_RATE_HZ` (baseline before halving). |
@@ -507,6 +526,7 @@ When writing a new client agent:
 | 2026-05-03 | **G-D (Dashboard v3):** scoped commands (`scope`/`action`/…); DSP OSC JSON `/neiry/{id}/*.v1` + `/neiry/session.v1` + `/neiry/calibration/{label}.v1` → Gateway WS `device.*.v1`, `session.status.v1`, `calibration.status.v1`; **P0** `session.status.v1` + `system.reboot.status.v1`, **P2** other v1 + `sync.matrix.v1` (~5 Hz from pair cache). Relay: DSP HTTP :8082, bridge `POST /reboot`, CLI `disconnect_all` / `ble_rescan`. Runbook [`dashboard-v3.md`](../ops/dashboard-v3.md); smokes `smoke_command_relay.mjs`, `smoke_dashboard_v3_protocol.mjs`; gate [`g-d-dashboard-gate.ps1`](../../scripts/g-d-dashboard-gate.ps1). |
 | 2026-05-03 | **G-C.5:** `GATEWAY_AUTO_DEGRADE`; `gateway.health.v1.degradation`; `GatewayDegradationController` (3-tick enter / 5-tick exit); `FrameClock.setRateHz`; assembler sync band reduction; `setGc55TransportDegraded`. |
 | 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). |
+| 2026-05-04 | **`gateway.health.v1`:** `osc` ingress stats; `espNodes[]` extended with firmware / `bridgeReady` / edge registry / `packets` (fleet `/health` + bridge `/health`). |
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
 | 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |

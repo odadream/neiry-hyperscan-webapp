@@ -58,6 +58,16 @@ python scripts/scan-and-register-devices.py --register
 python scripts/scan-and-register-devices.py --register --label-start 7
 ```
 
+### Interactive wizard (serial + label → BLE scan → registry)
+
+На Windows после установки зависимостей (`bleak`):
+
+```powershell
+pwsh -NoProfile -File .\scripts\headset-lab-wizard.ps1
+# или:
+python scripts/scan-and-register-devices.py --wizard --wizard-timeout 12
+```
+
 ## Comparison with SDK Method
 
 | Method | Requires Pairing | Requires SDK/DLL | Speed | MAC Available |

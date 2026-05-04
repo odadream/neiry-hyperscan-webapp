@@ -4,11 +4,11 @@
   "modules": [
     {
       "label": "E1",
-      "baseMac": "3c:dc:75:82:1d:fc",
+      "baseMac": "3c:dc:75:85:e8:c4",
       "btMac": null,
       "board": "esp32-c5-devkitc-1-v1.2",
       "antenna": "pcb",
-      "notes": "COM4 @ 2026-05-03; ранее docs/devices/esp32-c5-devkitc-1-v1.2.md (live probe 2026-04-28)."
+      "notes": "MAC записан 2026-05-04 07:59 UTC (swap E1<->E3, esp32-edge-lab-wizard.ps1 -Register); COM при настройке: COM8."
     },
     {
       "label": "E2",
@@ -16,15 +16,15 @@
       "btMac": null,
       "board": "esp32-c5-devkitc-1-v1.2",
       "antenna": "pcb",
-      "notes": "baseMac снят esptool read_mac на COM5 после прошивки 2026-05-03. Если наклейка E2 на другой плате — запустите scripts/esp32-edge-lab-wizard.ps1 -Register."
+      "notes": "MAC записан 2026-05-04 07:59 UTC (esp32-edge-lab-wizard.ps1 -Register); COM при настройке: COM5."
     },
     {
       "label": "E3",
-      "baseMac": "3c:dc:75:85:e8:c4",
+      "baseMac": "3c:dc:75:82:1d:fc",
       "btMac": null,
       "board": "esp32-c5-devkitc-1-v1.2",
       "antenna": "ufl",
-      "notes": "baseMac снят esptool read_mac на COM8 после прошивки 2026-05-03. U.FL вариант; проверьте соответствие наклейке E3."
+      "notes": "MAC записан 2026-05-04 07:59 UTC (esp32-edge-lab-wizard.ps1 -Register); COM при настройке: COM4."
     }
   ]
 }
