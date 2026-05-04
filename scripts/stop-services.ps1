@@ -18,7 +18,8 @@ Options:
     -Force    Force-kill any remaining node/python after graceful close
     -Help     Show this help message
 
-Stops cmd windows titled: Neiry Gateway, Dashboard, CLI, DSP, OSC Splitter.
+Stops cmd windows titled: Neiry Gateway, Dashboard, CLI, DSP, OSC Splitter,
+ESP Fleet (multi-bridge orchestrator).
 Then node.exe tied to apps\gateway|dashboard|cli|esp32-bridge under repo.
 Then python lsl-bridge / osc-splitter / dsp-engine under repo.
 
@@ -43,7 +44,7 @@ function Stop-ProcessTree([int]$ProcessId) {
 
 $neiryCmdProcs = Get-CimInstance Win32_Process | Where-Object {
     $_.Name -eq "cmd.exe" -and
-    $_.CommandLine -match "title Neiry (Gateway|Dashboard|CLI|OSC Splitter|DSP)"
+    $_.CommandLine -match "title Neiry (Gateway|Dashboard|CLI|OSC Splitter|DSP|ESP Fleet)"
 }
 
 $allCmdProcs = @($neiryCmdProcs) | Sort-Object ProcessId -Unique

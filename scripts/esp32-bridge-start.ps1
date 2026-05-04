@@ -1,3 +1,7 @@
+# Single-ESP debug launcher (one COM, one bridge process, no fleet HTTP).
+# Production / multi-module path: run scripts/start-services.ps1 (ESP fleet via
+# esp32-multi-bridge-orchestrator.ps1 + var/temp/esp32-modules.json).
+
 param(
   [string]$Port = "COM4",
   [string]$TargetMacs = "c0:33:3e:e4:e5:1c",
