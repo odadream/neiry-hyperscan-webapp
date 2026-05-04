@@ -218,6 +218,8 @@ neiry-hyperscan-webapp/
 
 Runbook (ESP primary ingress, dashboard fleet commands, rollback): [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md).
 
+Cold start / full shutdown (PC, ESP USB, headsets order): [`docs/ops/system-cold-start-shutdown.md`](docs/ops/system-cold-start-shutdown.md).
+
 ### Production readiness audit (pre-PR)
 Static checks + optional headless stack + smoke wrappers (no BLE/ESP by default). See [`docs/ops/audit-loop.md`](docs/ops/audit-loop.md).
 ```powershell

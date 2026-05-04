@@ -2,6 +2,8 @@
 
 Lab refactor (2026-05) so **ESP32 multi-bridge fleet** is the default data path and **Windows CLI BLE** is opt-in. Prevents duplicate ingress (CLI + ESP) from fighting over the same MACs in Gateway `Unifier` (phantom “extra” streaming devices in the dashboard).
 
+**Питание и порядок включения/выключения железа и софта** (холодный старт, полное гашение до USB и shutdown ПК): отдельный операторский документ — [`system-cold-start-shutdown.md`](system-cold-start-shutdown.md).
+
 ## What changed (summary)
 
 | Area | Change |
@@ -61,6 +63,7 @@ node apps/gateway/tests/smoke_dashboard_v3_protocol.mjs
 
 ## References
 
+- [`system-cold-start-shutdown.md`](system-cold-start-shutdown.md) — холодный старт и полное выключение (ПК, ESP, гарнитуры).
 - [`dashboard-v3.md`](dashboard-v3.md) — feature flags + ESP Fleet panel.
 - [`planned-architecture-master.md`](../architecture/planned-architecture-master.md) §3, §10.
 - [`gateway-websocket-api.md`](../protocols/gateway-websocket-api.md) — `scope: fleet` matrix.
