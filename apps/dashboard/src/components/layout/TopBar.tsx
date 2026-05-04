@@ -2,6 +2,7 @@
 // and the (initially disabled) Reboot All button. The Reboot dialog wires up
 // in D-7; until then the button is shown as a faded affordance only.
 
+import { useEffect, useState } from 'react';
 import { Activity, Bluetooth, Power, Radio, Menu } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -30,7 +31,14 @@ export function TopBar({ connected, onOpenSidebar, onRebootRequested }: Props) {
 
   const fps = health?.fps.actual ?? null;
   const degraded = health?.degradation?.active ?? false;
-  const recDuration = recording && startedAt ? Date.now() - startedAt : 0;
+
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (!recording || startedAt == null) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [recording, startedAt]);
+  const recDuration = recording && startedAt ? nowTick - startedAt : 0;
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur px-4 py-2 shadow-sm">
@@ -84,7 +92,7 @@ export function TopBar({ connected, onOpenSidebar, onRebootRequested }: Props) {
           className="h-7 text-[11px] gap-1 border-amber-300 text-amber-700 hover:bg-amber-50"
           onClick={onRebootRequested}
           disabled={!FEATURES.systemReboot}
-          title={FEATURES.systemReboot ? 'Reboot all ESP nodes + DSP' : 'System reboot lands in D-7'}
+          title={FEATURES.systemReboot ? 'Reboot all ESP nodes + DSP (sequenced)' : 'Enable systemReboot flag'}
         >
           <Power className="w-3.5 h-3.5" />
           Reboot All

@@ -1,26 +1,26 @@
-// Dashboard feature flags. All `v3` flags default OFF until each phase ships.
+// Dashboard v3 feature flags — ON for the shipped Hyperscan lab UI (12-card grid, scoped commands).
 
 export const FEATURES = {
   /** Master switch: render the new v3 layout (TopBar + 12-card grid + bottom row). */
-  dashboardV3: false,
+  dashboardV3: true,
   /** Cytoscape directed sync graph instead of the legacy heatmap. */
-  syncGraphV3: false,
+  syncGraphV3: true,
   /** Per-channel quality bars and not-on-head overlay on DeviceCard. */
-  qualityUI: false,
+  qualityUI: true,
   /** Real-time artifact strip on DeviceCard (60s timeline). */
-  artifactDetection: false,
+  artifactDetection: true,
   /** Per-device 30s calibration panel and Calibrate button on DeviceCard. */
-  calibrationPanel: false,
+  calibrationPanel: true,
   /** Show Validate (impedance) button + ImpedanceModal. */
-  impedanceUI: false,
+  impedanceUI: true,
   /** Bipolar derivation toggle on DeviceCard. */
-  bipolarMode: false,
+  bipolarMode: true,
   /** Recording panel + per-device REC indicator. */
-  sessionRecorder: false,
+  sessionRecorder: true,
   /** Global Controls bar (Scan / Connect All / Start All / Stop All / etc.). */
-  globalControls: false,
+  globalControls: true,
   /** System Reboot button + sequencer dialog. */
-  systemReboot: false,
+  systemReboot: true,
 } as const;
 
 export type FeatureFlag = keyof typeof FEATURES;

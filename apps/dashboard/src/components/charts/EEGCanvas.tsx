@@ -23,7 +23,10 @@ export const EEGCanvas = memo(function EEGCanvas({ deviceId }: Props) {
   const rafRef = useRef<number>(0);
   const device = useDeviceStore((s) => s.getDevice(deviceId));
   const eegBuffersRef = useRef(device?.eegBuffers);
-  eegBuffersRef.current = device?.eegBuffers;
+
+  useEffect(() => {
+    eegBuffersRef.current = device?.eegBuffers;
+  }, [device?.eegBuffers]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

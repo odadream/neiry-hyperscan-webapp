@@ -9,6 +9,7 @@ import { useArtifactStore } from '@/stores/artifactStore';
 import { useRecordingStore } from '@/stores/recordingStore';
 import { useCalibrationStore } from '@/stores/calibrationStore';
 import { useSyncMatrixStore } from '@/stores/syncMatrixStore';
+import { useRebootStore } from '@/stores/rebootStore';
 import { FEATURES } from '@/lib/features';
 import { Sidebar } from './Sidebar';
 
@@ -26,6 +27,7 @@ export function AppShell({ children }: Props) {
   const handleRecordingMessage = useRecordingStore((s) => s.handleMessage);
   const handleCalibrationMessage = useCalibrationStore((s) => s.handleMessage);
   const handleSyncMatrixMessage = useSyncMatrixStore((s) => s.handleMessage);
+  const handleRebootMessage = useRebootStore((s) => s.handleMessage);
 
   useEffect(() => {
     const unsub = subscribe((msg) => {
@@ -37,6 +39,7 @@ export function AppShell({ children }: Props) {
       handleRecordingMessage(msg);
       handleCalibrationMessage(msg);
       handleSyncMatrixMessage(msg);
+      handleRebootMessage(msg);
 
       if (msg.type === 'command.ack') {
         const ack = msg as { action: string; status: string; message: string };
@@ -58,6 +61,7 @@ export function AppShell({ children }: Props) {
     handleRecordingMessage,
     handleCalibrationMessage,
     handleSyncMatrixMessage,
+    handleRebootMessage,
   ]);
 
   // In v3 the Sidebar will be rendered as a collapsible drawer by App.tsx itself

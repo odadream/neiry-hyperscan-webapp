@@ -201,6 +201,11 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
               break;
             }
 
+            case 'device.impedance.v1': {
+              updateDevice(m.deviceId, { impedance: m.channels });
+              break;
+            }
+
             default:
               break;
           }

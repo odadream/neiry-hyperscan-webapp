@@ -3,7 +3,7 @@
 // from deviceStore by either label or MAC, depending on what the gateway emits
 // as the device id.
 
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import {
   Battery,
   Wifi,
@@ -31,6 +31,9 @@ import {
   isPlaceholderSlot,
   macShort as macShortFmt,
 } from '@/lib/deviceRegistry';
+import { ChannelQualityBars } from '@/components/quality/ChannelQualityBars';
+import { ArtifactStrip } from '@/components/artifacts/ArtifactStrip';
+import { useArtifactStore } from '@/stores/artifactStore';
 
 interface Props {
   entry: DeviceRegistryEntry;
@@ -44,12 +47,6 @@ const STATE_PILL: Record<string, { label: string; bg: string; text: string }> = 
   connecting: { label: 'Connecting', bg: 'bg-amber-100', text: 'text-amber-700' },
   connected: { label: 'Connected', bg: 'bg-emerald-100', text: 'text-emerald-700' },
   streaming: { label: 'Streaming', bg: 'bg-blue-100', text: 'text-blue-700' },
-};
-
-const QUALITY_DOT: Record<'good' | 'fair' | 'bad', string> = {
-  good: 'bg-emerald-500',
-  fair: 'bg-amber-400',
-  bad: 'bg-red-500',
 };
 
 const BAND_BAR: Record<string, string> = {
@@ -66,26 +63,23 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
   const liveByMac = useDeviceStore((s) => s.devices.get(entry.mac));
   const live = liveByLabel ?? liveByMac;
 
-  const quality = useQualityStore((s) => s.byDevice[entry.label] ?? s.byDevice[entry.mac]);
+  const quality = useQualityStore((s) => s.byDevice[entry.mac] ?? s.byDevice[entry.label]);
   const calibration = useCalibrationStore(
-    (s) => s.byDevice[entry.label] ?? s.byDevice[entry.mac],
+    (s) => s.byDevice[entry.mac] ?? s.byDevice[entry.label],
   );
+  const artifactEvents = useArtifactStore((s) => s.getEvents(entry.mac));
   const recordingDevices = useRecordingStore((s) => s.devices);
   const recordingActive = useRecordingStore((s) => s.recording);
 
-  const recId = recordingDevices.includes(entry.label) || recordingDevices.includes(entry.mac);
+  const recId =
+    recordingDevices.includes(entry.mac) || recordingDevices.includes(entry.label);
   const isRecording = recordingActive && recId;
 
   const connectionState = live?.connectionState ?? 'disconnected';
   const pill = STATE_PILL[connectionState] ?? STATE_PILL.disconnected;
   const calibrating = calibration?.state === 'running';
 
-  const channels = useMemo(
-    () => ['O1', 'T3', 'T4', 'O2'] as const,
-    [],
-  );
-
-  const deviceCmdId = entry.label;
+  const deviceCmdId = entry.mac;
 
   function dispatch(action: string, params?: Record<string, unknown>): void {
     send({
@@ -162,18 +156,10 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
       <CardContent className="px-3 pb-3 space-y-2">
         {/* Channel quality bars (placeholder until D-5 ChannelQualityBars). */}
         {FEATURES.qualityUI && (
-          <div className="grid grid-cols-4 gap-1">
-            {channels.map((ch) => {
-              const score = quality?.channels[ch];
-              const dot = score ? QUALITY_DOT[score] : 'bg-slate-200';
-              return (
-                <div key={ch} className="text-center">
-                  <div className="text-[9px] text-slate-500">{ch}</div>
-                  <div className={`mx-auto mt-0.5 h-1.5 w-full rounded-full ${dot}`} />
-                </div>
-              );
-            })}
-          </div>
+          <ChannelQualityBars
+            channels={quality?.channels ?? {}}
+            notOnHead={quality?.notOnHead ?? false}
+          />
         )}
 
         {/* Bandpower mini-bars (compact). */}
@@ -278,7 +264,11 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
               size="sm"
               variant="outline"
               className="h-6 text-[10px] gap-1"
-              onClick={() => dispatch('bipolar.toggle')}
+              onClick={() =>
+                dispatch('bipolar.toggle', {
+                  enabled: channelMode !== 'bipolar',
+                })
+              }
               disabled={placeholder || connectionState === 'disconnected'}
               title="Toggle monopolar / bipolar derivation"
             >
@@ -287,6 +277,10 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
             </Button>
           )}
         </div>
+
+        {FEATURES.artifactDetection && (
+          <ArtifactStrip events={artifactEvents} />
+        )}
       </CardContent>
     </Card>
   );

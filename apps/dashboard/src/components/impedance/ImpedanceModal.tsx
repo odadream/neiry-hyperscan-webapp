@@ -1,5 +1,6 @@
 import { memo } from 'react';
 import type { DeviceUIState } from '@/lib/protocol';
+import { useDeviceStore } from '@/stores/deviceStore';
 import {
   Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription,
 } from '@/components/ui/dialog';
@@ -26,9 +27,13 @@ const impedanceBg = (val: number): string => {
 };
 
 export const ImpedanceModal = memo(function ImpedanceModal({ device, open, onOpenChange }: Props) {
-  if (!device) return null;
+  const id = device?.deviceId;
+  const live = useDeviceStore((s) => (id && open ? s.getDevice(id) : undefined));
+  const effective = live ?? device;
 
-  const hasData = device.impedance && Object.keys(device.impedance).length > 0;
+  if (!effective) return null;
+
+  const hasData = effective.impedance && Object.keys(effective.impedance).length > 0;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -36,13 +41,13 @@ export const ImpedanceModal = memo(function ImpedanceModal({ device, open, onOpe
         <DialogHeader>
           <DialogTitle className="text-sm">Impedance Check</DialogTitle>
           <DialogDescription className="text-xs">
-            {device.name} ({device.serial}) — {hasData ? 'Results' : 'Measuring...'}
+            {effective.name} ({effective.serial}) — {hasData ? 'Results' : 'Measuring...'}
           </DialogDescription>
         </DialogHeader>
 
         {hasData ? (
           <div className="space-y-3">
-            {Object.entries(device.impedance!).map(([ch, val]) => {
+            {Object.entries(effective.impedance!).map(([ch, val]) => {
               const pct = Math.min((val / 30) * 100, 100);
               return (
                 <div key={ch} className="space-y-1">

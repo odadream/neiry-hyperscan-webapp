@@ -14,7 +14,7 @@ export interface LogEntry {
 const MAX_MEMORY = 500;
 
 let entries: LogEntry[] = [];
-let listeners: Set<(all: LogEntry[]) => void> = new Set();
+const listeners: Set<(all: LogEntry[]) => void> = new Set();
 let rafScheduled = false;
 
 // Dedup: don't log the exact same message within 200ms
@@ -31,7 +31,13 @@ function scheduleFlush() {
   requestAnimationFrame(() => {
     rafScheduled = false;
     const allEntries = [...entries];
-    listeners.forEach((cb) => { try { cb(allEntries); } catch {} });
+    listeners.forEach((cb) => {
+      try {
+        cb(allEntries);
+      } catch {
+        /* ignore listener errors */
+      }
+    });
   });
 }
 
@@ -49,7 +55,7 @@ export interface EEGLogEntry {
 }
 
 let eegEntries: EEGLogEntry[] = [];
-let eegListeners: Set<(all: EEGLogEntry[]) => void> = new Set();
+const eegListeners: Set<(all: EEGLogEntry[]) => void> = new Set();
 
 // --- Public API ---
 export const logger = {
@@ -79,13 +85,25 @@ export const logger = {
 
   subscribe(cb: (entries: LogEntry[]) => void): () => void {
     listeners.add(cb);
-    Promise.resolve().then(() => { try { cb(entries); } catch {} });
+    Promise.resolve().then(() => {
+      try {
+        cb(entries);
+      } catch {
+        /* ignore */
+      }
+    });
     return () => { listeners.delete(cb); };
   },
 
   clear() {
     entries = []; lastDedupKey = '';
-    listeners.forEach((cb) => { try { cb([]); } catch {} });
+    listeners.forEach((cb) => {
+      try {
+        cb([]);
+      } catch {
+        /* ignore */
+      }
+    });
   },
 
   exportText(): string {
@@ -121,7 +139,13 @@ export const logger = {
     eegEntries.push(entry);
     if (eegEntries.length > EEG_MAX) eegEntries = eegEntries.slice(-EEG_MAX);
     // Synchronous flush — RAF loses data in BLE callbacks
-    eegListeners.forEach((cb) => { try { cb([...eegEntries]); } catch {} });
+    eegListeners.forEach((cb) => {
+      try {
+        cb([...eegEntries]);
+      } catch {
+        /* ignore */
+      }
+    });
     // Debug: mirror to console so we can verify it's being called
     console.log(`[EEG] ${entry.deviceName} ${entry.hex} (${entry.bytes}b)`);
   },
@@ -130,13 +154,25 @@ export const logger = {
 
   eegSubscribe(cb: (entries: EEGLogEntry[]) => void): () => void {
     eegListeners.add(cb);
-    Promise.resolve().then(() => { try { cb(eegEntries); } catch {} });
+    Promise.resolve().then(() => {
+      try {
+        cb(eegEntries);
+      } catch {
+        /* ignore */
+      }
+    });
     return () => { eegListeners.delete(cb); };
   },
 
   eegClear() {
     eegEntries = [];
-    eegListeners.forEach((cb) => { try { cb([]); } catch {} });
+    eegListeners.forEach((cb) => {
+      try {
+        cb([]);
+      } catch {
+        /* ignore */
+      }
+    });
   },
 
   eegExportText(): string {

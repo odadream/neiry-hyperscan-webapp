@@ -2,7 +2,7 @@
 // the new scope/action router (D-3) these may be no-ops on the server side; the
 // UI still produces a consistent stream of commands so the wiring is exercised.
 
-import { useState } from 'react';
+import { useState, useCallback } from 'react';
 import { ScanLine, Link, CircleOff, Play, Square, KeyRound, Unlock, RotateCcw } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -45,12 +45,12 @@ export function GlobalControlsBar({ send, connected }: Props) {
     if (d.connectionState === 'connected' || d.connectionState === 'streaming') connectedCount++;
   }
 
-  function dispatch(action: string): void {
+  const dispatch = useCallback((action: string): void => {
     setPendingAction(action);
     const id = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     send({ type: 'command', scope: 'global', action, id });
     setTimeout(() => setPendingAction((prev) => (prev === action ? null : prev)), 1500);
-  }
+  }, [send]);
 
   return (
     <div className="border-b border-slate-200 bg-white px-4 py-2 flex items-center justify-between gap-3 flex-wrap">

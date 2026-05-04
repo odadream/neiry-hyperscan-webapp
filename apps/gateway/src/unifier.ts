@@ -13,6 +13,7 @@ import {
   type SyncPairInput,
 } from './frame-assembler.js';
 import { FrameClock } from './frame-clock.js';
+import { runSystemReboot } from './system-reboot.js';
 
 export interface DeviceState {
   deviceId: string;
@@ -83,6 +84,9 @@ export class Unifier {
   /** True while processing one UDP OSC datagram — defers assembler writes. */
   private oscInBatch = false;
 
+  /** G-D D-4: periodic full sync matrix for Dashboard v3 (5 Hz). */
+  private syncMatrixInterval?: ReturnType<typeof setInterval>;
+
   constructor(
     private wss: GatewayWebSocketServer,
     private executor: CommandExecutor,
@@ -98,6 +102,7 @@ export class Unifier {
   start(): void {
     // Flush EEG buffers every 200ms (~5 Hz WebSocket updates)
     this.eegFlushInterval = setInterval(() => this.flushEEG(), 200);
+    this.syncMatrixInterval = setInterval(() => this.emitSyncMatrixV1(), 200);
     if (this.frameMode) {
       this.frameClock = new FrameClock(this.frameRateHz);
       this.frameClock.start(() => this.emitFrame());
@@ -109,6 +114,7 @@ export class Unifier {
 
   stop(): void {
     if (this.eegFlushInterval) clearInterval(this.eegFlushInterval);
+    if (this.syncMatrixInterval) clearInterval(this.syncMatrixInterval);
     if (this.frameInterval) clearInterval(this.frameInterval);
     this.frameClock?.stop();
   }
@@ -287,6 +293,139 @@ export class Unifier {
     // G-B: one JSON payload per tick (DSP opt-in) replaces expanded bundle on wire.
     if (addr === '/neiry/compact/v1' && typeof args[0] === 'string') {
       this.applyCompactGatewayJson(args[0]);
+      return;
+    }
+
+    // G-D D-4: DSP JSON contracts (string payload on dedicated OSC addresses).
+    const qualityV1 = addr.match(/^\/neiry\/([^/]+)\/quality\.v1$/);
+    if (qualityV1 && typeof args[0] === 'string') {
+      const parsed = this.parseOscJsonBlob(args[0]);
+      if (parsed) {
+        const shortId = qualityV1[1];
+        const deviceId = this.resolveOscDeviceId(shortId);
+        const ch = parsed.channels;
+        if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
+          this.wss.broadcast({
+            type: 'device.quality.v1',
+            deviceId,
+            channels: ch as Record<string, 'good' | 'fair' | 'bad'>,
+            notOnHead: Boolean(parsed.notOnHead),
+            ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+          });
+        }
+      }
+      return;
+    }
+    const artifactV1 = addr.match(/^\/neiry\/([^/]+)\/artifact\.v1$/);
+    if (artifactV1 && typeof args[0] === 'string') {
+      const parsed = this.parseOscJsonBlob(args[0]);
+      if (parsed) {
+        const deviceId = this.resolveOscDeviceId(artifactV1[1]);
+        const events = parsed.events;
+        if (Array.isArray(events)) {
+          this.wss.broadcast({
+            type: 'device.artifacts.v1',
+            deviceId,
+            events: events as {
+              kind: string;
+              channels: string[];
+              ts: number;
+              durationMs: number;
+              amplitude: number;
+            }[],
+          });
+        }
+      }
+      return;
+    }
+    const impedanceV1 = addr.match(/^\/neiry\/([^/]+)\/impedance\.v1$/);
+    if (impedanceV1 && typeof args[0] === 'string') {
+      const parsed = this.parseOscJsonBlob(args[0]);
+      if (parsed) {
+        const deviceId = this.resolveOscDeviceId(impedanceV1[1]);
+        const ch = parsed.channels;
+        if (ch && typeof ch === 'object' && !Array.isArray(ch)) {
+          let dev = this.devices.get(deviceId);
+          if (!dev) {
+            dev = this.createDeviceState(deviceId);
+            this.devices.set(deviceId, dev);
+            this.broadcastDeviceInfo(dev);
+          }
+          const flat: Record<string, number> = {};
+          for (const [k, v] of Object.entries(ch as Record<string, unknown>)) {
+            if (typeof v === 'number') flat[k] = v;
+          }
+          dev.impedance = flat;
+          this.wss.broadcast({
+            type: 'device.impedance.v1',
+            deviceId,
+            channels: flat,
+            ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+          });
+        }
+      }
+      return;
+    }
+    if (addr === '/neiry/session.v1' && typeof args[0] === 'string') {
+      const parsed = this.parseOscJsonBlob(args[0]);
+      if (parsed) {
+        const devicesRaw = parsed.devices;
+        const devices = Array.isArray(devicesRaw)
+          ? devicesRaw.filter((d): d is string => typeof d === 'string').map((d) => d.toLowerCase())
+          : [];
+        this.wss.broadcast({
+          type: 'session.status.v1',
+          sessionId:
+            parsed.sessionId === null
+              ? null
+              : typeof parsed.sessionId === 'string'
+                ? parsed.sessionId
+                : null,
+          recording: Boolean(parsed.recording),
+          startedAt: typeof parsed.startedAt === 'number' ? parsed.startedAt : null,
+          path: typeof parsed.path === 'string' ? parsed.path : null,
+          devices,
+          ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+        });
+      }
+      return;
+    }
+    const calibV1 = addr.match(/^\/neiry\/calibration\/([^/]+)\.v1$/);
+    if (calibV1 && typeof args[0] === 'string') {
+      const parsed = this.parseOscJsonBlob(args[0]);
+      if (parsed) {
+        const rawId =
+          typeof parsed.deviceId === 'string'
+            ? parsed.deviceId
+            : this.resolveOscDeviceId(calibV1[1]);
+        const deviceId = rawId.toLowerCase();
+        const stateRaw = parsed.state;
+        const state =
+          stateRaw === 'idle' ||
+          stateRaw === 'running' ||
+          stateRaw === 'done' ||
+          stateRaw === 'failed'
+            ? stateRaw
+            : 'idle';
+        const baseline = parsed.baseline;
+        const flatBaseline =
+          baseline && typeof baseline === 'object' && !Array.isArray(baseline)
+            ? (Object.fromEntries(
+                Object.entries(baseline as Record<string, unknown>).filter(
+                  (e): e is [string, number] => typeof e[1] === 'number',
+                ),
+              ) as Record<string, number>)
+            : undefined;
+        this.wss.broadcast({
+          type: 'calibration.status.v1',
+          deviceId,
+          state,
+          progress: typeof parsed.progress === 'number' ? parsed.progress : 0,
+          ...(flatBaseline ? { baseline: flatBaseline } : {}),
+          ...(typeof parsed.message === 'string' ? { message: parsed.message } : {}),
+          ts: typeof parsed.ts === 'number' ? parsed.ts : Date.now(),
+        });
+      }
       return;
     }
 
@@ -499,6 +638,21 @@ export class Unifier {
         ? (raw.params as Record<string, unknown>)
         : undefined;
     const scope = typeof raw.scope === 'string' ? raw.scope : undefined;
+
+    if (scope === 'system' && action === 'reboot') {
+      void runSystemReboot(this.wss, this.executor).catch((err) => {
+        console.error('[Unifier] system reboot failed:', err);
+      });
+      this.wss.broadcast({
+        type: 'command.ack',
+        action,
+        status: 'success',
+        message: 'Reboot sequence started',
+        ...(id ? { id } : {}),
+        scope: 'system',
+      });
+      return;
+    }
 
     const result = scope
       ? await this.executor.executeScoped({
@@ -720,6 +874,62 @@ export class Unifier {
       if (normalized.endsWith(shortId.toLowerCase())) return mac;
     }
     return shortId; // fallback
+  }
+
+  /** Parse minified JSON object from DSP OSC string argument. */
+  private parseOscJsonBlob(raw: string): Record<string, unknown> | null {
+    try {
+      const v = JSON.parse(raw) as unknown;
+      if (v && typeof v === 'object' && !Array.isArray(v)) return v as Record<string, unknown>;
+      return null;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Map OSC path segment (label digit, MAC suffix, or full MAC) to canonical
+   * dashboard `deviceId` (lowercase MAC with colons).
+   */
+  private resolveOscDeviceId(shortId: string): string {
+    if (/^\d{1,2}$/.test(shortId)) {
+      for (const [mac, entry] of Object.entries(DEVICE_REGISTRY)) {
+        if (String(entry.color) === shortId) return mac.toLowerCase();
+      }
+    }
+    const viaSuffix = this.resolveShortId(shortId);
+    return viaSuffix.toLowerCase();
+  }
+
+  /** Dashboard v3 SyncGraph node ids match lab slot labels `1`..`12` (neiry-ble-core `color`). */
+  private macToDashboardSlotLabel(deviceId: string): string {
+    const e = DEVICE_REGISTRY[deviceId.toLowerCase()];
+    if (e?.color) return String(e.color);
+    return deviceId;
+  }
+
+  /** G-D D-4: mirror internal sync pair state to `sync.matrix.v1` for Cytoscape. */
+  private emitSyncMatrixV1(): void {
+    if (this.syncPairs.length === 0) return;
+    const bands = ['theta', 'alpha', 'beta', 'gamma'] as const;
+    const metrics = ['plv', 'wpli', 'coherence'] as const;
+    const pairs = this.syncPairs.map((p) => {
+      const a = this.macToDashboardSlotLabel(p.devices[0]);
+      const b = this.macToDashboardSlotLabel(p.devices[1]);
+      const v: Record<string, number[]> = {};
+      for (const m of metrics) {
+        const src = m === 'plv' ? p.plv : m === 'wpli' ? p.wpli : p.coherence;
+        v[m] = bands.map((band) => Number(src[band] ?? 0));
+      }
+      return { a, b, v };
+    });
+    this.wss.broadcast({
+      type: 'sync.matrix.v1',
+      ts: Date.now(),
+      metrics: [...metrics],
+      bands: [...bands],
+      pairs,
+    });
   }
 
   private updateDeviceStats(

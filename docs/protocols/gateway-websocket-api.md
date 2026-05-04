@@ -365,14 +365,14 @@ System health snapshot (adapters, modules, ports).
 
 ---
 
-## G-D Dashboard v3 contracts (planned)
+## G-D Dashboard v3 contracts _(active)_
 
-The following messages are introduced in milestone **G-D** (Dashboard v3). They are planned in `apps/dashboard/src/lib/protocol.ts` (D-0) and become live as DSP/Gateway phases land. Until each one is wired the Dashboard stores accept the message type silently; Gateway never emits unknown types.
+The following messages are part of milestone **G-D** (Dashboard v3). They are defined in `apps/dashboard/src/lib/protocol.ts` and emitted by the Gateway when DSP sends matching OSC JSON blobs (or when internal sequencers run, e.g. system reboot).
 
 - **`device.quality.v1`** — per-device channel quality (`good`/`fair`/`bad` per channel + `notOnHead`), 1 Hz, classified WS **P2**.
 - **`device.artifacts.v1`** — burst of artifact events (blink/jaw_clench/saturation/baseline_drift), sporadic, WS **P2**.
 - **`device.impedance.v1`** — replaces the legacy `device.impedance` placeholder; kΩ per channel + ts, ~0.1 Hz, WS **P2**.
-- **`session.status.v1`** — recording session metadata (sessionId, recording, startedAt, path, devices), emitted on transitions and ~1 Hz while recording, WS **P0**.
+- **`session.status.v1`** — recording session metadata (sessionId, recording, startedAt, path, devices), emitted on DSP recorder transitions (and when Gateway mirrors state), WS **P0**.
 - **`calibration.status.v1`** — per-device calibration state (`idle|running|done|failed` + 0..1 progress + optional baseline), WS **P2**.
 - **`system.reboot.status.v1`** — Gateway-side reboot sequencer progress (step/totalSteps/message/ok/done), WS **P0**.
 - **`sync.matrix.v1`** *(optional dedicated channel)* — full PLV/wPLI/Coherence × all bands × all pairs, ~5 Hz, WS **P2**. When off, Dashboard derives a single-metric view from `td.frame.v1.sync` instead.
@@ -503,7 +503,7 @@ When writing a new client agent:
 
 | Date | Change |
 |------|--------|
-| 2026-05-03 | **G-D D-0:** Dashboard v3 contracts declared (planned): `device.quality.v1`, `device.artifacts.v1`, `device.impedance.v1`, `session.status.v1`, `calibration.status.v1`, `system.reboot.status.v1`, optional `sync.matrix.v1`. New scoped command schema (`scope`, `action`, `deviceId?`, `params?`, `id?`). |
+| 2026-05-03 | **G-D (Dashboard v3):** scoped commands (`scope`/`action`/…); DSP OSC JSON `/neiry/{id}/*.v1` + `/neiry/session.v1` + `/neiry/calibration/{label}.v1` → Gateway WS `device.*.v1`, `session.status.v1`, `calibration.status.v1`; **P0** `session.status.v1` + `system.reboot.status.v1`, **P2** other v1 + `sync.matrix.v1` (~5 Hz from pair cache). Relay: DSP HTTP :8082, bridge `POST /reboot`, CLI `disconnect_all` / `ble_rescan`. Runbook [`dashboard-v3.md`](../ops/dashboard-v3.md); smokes `smoke_command_relay.mjs`, `smoke_dashboard_v3_protocol.mjs`; gate [`g-d-dashboard-gate.ps1`](../../scripts/g-d-dashboard-gate.ps1). |
 | 2026-05-03 | **G-C.5:** `GATEWAY_AUTO_DEGRADE`; `gateway.health.v1.degradation`; `GatewayDegradationController` (3-tick enter / 5-tick exit); `FrameClock.setRateHz`; assembler sync band reduction; `setGc55TransportDegraded`. |
 | 2026-05-03 | **G-C:** `gateway.health.v1` 1 Hz WS P0 broadcast + `var/logs/gateway/run-<iso>.jsonl` JSONL append; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; runbook [`g-c-observability.md`](../ops/g-c-observability.md). |
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |

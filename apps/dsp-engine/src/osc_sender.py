@@ -328,3 +328,8 @@ class OSCSender:
             flush()
 
         return sent
+
+    def send_json_to_gateway(self, address: str, payload: Dict[str, object]) -> None:
+        """G-D D-4: one OSC string message with minified JSON for Gateway v3 contracts."""
+        blob = json.dumps(payload, separators=(",", ":"))
+        self.gateway_client.send_message(address, blob)

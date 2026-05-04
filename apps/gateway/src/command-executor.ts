@@ -2,6 +2,7 @@
 // proxying to the DSP control server (G-D D-3), or running internal Gateway
 // sequencers (G-D D-7 system reboot).
 
+import { DEVICE_REGISTRY } from 'neiry-ble-core';
 import { spawn, execSync } from 'child_process';
 import { existsSync, readFileSync } from 'fs';
 import { join, dirname } from 'path';
@@ -9,12 +10,18 @@ import { tmpdir } from 'os';
 import { fileURLToPath } from 'url';
 
 const PID_FILE = join(tmpdir(), 'neiry-cli.pid');
-const CLI_ROOT = 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp\\apps\\cli';
+const CLI_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'cli');
 const TSX_CLI = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'node_modules', 'tsx', 'dist', 'cli.mjs');
 
 const DSP_CONTROL_URL =
   process.env.DSP_CONTROL_URL?.trim() ||
   `http://127.0.0.1:${process.env.DSP_CONTROL_PORT || '8082'}`;
+
+/** Headless / audit stack: no BLE; avoid long CLI exec or IPC waits on command.ack probes. */
+function gatewayBleOrchestrationDisabled(): boolean {
+  const v = process.env.GATEWAY_SKIP_LSL?.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
 
 export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system';
 
@@ -81,8 +88,14 @@ export class CommandExecutor {
   private async executeGlobal(action: string): Promise<CommandResult> {
     switch (action) {
       case 'start_all':
+        if (this.cliProc && !this.cliProc.killed) {
+          return this.sendCLIBroadcast('start_all');
+        }
         return this.startCLI();
       case 'stop_all':
+        if (this.cliProc && !this.cliProc.killed) {
+          return this.sendCLIBroadcast('stop_all');
+        }
         return this.stopCLI();
       case 'scan':
       case 'rescan':
@@ -116,8 +129,9 @@ export class CommandExecutor {
       // Resolve enabled flag locally if the dashboard sends one; otherwise
       // leave to DSP to flip the boolean.
       const enabled = params?.enabled;
+      const label = this.resolveDspPipelineLabel(deviceId);
       try {
-        const resp = await this.postDsp(`/api/bipolar/${encodeURIComponent(deviceId)}`, {
+        const resp = await this.postDsp(`/api/bipolar/${encodeURIComponent(label)}`, {
           enabled: typeof enabled === 'boolean' ? enabled : true,
         });
         return { success: !!resp.ok, message: resp.message };
@@ -187,16 +201,45 @@ export class CommandExecutor {
 
   private async executeSystem(action: string): Promise<CommandResult> {
     if (action === 'reboot') {
-      // Real sequencer ships in D-7. For now surface an explicit not-implemented.
       return {
         success: false,
-        message: 'system.reboot sequencer is not implemented yet (G-D D-7).',
+        message: 'system.reboot is started asynchronously by the gateway (see system.reboot.status.v1).',
       };
     }
     return { success: false, message: `Unknown system action: ${action}` };
   }
 
+  /** G-D D-7: DSP control HTTP from orchestration code. */
+  async relayDspPost(
+    path: string,
+    body: Record<string, unknown> = {},
+  ): Promise<CommandResult> {
+    try {
+      const r = await this.postDsp(path, body);
+      return { success: r.ok, message: r.message };
+    } catch (err) {
+      return {
+        success: false,
+        message: err instanceof Error ? err.message : String(err),
+      };
+    }
+  }
+
+  /** G-D D-7: CLI IPC broadcast actions (`disconnect_all`, `ble_rescan`, …). */
+  async relayCliBroadcast(action: string): Promise<CommandResult> {
+    return this.sendCLIBroadcast(action);
+  }
+
   // --- DSP HTTP relay -----------------------------------------------------
+
+  /** Map dashboard MAC (or numeric lab slot) to DSP pipeline label (`1`…`12`). */
+  private resolveDspPipelineLabel(deviceId: string): string {
+    const lower = deviceId.toLowerCase();
+    const entry = DEVICE_REGISTRY[lower];
+    if (entry?.color) return String(entry.color);
+    if (/^\d{1,2}$/.test(deviceId)) return deviceId;
+    return deviceId;
+  }
 
   private async postDsp(
     path: string,
@@ -336,6 +379,13 @@ export class CommandExecutor {
       this.stopCLI();
     }
 
+    if (gatewayBleOrchestrationDisabled()) {
+      return {
+        success: true,
+        message: 'BLE release skipped (GATEWAY_SKIP_LSL — no local BLE orchestration).',
+      };
+    }
+
     console.log('[Command] Running release...');
     try {
       execSync('npx tsx src/core/index.ts --release', {
@@ -375,6 +425,12 @@ export class CommandExecutor {
    * we surface a soft error so the dashboard pill flips to amber, not red.
    */
   private sendCLIBroadcast(action: string): Promise<CommandResult> {
+    if (gatewayBleOrchestrationDisabled()) {
+      return Promise.resolve({
+        success: true,
+        message: `${action}: skipped (GATEWAY_SKIP_LSL — no BLE IPC).`,
+      });
+    }
     return new Promise((resolve) => {
       if (!this.cliProc || this.cliProc.killed) {
         resolve({ success: false, message: `CLI not running for ${action}` });

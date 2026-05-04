@@ -24,18 +24,23 @@ export const useCalibrationStore = create<CalibrationStore>((set, get) => ({
   byDevice: {},
   getCalibration: (deviceId) => get().byDevice[deviceId],
   handleMessage: (msg) => {
-    if (msg.type !== 'calibration.status.v1') return;
-    set((state) => ({
-      byDevice: {
-        ...state.byDevice,
-        [msg.deviceId]: {
-          state: msg.state,
-          progress: msg.progress,
-          baseline: msg.baseline,
-          message: msg.message,
-          ts: msg.ts,
-        },
-      },
-    }));
+    switch (msg.type) {
+      case 'calibration.status.v1':
+        set((state) => ({
+          byDevice: {
+            ...state.byDevice,
+            [msg.deviceId]: {
+              state: msg.state,
+              progress: msg.progress,
+              baseline: msg.baseline,
+              message: msg.message,
+              ts: msg.ts,
+            },
+          },
+        }));
+        break;
+      default:
+        break;
+    }
   },
 }));

@@ -28,7 +28,7 @@ function parseBool(value: string | undefined, fallback: boolean): boolean {
 
 async function main() {
   console.log('╔══════════════════════════════════════════╗');
-  console.log('║  Neiry Gateway v1.0.0                    ║');
+  console.log('║  Neiry Gateway v2.0.0                    ║');
   console.log('║  LSL + OSC → WebSocket                   ║');
   console.log('╚══════════════════════════════════════════╝');
   console.log(`[Config] WS port=${WS_PORT}, OSC port=${OSC_PORT}`);

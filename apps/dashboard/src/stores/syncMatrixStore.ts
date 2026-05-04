@@ -40,26 +40,31 @@ export const useSyncMatrixStore = create<SyncMatrixStore>((set) => ({
   pairs: [],
   ts: 0,
   handleMessage: (msg) => {
-    if (msg.type === 'sync.matrix.v1') {
-      const pairs: SyncPair[] = msg.pairs.map((p) => {
-        const v: Record<string, Record<string, number>> = {};
-        for (const metric of msg.metrics) {
-          const arr = p.v[metric];
-          if (!arr) continue;
-          const perBand: Record<string, number> = {};
-          for (let i = 0; i < msg.bands.length; i++) {
-            perBand[msg.bands[i]] = arr[i] ?? 0;
+    switch (msg.type) {
+      case 'sync.matrix.v1': {
+        const pairs: SyncPair[] = msg.pairs.map((p) => {
+          const v: Record<string, Record<string, number>> = {};
+          for (const metric of msg.metrics) {
+            const arr = p.v[metric];
+            if (!arr) continue;
+            const perBand: Record<string, number> = {};
+            for (let i = 0; i < msg.bands.length; i++) {
+              perBand[msg.bands[i]] = arr[i] ?? 0;
+            }
+            v[metric] = perBand;
           }
-          v[metric] = perBand;
-        }
-        return { a: p.a, b: p.b, v };
-      });
-      set({ metrics: msg.metrics, bands: msg.bands, pairs, ts: msg.ts });
-      return;
-    }
-    if (msg.type === 'td.frame.v1') {
-      const next = fromTdFrame(msg);
-      set({ metrics: next.metrics, bands: next.bands, pairs: next.pairs, ts: next.ts });
+          return { a: p.a, b: p.b, v };
+        });
+        set({ metrics: msg.metrics, bands: msg.bands, pairs, ts: msg.ts });
+        break;
+      }
+      case 'td.frame.v1': {
+        const next = fromTdFrame(msg);
+        set({ metrics: next.metrics, bands: next.bands, pairs: next.pairs, ts: next.ts });
+        break;
+      }
+      default:
+        break;
     }
   },
 }));

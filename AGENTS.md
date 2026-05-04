@@ -47,7 +47,7 @@ neiry-hyperscan-webapp/
 │   └── neiry-ble-core/         # Shared BLE protocol library
 │
 ├── scripts/                    # Automation scripts
-│   ├── start-services.ps1      # Start Gateway + Dashboard + CLI
+│   ├── start-services.ps1      # Start Gateway + Dashboard + CLI (+ optional -WithDsp for apps/dsp-engine)
 │   ├── stop-services.ps1       # Graceful shutdown
 │   ├── com-port-guard.ps1      # Release COM4 from stale ESP processes
 │   ├── esp32-test-orchestrator.ps1
@@ -202,11 +202,21 @@ neiry-hyperscan-webapp/
 # Start with cleanup (kill stale node, free port 8081, remove lock)
 .\scripts\start-services.ps1 -KillStale
 
+# Full v3 hall stack: same + DSP engine after CLI (LSL must be up; use -DspDelaySec to tune)
+.\scripts\start-services.ps1 -KillStale -WithDsp -MaxDevices 12
+
 # Stop all services gracefully
 .\scripts\stop-services.ps1
 
 # Force-kill any remaining processes
 .\scripts\stop-services.ps1 -Force
+```
+
+### Production readiness audit (pre-PR)
+Static checks + optional headless stack + smoke wrappers (no BLE/ESP by default). See [`docs/ops/audit-loop.md`](docs/ops/audit-loop.md).
+```powershell
+pwsh -NoProfile -File .\scripts\audit.ps1           # static + live (frees 8081/8082/5173)
+pwsh -NoProfile -File .\scripts\audit.ps1 -StaticOnly
 ```
 
 ### COM port lock helper (ESP32)

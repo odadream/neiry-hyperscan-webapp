@@ -3,7 +3,10 @@
 import { readFileSync, existsSync } from 'fs';
 import { execSync } from 'child_process';
 import { tmpdir } from 'os';
-import { join } from 'path';
+import { dirname, join } from 'path';
+import { fileURLToPath } from 'url';
+
+const REPO_ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 export interface AdapterInfo {
   name: string;
@@ -172,7 +175,7 @@ export class SystemMonitor {
     try {
       const out = execSync('python apps/cli/src/tools/hotswap/hotswap.py status', {
         encoding: 'utf-8',
-        cwd: 'D:\\YandexDisk\\_ODA2\\Software\\LAB Neiry\\neiry-hyperscan-webapp',
+        cwd: REPO_ROOT,
         timeout: 3000,
       });
       const lines = out.split('\n');

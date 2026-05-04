@@ -91,18 +91,7 @@ class BlinkDetector:
 
 class JawClenchDetector:
     """Detect jaw clench artifacts via high-frequency energy."""
-    
-    def __init__(self, fs: float = 250.0, hf_band: tuple = (50, 100),
-                 threshold_factor: float = 2.0, min_duration_ms: float = 200):
-        self.fs = fs
-        self.hf_low, self.hf_high = hf_band
-        self.threshold_factor = threshold_factor
-        self.min_samples = int(min_duration_ms * fs / 1000)
-        
-        # Running baseline for HF energy
-        self._baseline_energy = 1.0
-        self._alpha = 0.02
-    
+
     def __init__(self, fs: float = 250.0, hf_band: tuple = (50, 100),
                  threshold_factor: float = 2.0, min_duration_ms: float = 200):
         self.fs = fs

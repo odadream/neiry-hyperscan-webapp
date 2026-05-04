@@ -5,7 +5,8 @@
   "description": "Neiry hyperscanning system: BLE multi-device EEG collection → LSL → media control",
   "workspaces": [
     "packages/*",
-    "apps/*"
+    "apps/*",
+    "audit"
   ],
   "scripts": {
     "build:core": "cd packages/neiry-ble-core && npm run build",

@@ -26,9 +26,17 @@ export function classifyWsOutboundPriority(msg: WSMessage): WsOutboundPriority {
     case 'system.status':
     case 'esp32.error':
     case 'gateway.health.v1':
+    case 'session.status.v1':
+    case 'system.reboot.status.v1':
       return 'p0';
     case 'td.frame.v1':
       return 'p1';
+    case 'device.quality.v1':
+    case 'device.impedance.v1':
+    case 'calibration.status.v1':
+    case 'device.artifacts.v1':
+    case 'sync.matrix.v1':
+      return 'p2';
     default:
       return 'p2';
   }

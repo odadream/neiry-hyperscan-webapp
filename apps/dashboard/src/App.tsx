@@ -7,7 +7,10 @@ import { GlobalControlsBar } from '@/components/controls/GlobalControlsBar';
 import DeviceCard from '@/components/device/DeviceCard';
 import DevicePanel from '@/components/device/DevicePanel';
 import { SystemStatusPanel } from '@/components/system/SystemStatusPanel';
+import { SystemRebootDialog } from '@/components/system/SystemRebootDialog';
 import { SyncHeatmap } from '@/components/charts/SyncHeatmap';
+import { RecordingPanel } from '@/components/recording/RecordingPanel';
+import { CalibrationPanel } from '@/components/calibration/CalibrationPanel';
 
 // Lazy-loaded so the ~570 KB Cytoscape bundle only ships when the flag is on.
 const SyncGraph = lazy(() =>
@@ -16,13 +19,44 @@ const SyncGraph = lazy(() =>
 import { BandpowerBars } from '@/components/charts/BandpowerBars';
 import { ImpedanceModal } from '@/components/impedance/ImpedanceModal';
 import { Sheet, SheetContent } from '@/components/ui/sheet';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Activity, Bluetooth } from 'lucide-react';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useGateway } from '@/hooks/useGateway';
 import { FEATURES } from '@/lib/features';
-import { DEVICE_REGISTRY } from '@/lib/deviceRegistry';
+import { DEVICE_REGISTRY, type DeviceRegistryEntry } from '@/lib/deviceRegistry';
 import type { DeviceUIState } from '@/lib/protocol';
+import { useRebootStore } from '@/stores/rebootStore';
+
+function deviceStubFromRegistry(entry: DeviceRegistryEntry): DeviceUIState {
+  const clean = entry.mac.replace(/:/g, '').toLowerCase();
+  return {
+    deviceId: entry.mac,
+    serial: entry.serial,
+    macShort: clean.length >= 4 ? `${clean.slice(-4, -2)}:${clean.slice(-2)}` : clean,
+    name: `Headband ${entry.label}`,
+    color: entry.label,
+    status: 'active',
+    connectionState: 'disconnected',
+    rssi: null,
+    battery: null,
+    eegBuffers: {},
+    stats: { packetsReceived: 0, packetsLost: 0, packetLossPercent: 0, effectiveSampleRate: 0 },
+    impedance: null,
+    bandpower: null,
+    channelMode: 'monopolar',
+  };
+}
 
 export default function App() {
   const { connected, send } = useGateway();
@@ -31,9 +65,14 @@ export default function App() {
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
   const [impedanceOpen, setImpedanceOpen] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [rebootConfirmOpen, setRebootConfirmOpen] = useState(false);
 
   const handleCheckImpedance = useCallback((deviceId: string) => {
-    const dev = useDeviceStore.getState().getDevice(deviceId);
+    const live = useDeviceStore.getState().getDevice(deviceId);
+    const entry = DEVICE_REGISTRY.find(
+      (e) => e.mac.toLowerCase() === deviceId.toLowerCase() || e.label === deviceId,
+    );
+    const dev = live ?? (entry ? deviceStubFromRegistry(entry) : null);
     if (!dev) return;
     setImpedanceDevice(dev);
     setImpedanceOpen(true);
@@ -52,8 +91,10 @@ export default function App() {
     [send],
   );
 
-  const handleRebootRequested = useCallback(() => {
+  const runSystemRebootCommand = useCallback(() => {
     if (!FEATURES.systemReboot) return;
+    useRebootStore.getState().clearLog();
+    useRebootStore.getState().setModalOpen(true);
     send({
       type: 'command',
       scope: 'system',
@@ -68,9 +109,14 @@ export default function App() {
         <TopBar
           connected={connected}
           onOpenSidebar={() => setDrawerOpen(true)}
-          onRebootRequested={handleRebootRequested}
+          onRebootRequested={() => setRebootConfirmOpen(true)}
         />
         {FEATURES.globalControls && <GlobalControlsBar send={send} connected={connected} />}
+        {FEATURES.sessionRecorder && (
+          <div className="px-3 pt-2">
+            <RecordingPanel send={send} connected={connected} />
+          </div>
+        )}
 
         <main className="p-3 space-y-3">
           {/* 12-card device grid driven by the static registry. */}
@@ -121,6 +167,31 @@ export default function App() {
             onOpenChange={setImpedanceOpen}
           />
         )}
+        {FEATURES.calibrationPanel && <CalibrationPanel />}
+        {FEATURES.systemReboot && <SystemRebootDialog />}
+        <AlertDialog open={rebootConfirmOpen} onOpenChange={setRebootConfirmOpen}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Reboot all?</AlertDialogTitle>
+              <AlertDialogDescription className="text-xs">
+                Stops DSP recording, disconnects all headsets, pulses ESP32 DTR via the bridge control
+                port, waits 5s, then runs a BLE rescan. Headsets may need a power cycle if they do
+                not advertise again.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  setRebootConfirmOpen(false);
+                  runSystemRebootCommand();
+                }}
+              >
+                Reboot
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
         <Toaster position="bottom-right" richColors />
       </AppShell>
     );

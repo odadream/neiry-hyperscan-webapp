@@ -25,11 +25,48 @@ This protocol standardizes how agents and operators should work with ESP32 seria
    - retry with short backoff
 4. Only after successful probe run flash/tests.
 
-## Canonical command
+## Canonical commands
+
+**Single edge (legacy):**
 
 ```powershell
 pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -Port COM4 -ControlPort 18777
 ```
+
+**Fleet — all COM/control pairs from profile** (generate profile first with `scripts/resolve-esp32-modules.ps1`):
+
+```powershell
+pwsh -NoProfile -File .\scripts\resolve-esp32-modules.ps1 -Ports COM4,COM5,COM8
+pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -UseProfile
+```
+
+**Fleet — explicit COM list** (when you know ports but have no profile file):
+
+```powershell
+pwsh -NoProfile -File .\scripts\com-port-guard.ps1 `
+  -ComPorts COM4,COM5,COM8 `
+  -ControlPorts 18777,18778,18779
+```
+
+**List** processes this repo is known to spawn that match COM/serial patterns (WMI `CommandLine`, no kill):
+
+```powershell
+pwsh -NoProfile -File .\scripts\com-port-guard.ps1 -ListComProcesses
+```
+
+Patterns are defined once at the top of `scripts/com-port-guard.ps1` (`$script:ProjectComProcessPatterns`), including:
+
+| Pattern / rule | Typical process |
+|----------------|-----------------|
+| `serial-relay.py` | Python TCP→COM relay (`apps/esp32-bridge/scripts/serial-relay.py`) |
+| `esp32-test-orchestrator.ps1` | Single-edge orchestrator |
+| `esp32-multi-bridge-orchestrator.ps1` | Fleet orchestrator |
+| `esp32-bridge` | Node bridge (`apps/esp32-bridge`, `dist/index.ts`, `tsx src/index.ts`) |
+| `ESP32_SERIAL_PATH` | Env-driven bridge/orchestrator launches |
+| `idf.py monitor` | ESP-IDF serial monitor (opens COM) |
+| ` -SerialPort <Port>` | Scripts passing `-SerialPort COM4` (etc.) for the `-Port` you passed |
+
+**Note:** WMI only exposes COM usage when it appears in the process **command line**. A tool that opens `COM4` without mentioning it in argv will **not** appear here; use Task Manager / Resource Monitor / Handle for those.
 
 Exit code:
 - `0` -> COM is free

@@ -1,0 +1,23 @@
+{
+  "name": "@neiry/audit",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Production-readiness auditor for the Neiry Hyperscan stack: static checks + headless live probes + plan compliance.",
+  "scripts": {
+    "audit": "tsx src/runner.ts",
+    "selftest": "tsx test/invariants.selftest.ts"
+  },
+  "dependencies": {
+    "fast-glob": "^3.3.2",
+    "picomatch": "^4.0.2",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.1",
+    "@types/picomatch": "^3.0.1",
+    "@types/ws": "^8.5.13",
+    "tsx": "^4.20.6",
+    "typescript": "~5.9.3"
+  }
+}

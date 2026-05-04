@@ -278,6 +278,22 @@ Protocol: [`docs/protocols/gateway-websocket-api.md` §`gateway.health.v1`](../p
 4. **`GATEWAY_AUTO_DEGRADE`** — defaults to **on** when `GATEWAY_V2_FRAME_MODE=true` (unset env mirrors frame mode). Set `false` to disable the controller entirely. Auto-degrade is not wired when `GATEWAY_SKIP_HEALTH=true` (no 1 Hz tick to drive hysteresis).
 5. **Health payload** — `degradation: { active, nominalFpsTarget, effectiveFrameRateHz }` mirrors applied state; Dashboard shows a `degrade` outline badge when `active`.
 
+### Phase G-D: Dashboard v3 + DSP command plane _(done 2026-05-03)_
+
+Implementation was tracked as **D-0 … D-8** in the product plan (single branch family `feat/dsp-engine-12-devices` + `feat/dashboard-v3`).
+
+| Subphase | Scope |
+|----------|--------|
+| **D-0** | `protocol.ts` v1 types + scoped commands; `deviceRegistry.ts` (12 slots); stub Zustand stores; `AppShell` routing. |
+| **D-1** | v3 layout: `TopBar`, `GlobalControlsBar`, 12× `DeviceCard`, `SystemStatusPanel`, Sidebar drawer. |
+| **D-2** | `SyncGraph` (Cytoscape) + fallback `SyncHeatmap`. |
+| **D-3** | DSP `control_server.py` (:8082); Gateway `CommandExecutor` relay; bridge `POST /reboot`; `smoke_command_relay.mjs`. |
+| **D-4** | DSP OSC JSON (`quality.v1`, `artifact.v1`, `impedance.v1`, `session.v1`, `calibration.*.v1`); Gateway `Unifier` ingest + WS QoS; `sync.matrix.v1` from pair state; `JawClenchDetector` duplicate `__init__` fix. |
+| **D-5** | `ChannelQualityBars`, `CalibrationPanel`, `ImpedanceModal` on `device.impedance.v1`; feature flags on. |
+| **D-6** | `RecordingPanel`, per-device session filter, bipolar toggle + DSP label map, `ArtifactStrip`. |
+| **D-7** | `system-reboot.ts` (DSP stop → CLI `disconnect_all` → bridge reboot(s) → wait → `ble_rescan`); Dashboard confirm + progress dialog. |
+| **D-8** | `smoke_dashboard_v3_protocol.mjs`, `g-d-dashboard-gate.ps1`, [`docs/ops/dashboard-v3.md`](../ops/dashboard-v3.md), WS API changelog. |
+
 ### Phase D: Validation
 
 #### D.1 ESP32 capacity gate

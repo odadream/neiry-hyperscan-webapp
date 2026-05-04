@@ -755,7 +755,108 @@ async function main() {
     process.on('message', async (msg: unknown) => {
       if (!msg || typeof msg !== 'object') return;
       const { id, action, deviceId } = msg as { id?: string; action?: string; deviceId?: string };
-      if (!action || !deviceId) return;
+      if (!action) return;
+
+      // G-D: gateway fan-out actions (no deviceId).
+      if (!deviceId) {
+        if (!id || !process.send) return;
+        let ok = false;
+        let msgOut = '';
+        try {
+          switch (action) {
+            case 'disconnect_all': {
+              for (const d of manager.getDevices()) {
+                if (d.state !== 'disconnected') {
+                  await manager.disconnect(d.id);
+                }
+              }
+              ok = true;
+              msgOut = 'All devices disconnected';
+              break;
+            }
+            case 'connect_all': {
+              const discovered = manager.getDevices();
+              if (discovered.length === 0) {
+                msgOut = 'No devices discovered. Run scan first.';
+                break;
+              }
+              const targets = discovered.filter(
+                (d) => d.state === 'disconnected' || d.state === 'error',
+              );
+              if (targets.length === 0) {
+                ok = true;
+                msgOut = 'All discovered devices are already connected.';
+                break;
+              }
+              const parts: string[] = [];
+              for (const d of targets) {
+                try {
+                  const result = await orchestrator.connectAndValidate(d);
+                  parts.push(
+                    `${d.name}: ${result.connected ? 'connected' : result.error || 'failed'}`,
+                  );
+                  if (result.connected) ok = true;
+                } catch (e) {
+                  parts.push(`${d.name}: ${e instanceof Error ? e.message : String(e)}`);
+                }
+                await new Promise((r) => setTimeout(r, 400));
+              }
+              msgOut = parts.join('; ');
+              break;
+            }
+            case 'start_all': {
+              const connected = manager.getDevices().filter((d) => d.state === 'connected');
+              if (connected.length === 0) {
+                msgOut = 'No connected devices. Connect devices first.';
+                break;
+              }
+              const parts: string[] = [];
+              for (const d of connected) {
+                if (d.isStreaming) {
+                  parts.push(`${d.name}: already streaming`);
+                  ok = true;
+                  continue;
+                }
+                const started = await manager.startSignal(d.id);
+                parts.push(`${d.name}: ${started ? 'streaming' : 'start failed'}`);
+                if (started) ok = true;
+                await new Promise((r) => setTimeout(r, 200));
+              }
+              msgOut = parts.join('; ');
+              break;
+            }
+            case 'stop_all': {
+              const streaming = manager.getDevices().filter((d) => d.isStreaming);
+              if (streaming.length === 0) {
+                ok = true;
+                msgOut = 'No devices were streaming.';
+                break;
+              }
+              const parts: string[] = [];
+              for (const d of streaming) {
+                const stopped = await manager.stopSignal(d.id);
+                parts.push(`${d.name}: ${stopped ? 'stopped' : 'stop failed'}`);
+                if (stopped) ok = true;
+                await new Promise((r) => setTimeout(r, 200));
+              }
+              msgOut = parts.join('; ');
+              break;
+            }
+            case 'ble_rescan': {
+              await manager.scan();
+              ok = true;
+              msgOut = 'BLE scan refreshed';
+              break;
+            }
+            default:
+              msgOut = `Unknown broadcast action: ${action}`;
+          }
+        } catch (e) {
+          msgOut = e instanceof Error ? e.message : String(e);
+        }
+        process.send({ type: 'ack', id, action, success: ok, message: msgOut });
+        return;
+      }
 
       let success = false;
       let message = '';
@@ -830,16 +931,16 @@ async function main() {
     // Run auto-connect
     const report = await orchestrator.runAuto(cfg.maxDevices);
 
-    // If no devices connected, exit
+    // Stay online for Gateway IPC when nothing auto-connected (headsets off / later pairing).
     if (report.connected === 0) {
-      logger.error('report', 'No devices connected. Cannot collect data.');
-      logger.section('Troubleshooting');
-      logger.info('report', '1. Ensure devices are powered on and in range');
-      logger.info('report', '2. Check Bluetooth is enabled');
-      logger.info('report', '3. Run: npx tsx cli/src/index.ts --diagnose --verbose');
-      collector.stop();
-      logger.finalize();
-      process.exit(1);
+      logger.warn(
+        'report',
+        'No devices auto-connected — process stays up for Gateway (dashboard Scan/Connect when ready). Ctrl+C to exit.',
+      );
+      logger.section('Hints');
+      logger.info('report', 'Power on headbands in range; ensure Bluetooth is on.');
+      logger.info('report', 'Diagnostics: npx tsx src/core/index.ts --diagnose --verbose');
+      await new Promise(() => {});
     }
 
     // Register connected devices with watchdog

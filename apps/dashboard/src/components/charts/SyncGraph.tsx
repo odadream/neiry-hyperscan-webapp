@@ -11,7 +11,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import CytoscapeComponent from 'react-cytoscapejs';
-import type { Core, ElementDefinition, StylesheetStyle } from 'cytoscape';
+import type { Core, ElementDefinition, EventObject, StylesheetStyle } from 'cytoscape';
 import { Network } from 'lucide-react';
 import { useSyncMatrixStore, type SyncPair } from '@/stores/syncMatrixStore';
 import { DEVICE_REGISTRY, isPlaceholderSlot } from '@/lib/deviceRegistry';
@@ -151,14 +151,18 @@ export function SyncGraph() {
   const [band, setBand] = useState<string>('alpha');
   const [selected, setSelected] = useState<SelectedEdge | null>(null);
 
-  // Sync defaults to actual metrics/bands once the first matrix arrives.
-  useEffect(() => {
-    if (metrics.length > 0 && !metrics.includes(metric)) setMetric(metrics[0]);
-    if (bands.length > 0 && !bands.includes(band)) setBand(bands[0]);
-  }, [metrics, bands, metric, band]);
+  const resolvedMetric = useMemo(() => {
+    if (metrics.length > 0 && !metrics.includes(metric)) return metrics[0] ?? metric;
+    return metric;
+  }, [metrics, metric]);
 
-  const nodes = useMemo(buildNodes, []);
-  const stylesheet = useMemo(buildStylesheet, []);
+  const resolvedBand = useMemo(() => {
+    if (bands.length > 0 && !bands.includes(band)) return bands[0] ?? band;
+    return band;
+  }, [bands, band]);
+
+  const nodes = useMemo(() => buildNodes(), []);
+  const stylesheet = useMemo(() => buildStylesheet(), []);
 
   // Apply edge updates onto the cytoscape Core directly (instead of forcing
   // React to re-render with new `elements`) — this keeps the layout stable.
@@ -170,14 +174,14 @@ export function SyncGraph() {
       lastRenderRef.current = Date.now();
       cy.batch(() => {
         cy.edges().remove();
-        const edges = buildEdges(pairs, metric, band);
+        const edges = buildEdges(pairs, resolvedMetric, resolvedBand);
         for (const e of edges) {
           const data = e.data as { id?: string; source?: string; target?: string; value?: number; band?: string };
           cy.add({
             group: 'edges',
             data: {
               ...data,
-              color: BAND_COLOR[band] ?? '#475569',
+              color: BAND_COLOR[resolvedBand] ?? '#475569',
             },
           });
         }
@@ -193,7 +197,7 @@ export function SyncGraph() {
         apply();
       }, MIN_REDRAW_MS - since);
     }
-  }, [pairs, metric, band]);
+  }, [pairs, resolvedMetric, resolvedBand]);
 
   // Cleanup any pending redraw timer.
   useEffect(() => {
@@ -207,7 +211,7 @@ export function SyncGraph() {
 
   function attachCy(cy: Core): void {
     cyRef.current = cy;
-    cy.on('tap', 'edge', (evt) => {
+    cy.on('tap', 'edge', (evt: EventObject) => {
       const edge = evt.target as { data: () => { source: string; target: string } };
       const data = edge.data();
       const pair = pairs.find(
@@ -228,7 +232,7 @@ export function SyncGraph() {
         y: renderedPos?.y ?? 0,
       });
     });
-    cy.on('tap', (evt) => {
+    cy.on('tap', (evt: EventObject) => {
       if (evt.target === cy) setSelected(null);
     });
   }
@@ -244,7 +248,7 @@ export function SyncGraph() {
           Sync Graph
         </h3>
         <div className="flex items-center gap-1.5">
-          <Select value={metric} onValueChange={setMetric}>
+          <Select value={resolvedMetric} onValueChange={setMetric}>
             <SelectTrigger className="h-7 text-[11px] w-[100px]">
               <SelectValue />
             </SelectTrigger>
@@ -256,7 +260,7 @@ export function SyncGraph() {
               ))}
             </SelectContent>
           </Select>
-          <Select value={band} onValueChange={setBand}>
+          <Select value={resolvedBand} onValueChange={setBand}>
             <SelectTrigger className="h-7 text-[11px] w-[90px]">
               <SelectValue />
             </SelectTrigger>
@@ -309,7 +313,7 @@ export function SyncGraph() {
         )}
       </div>
       <div className="mt-2 flex items-center justify-between text-[9px] text-slate-400">
-        <span>{pairs.length} pairs · band {band}</span>
+        <span>{pairs.length} pairs · band {resolvedBand}</span>
         <span>updated {ts ? new Date(ts).toLocaleTimeString() : '—'}</span>
       </div>
     </div>

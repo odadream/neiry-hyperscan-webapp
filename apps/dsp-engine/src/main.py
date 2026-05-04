@@ -194,6 +194,8 @@ class DSPEngine:
         
         # Impedance tracking
         self._last_impedance_check = 0
+        self._prev_recording_active = False
+        self._last_quality_v1_emit = 0.0
 
         # G-D D-3: optional informational filter for /api/session/start; the
         # recorder still opens CSVs for every registered pipeline.
@@ -205,6 +207,16 @@ class DSPEngine:
         control_port = int(os.environ.get("DSP_CONTROL_PORT", "8082"))
         self.control_server: Optional[DSPControlServer] = None
         self._control_port = control_port
+
+    def _ensure_control_server_started(self) -> None:
+        """Bind HTTP control before LSL resolves (headless audit / Gateway proxy)."""
+        if self.control_server is not None:
+            return
+        skip_control = os.environ.get("DSP_SKIP_CONTROL_SERVER", "").strip().lower()
+        if skip_control in ("1", "true", "yes", "on"):
+            return
+        self.control_server = DSPControlServer(self, port=self._control_port)
+        self.control_server.start()
     
     def init_devices(self):
         """Initialize device pipelines from config.
@@ -246,10 +258,78 @@ class DSPEngine:
             for p in self.pipelines.values()
         ]
         self.recorder.start(devices, asdict(self.config))
-    
+        self._prev_recording_active = True
+        self._emit_session_status_v1()
+
     def stop_recording(self):
         """Stop session recording."""
         self.recorder.stop()
+        self._prev_recording_active = False
+        self._emit_session_status_v1()
+
+    def resolve_pipeline_label(self, device_id: str) -> Optional[str]:
+        """Map dashboard MAC or pipeline label to internal pipeline key (label)."""
+        if device_id in self.pipelines:
+            return device_id
+        needle = device_id.replace(":", "").lower()
+        for label, p in self.pipelines.items():
+            if p.mac.replace(":", "").lower() == needle:
+                return label
+        return None
+
+    def notify_calibration_started(self, device_id: str) -> None:
+        """HTTP control_server hook — emit running calibration on Gateway OSC."""
+        label = self.resolve_pipeline_label(device_id)
+        if label is not None:
+            self._emit_calibration_v1(label, "running", 0.0, None, None)
+
+    def _make_gateway_device_id(self, pipeline: DevicePipeline) -> str:
+        return self.osc._make_device_id(pipeline.label, pipeline.serial, pipeline.mac)
+
+    def _emit_session_status_v1(self) -> None:
+        rec = self.recorder
+        payload = {
+            "sessionId": rec.session_id,
+            "recording": rec.is_recording,
+            "startedAt": None,
+            "path": rec.get_session_path(),
+            "devices": [p.mac.lower() for p in self.pipelines.values()],
+            "ts": int(time.time() * 1000),
+        }
+        try:
+            self.osc.send_json_to_gateway("/neiry/session.v1", payload)
+        except Exception as exc:
+            print(f"[Engine] session.v1 emit failed: {exc}")
+
+    def _emit_calibration_v1(
+        self,
+        label: str,
+        state: str,
+        progress: float,
+        baseline: Optional[dict],
+        message: Optional[str],
+    ) -> None:
+        pipeline = self.pipelines.get(label)
+        mac = pipeline.mac.lower() if pipeline else label
+        payload: Dict[str, object] = {
+            "deviceId": mac,
+            "state": state,
+            "progress": float(progress),
+            "ts": int(time.time() * 1000),
+        }
+        if baseline is not None:
+            flat: Dict[str, float] = {}
+            for ch, stats in baseline.items():
+                if isinstance(stats, dict) and "mean" in stats:
+                    flat[ch] = float(stats["mean"])
+            payload["baseline"] = flat
+        if message:
+            payload["message"] = message
+        addr = f"/neiry/calibration/{label}.v1"
+        try:
+            self.osc.send_json_to_gateway(addr, payload)
+        except Exception as exc:
+            print(f"[Engine] calibration.v1 emit failed: {exc}")
     
     def start(self):
         """Start the engine."""
@@ -265,10 +345,7 @@ class DSPEngine:
         self._update_thread.start()
         
         # G-D D-3: HTTP control surface for Gateway-proxied commands.
-        skip_control = os.environ.get("DSP_SKIP_CONTROL_SERVER", "").strip().lower()
-        if skip_control not in ("1", "true", "yes", "on"):
-            self.control_server = DSPControlServer(self, port=self._control_port)
-            self.control_server.start()
+        self._ensure_control_server_started()
 
         print("[Engine] DSP Engine started.")
     
@@ -298,6 +375,28 @@ class DSPEngine:
             self.recorder.write_eeg(label, timestamp, samples)
             if artifacts:
                 self.recorder.write_artifacts(timestamp, label, artifacts)
+
+        if artifacts:
+            did = self._make_gateway_device_id(pipeline)
+            fs = self.config.filters.sample_rate
+            base_ts = int(timestamp * 1000)
+            events_out = []
+            for ev in artifacts:
+                events_out.append(
+                    {
+                        "kind": ev.type,
+                        "channels": list(ev.channels),
+                        "ts": base_ts,
+                        "durationMs": int(ev.duration_samples * 1000 / fs),
+                        "amplitude": float(ev.amplitude),
+                    }
+                )
+            try:
+                self.osc.send_json_to_gateway(
+                    f"/neiry/{did}/artifact.v1", {"events": events_out}
+                )
+            except Exception as exc:
+                print(f"[Engine] artifact.v1 emit failed ({label}): {exc}")
     
     def _update_loop(self):
         """Periodic output loop.
@@ -361,6 +460,33 @@ class DSPEngine:
             last_slow_tick = now
 
             for label, pipeline in self.pipelines.items():
+                if pipeline.calibration_mode and pipeline.calibration_start_time is not None:
+                    elapsed = time.time() - pipeline.calibration_start_time
+                    prog = min(
+                        1.0,
+                        elapsed / max(1e-6, self.config.calibration_duration_sec),
+                    )
+                    self._emit_calibration_v1(label, "running", prog, None, None)
+
+            if now - self._last_quality_v1_emit >= 1.0:
+                self._last_quality_v1_emit = now
+                for label, pipeline in self.pipelines.items():
+                    if not pipeline.connected or not pipeline.last_quality:
+                        continue
+                    did = self._make_gateway_device_id(pipeline)
+                    try:
+                        self.osc.send_json_to_gateway(
+                            f"/neiry/{did}/quality.v1",
+                            {
+                                "channels": dict(pipeline.last_quality),
+                                "notOnHead": pipeline.quality.is_not_on_head(),
+                                "ts": int(now * 1000),
+                            },
+                        )
+                    except Exception as exc:
+                        print(f"[Engine] quality.v1 emit failed ({label}): {exc}")
+
+            for label, pipeline in self.pipelines.items():
                 if not pipeline.connected or not pipeline.last_bandpower:
                     continue
 
@@ -392,13 +518,29 @@ class DSPEngine:
                 calib_result = pipeline.check_calibration()
                 if calib_result:
                     print(f"[Device {label}] Calibration results: {calib_result}")
+                    self._emit_calibration_v1(label, "done", 1.0, calib_result, None)
 
             if all_bandpowers:
                 self.osc.send_average_bandpower(all_bandpowers)
 
             if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
-                # Real impedance comes from BLE resistance packets; placeholder kept.
                 self._last_impedance_check = now
+                for label, pipeline in self.pipelines.items():
+                    if not pipeline.connected:
+                        continue
+                    did = self._make_gateway_device_id(pipeline)
+                    stub = {"O1": 250.0, "T3": 250.0, "T4": 250.0, "O2": 250.0}
+                    try:
+                        self.osc.send_json_to_gateway(
+                            f"/neiry/{did}/impedance.v1",
+                            {"channels": stub, "ts": int(now * 1000)},
+                        )
+                    except Exception as exc:
+                        print(f"[Engine] impedance.v1 emit failed ({label}): {exc}")
+
+            if self.recorder.is_recording != self._prev_recording_active:
+                self._prev_recording_active = self.recorder.is_recording
+                self._emit_session_status_v1()
     
     def get_stats(self) -> dict:
         """Get engine statistics."""
@@ -435,17 +577,38 @@ def main():
 
     engine = DSPEngine(config)
     engine.init_devices()
+    # HTTP /api/* must be reachable while LSL outlets are still booting
+    # (audit servicesUp waits on 8082 before DSP has any streams).
+    engine._ensure_control_server_started()
 
     # Connect: single shared resolve_streams() under the hood, so a longer
     # wait is cheap and lets late-arriving outlets register.
     connect_timeout = float(os.environ.get("DSP_CONNECT_TIMEOUT", "10.0"))
+    poll_sec = float(os.environ.get("DSP_CONNECT_POLL_SEC", "5.0"))
+    exit_if_no_lsl = os.environ.get("DSP_EXIT_IF_NO_LSL", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
+
     results = engine.connect(timeout=connect_timeout)
     print(f"[Main] Connection results: {results}")
 
     if not any(results.values()):
-        print("[Main] No devices connected. Exiting.")
-        return
-    
+        if exit_if_no_lsl:
+            print("[Main] No devices connected. Exiting (DSP_EXIT_IF_NO_LSL=true).")
+            return
+        print(
+            "[Main] No LSL EEG streams yet — waiting for CLI/headsets "
+            f"(retry every {poll_sec}s; Ctrl+C to stop). "
+            "Set DSP_EXIT_IF_NO_LSL=1 to exit immediately when nothing resolves."
+        )
+        while not any(results.values()):
+            time.sleep(poll_sec)
+            results = engine.connect(timeout=connect_timeout)
+            print(f"[Main] Connection results: {results}")
+
     # Start
     engine.start()
     

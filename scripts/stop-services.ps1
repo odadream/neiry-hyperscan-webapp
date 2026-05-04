@@ -1,13 +1,12 @@
-# Neiry Service Stopper — Graceful + Force shutdown
+# Neiry Service Stopper - Graceful + Force shutdown
 
 param(
     [switch]$Force,
     [switch]$Help
 )
 
-# ── Help ───────────────────────────────────────────────────────────
 if ($Help) {
-    Write-Host @"
+    Write-Host @'
 
 Neiry Service Stopper
 =====================
@@ -16,29 +15,21 @@ Usage:
     .\stop-services.ps1 [options]
 
 Options:
-    -Force    Force-kill any remaining processes after graceful close
+    -Force    Force-kill any remaining node/python after graceful close
     -Help     Show this help message
 
-Behavior:
-    1. Gracefully closes cmd windows (WM_CLOSE)
-    2. Kills cmd.exe process trees (cmd + child node processes)
-    3. Kills remaining node processes in project directory
-    4. Kills python LSL bridge processes
-    5. Cleans CLI lock file
+Stops cmd windows titled: Neiry Gateway, Dashboard, CLI, DSP, OSC Splitter.
+Then node.exe tied to apps\gateway|dashboard|cli|esp32-bridge under repo.
+Then python lsl-bridge / osc-splitter / dsp-engine under repo.
 
-Examples:
-    .\stop-services.ps1        # graceful stop
-    .\stop-services.ps1 -Force # force kill everything
-
-"@ -ForegroundColor Cyan
+'@ -ForegroundColor Cyan
     exit 0
 }
 
 Write-Host "=== Neiry Service Stopper ===" -ForegroundColor Cyan
 
-$root = "D:\YandexDisk\_ODA2\Software\LAB Neiry\neiry-hyperscan-webapp"
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 
-# ── Helper: recursively kill a process and all its descendants ──
 function Stop-ProcessTree([int]$ProcessId) {
     $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue
     foreach ($child in $children) {
@@ -50,22 +41,13 @@ function Stop-ProcessTree([int]$ProcessId) {
     }
 }
 
-# ── Phase 1: Find Neiry cmd.exe processes by CommandLine ──
 $neiryCmdProcs = Get-CimInstance Win32_Process | Where-Object {
     $_.Name -eq "cmd.exe" -and
-    $_.CommandLine -match "title Neiry (Gateway|Dashboard|CLI|OSC Splitter)"
+    $_.CommandLine -match "title Neiry (Gateway|Dashboard|CLI|OSC Splitter|DSP)"
 }
 
-# Also catch any cmd.exe launched from our root directory (fallback)
-$rootCmdProcs = Get-CimInstance Win32_Process | Where-Object {
-    $_.Name -eq "cmd.exe" -and
-    $_.CommandLine -like "*$root*"
-}
+$allCmdProcs = @($neiryCmdProcs) | Sort-Object ProcessId -Unique
 
-# Merge and deduplicate by PID
-$allCmdProcs = @($neiryCmdProcs) + @($rootCmdProcs) | Sort-Object ProcessId -Unique
-
-# ── Phase 2: Graceful close ──
 foreach ($proc in $allCmdProcs) {
     $procId = $proc.ProcessId
     $cmdLine = $proc.CommandLine
@@ -81,7 +63,6 @@ foreach ($proc in $allCmdProcs) {
 
 Start-Sleep 2
 
-# ── Phase 3: Tree-kill each cmd.exe and all its children ──
 foreach ($proc in $allCmdProcs) {
     $procId = $proc.ProcessId
     $ps = Get-Process -Id $procId -ErrorAction SilentlyContinue
@@ -93,17 +74,21 @@ foreach ($proc in $allCmdProcs) {
 
 Start-Sleep 1
 
-# ── Phase 4: Kill any remaining node processes in our directories ──
 $nodeProcs = Get-CimInstance Win32_Process | Where-Object {
     $_.Name -eq "node.exe" -and
-    $_.CommandLine -like "*$root*"
+    $_.CommandLine -like "*$root*" -and
+    (
+        $_.CommandLine -match '\\apps\\(gateway|dashboard|cli|esp32-bridge)' -or
+        $_.CommandLine -match '/apps/(gateway|dashboard|cli|esp32-bridge)'
+    )
 }
 
 if ($nodeProcs) {
     Write-Host "`nRemaining node processes found:" -ForegroundColor Yellow
     foreach ($proc in $nodeProcs) {
         $procId = $proc.ProcessId
-        Write-Host "  PID $procId`: $($proc.CommandLine.Substring(0, [Math]::Min(80, $proc.CommandLine.Length)))..." -ForegroundColor DarkGray
+        $snippet = $proc.CommandLine.Substring(0, [Math]::Min(120, $proc.CommandLine.Length))
+        Write-Host "  PID $procId`: $snippet..." -ForegroundColor DarkGray
         if ($Force) {
             Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue
         }
@@ -117,19 +102,22 @@ if ($nodeProcs) {
     Write-Host "`nAll Neiry services stopped." -ForegroundColor Green
 }
 
-# ── Phase 5: Also kill python LSL bridges and osc-splitter ──
 $pythonProcs = Get-CimInstance Win32_Process | Where-Object {
-    $_.Name -eq "python.exe" -and
-    ($_.CommandLine -like "*lsl-bridge*" -or $_.CommandLine -like "*osc-splitter*")
+    $_.Name -match '^(python|pythonw)\.exe$' -and
+    $_.CommandLine -like "*$root*" -and
+    (
+        $_.CommandLine -like "*lsl-bridge*" -or
+        $_.CommandLine -like "*osc-splitter*" -or
+        $_.CommandLine -like "*dsp-engine*"
+    )
 }
 if ($pythonProcs) {
-    Write-Host "`nStopping Python bridge/splitter processes..." -ForegroundColor Yellow
+    Write-Host "`nStopping Python bridge/splitter/DSP processes..." -ForegroundColor Yellow
     foreach ($proc in $pythonProcs) {
         Stop-Process -Id $proc.ProcessId -Force -ErrorAction SilentlyContinue
     }
 }
 
-# Clean CLI lock
 $cliLock = "$env:TEMP\neiry-cli.pid"
 if (Test-Path $cliLock) {
     Remove-Item $cliLock -Force -ErrorAction SilentlyContinue

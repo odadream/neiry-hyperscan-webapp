@@ -20,6 +20,9 @@ export interface ArtifactEntry {
   amplitude: number;
 }
 
+/** Stable empty list: `?? []` in selectors causes infinite Zustand re-renders. */
+const NO_ARTIFACT_EVENTS: ArtifactEntry[] = [];
+
 interface ArtifactStore {
   byDevice: Record<string, ArtifactEntry[]>;
   getEvents: (deviceId: string) => ArtifactEntry[];
@@ -28,18 +31,24 @@ interface ArtifactStore {
 
 export const useArtifactStore = create<ArtifactStore>((set, get) => ({
   byDevice: {},
-  getEvents: (deviceId) => get().byDevice[deviceId] ?? [],
+  getEvents: (deviceId) => get().byDevice[deviceId] ?? NO_ARTIFACT_EVENTS,
   handleMessage: (msg) => {
-    if (msg.type !== 'device.artifacts.v1') return;
-    if (!msg.events.length) return;
-    const cutoff = Date.now() - WINDOW_MS;
-    set((state) => {
-      const prev = state.byDevice[msg.deviceId] ?? [];
-      const merged = prev.concat(msg.events).filter((e) => e.ts >= cutoff);
-      const trimmed = merged.length > MAX_EVENTS_PER_DEVICE
-        ? merged.slice(-MAX_EVENTS_PER_DEVICE)
-        : merged;
-      return { byDevice: { ...state.byDevice, [msg.deviceId]: trimmed } };
-    });
+    switch (msg.type) {
+      case 'device.artifacts.v1': {
+        if (!msg.events.length) break;
+        const cutoff = Date.now() - WINDOW_MS;
+        set((state) => {
+          const prev = state.byDevice[msg.deviceId] ?? [];
+          const merged = prev.concat(msg.events).filter((e) => e.ts >= cutoff);
+          const trimmed = merged.length > MAX_EVENTS_PER_DEVICE
+            ? merged.slice(-MAX_EVENTS_PER_DEVICE)
+            : merged;
+          return { byDevice: { ...state.byDevice, [msg.deviceId]: trimmed } };
+        });
+        break;
+      }
+      default:
+        break;
+    }
   },
 }));

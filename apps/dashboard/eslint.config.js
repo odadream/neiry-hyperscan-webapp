@@ -20,4 +20,24 @@ export default defineConfig([
       globals: globals.browser,
     },
   },
+  {
+    files: ['src/components/ui/**/*.{ts,tsx}'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    files: ['src/main.tsx'],
+    rules: {
+      'react-refresh/only-export-components': 'off',
+    },
+  },
+  {
+    files: ['src/types/web-bluetooth.d.ts'],
+    rules: {
+      '@typescript-eslint/no-explicit-any': 'off',
+      'no-var': 'off',
+      '@typescript-eslint/no-empty-object-type': 'off',
+    },
+  },
 ])

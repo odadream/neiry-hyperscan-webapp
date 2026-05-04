@@ -1,6 +1,7 @@
 // G-D D-1: bottom-right system status block. Aggregates DSP / Gateway / ESP
 // fleet health into a single dense pane (right of the SyncGraph).
 
+import { useEffect, useState } from 'react';
 import { Activity, HeartPulse, Radio, Server, Cable, AlertTriangle } from 'lucide-react';
 import { useSystemStore } from '@/stores/systemStore';
 import { useHealthStore } from '@/stores/healthStore';
@@ -38,6 +39,16 @@ export function SystemStatusPanel({ connected }: Props) {
   const qos = health?.qos;
   const mode = health?.mode ?? 'normal';
   const degraded = health?.degradation?.active ?? false;
+
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  useEffect(() => {
+    if (lastUpdate <= 0) return;
+    const id = window.setInterval(() => setNowTick(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [lastUpdate]);
+  const staleAgeMs = lastUpdate > 0 ? nowTick - lastUpdate : 0;
+  const showStatusStale = lastUpdate > 0 && staleAgeMs > 15000;
+  const staleSecRounded = Math.round(staleAgeMs / 1000);
 
   return (
     <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3 h-full overflow-auto">
@@ -171,10 +182,10 @@ export function SystemStatusPanel({ connected }: Props) {
         )}
       </Section>
 
-      {lastUpdate > 0 && Date.now() - lastUpdate > 15000 && (
+      {showStatusStale && (
         <div className="mt-2 flex items-center gap-1 text-[10px] text-amber-600">
           <AlertTriangle className="w-3 h-3" />
-          system.status stale ({Math.round((Date.now() - lastUpdate) / 1000)}s)
+          system.status stale ({staleSecRounded}s)
         </div>
       )}
     </div>
