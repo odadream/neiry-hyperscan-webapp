@@ -1,13 +1,29 @@
 // G-D D-1: bottom-right system status block. Aggregates DSP / Gateway / ESP
 // fleet health into a single dense pane (right of the SyncGraph).
 
-import { useEffect, useState } from 'react';
-import { Activity, HeartPulse, Radio, Server, Cable, AlertTriangle } from 'lucide-react';
+import { useEffect, useState, useMemo } from 'react';
+import {
+  Activity,
+  HeartPulse,
+  Radio,
+  Server,
+  Cable,
+  AlertTriangle,
+  Play,
+  Square,
+  Loader2,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
 import { useSystemStore } from '@/stores/systemStore';
 import { useHealthStore } from '@/stores/healthStore';
+import { useDeviceStore } from '@/stores/deviceStore';
+import { useCommandStore } from '@/stores/commandStore';
+import { DEVICE_REGISTRY } from '@/lib/deviceRegistry';
+import type { DispatchCommandFn } from '@/hooks/useGateway';
 
 interface Props {
   connected: boolean;
+  dispatchCommand: DispatchCommandFn;
 }
 
 function fmtMs(value: number | null | undefined): string {
@@ -26,7 +42,8 @@ function fmtUptime(ms: number): string {
   return `${s}s`;
 }
 
-export function SystemStatusPanel({ connected }: Props) {
+export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
+  const devices = useDeviceStore((s) => s.devices);
   const modules = useSystemStore((s) => s.modules);
   const ports = useSystemStore((s) => s.ports);
   const adapters = useSystemStore((s) => s.adapters);
@@ -39,6 +56,40 @@ export function SystemStatusPanel({ connected }: Props) {
   const qos = health?.qos;
   const mode = health?.mode ?? 'normal';
   const degraded = health?.degradation?.active ?? false;
+
+  const pendingById = useCommandStore((s) => s.pendingById);
+  const lastError = useCommandStore((s) => s.lastError);
+
+  const fleetStartPending = useMemo(
+    () =>
+      Object.values(pendingById).some((p) => p.scope === 'fleet' && p.action === 'fleet.start'),
+    [pendingById],
+  );
+  const fleetStopPending = useMemo(
+    () =>
+      Object.values(pendingById).some((p) => p.scope === 'fleet' && p.action === 'fleet.stop'),
+    [pendingById],
+  );
+
+  const labelsByModule = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const d of devices.values()) {
+      if (!d.moduleId) continue;
+      const entry = DEVICE_REGISTRY.find((e) => e.mac.toLowerCase() === d.deviceId.toLowerCase());
+      const label = entry?.label ?? d.macShort;
+      const arr = map.get(d.moduleId) ?? [];
+      arr.push(label);
+      map.set(d.moduleId, arr);
+    }
+    const out = new Map<string, string>();
+    for (const [mid, labs] of map) {
+      out.set(
+        mid,
+        [...new Set(labs)].sort((a, b) => Number(a) - Number(b) || a.localeCompare(b)).join(', '),
+      );
+    }
+    return out;
+  }, [devices]);
 
   const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => {
@@ -122,24 +173,88 @@ export function SystemStatusPanel({ connected }: Props) {
       </Section>
 
       <Section title="ESP Fleet" icon={<Cable className="w-3 h-3" />}>
+        <div className="flex flex-wrap gap-1 mb-1.5">
+          <Button
+            size="sm"
+            variant="outline"
+            className="h-6 text-[10px] gap-1"
+            disabled={!connected || fleetStartPending}
+            onClick={() => dispatchCommand('fleet', 'fleet.start')}
+            title="Spawn esp32-multi-bridge-orchestrator (same profile as launcher)"
+          >
+            {fleetStartPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Play className="w-3 h-3" />}
+            Start fleet
+          </Button>
+          <Button
+            size="sm"
+            variant="destructive"
+            className="h-6 text-[10px] gap-1"
+            disabled={!connected || fleetStopPending}
+            onClick={() => dispatchCommand('fleet', 'fleet.stop')}
+            title="POST fleet control /shutdown"
+          >
+            {fleetStopPending ? <Loader2 className="w-3 h-3 animate-spin" /> : <Square className="w-3 h-3" />}
+            Stop fleet
+          </Button>
+        </div>
+        {lastError && lastError.includes('fleet') && (
+          <div className="text-[10px] text-amber-700 mb-1 truncate" title={lastError}>
+            {lastError}
+          </div>
+        )}
         {espNodes.length === 0 ? (
           <Empty text="no esp nodes (gateway.health.v1 idle)" />
         ) : (
-          <div className="space-y-0.5">
-            {espNodes.map((n) => (
-              <div key={n.id} className="grid grid-cols-4 gap-1 text-[10px] font-mono">
-                <span className="text-slate-600 truncate">{n.id}</span>
-                <span className={n.healthy ? 'text-emerald-600' : 'text-red-500'}>
-                  {n.healthy ? 'ok' : 'down'}
-                </span>
-                <span className="text-slate-500" title="silenceMs">
-                  {fmtMs(n.silenceMs)}
-                </span>
-                <span className="text-slate-500" title="conn / discovered">
-                  {n.connected ?? '?'}/{n.discovered ?? '?'}
-                </span>
-              </div>
-            ))}
+          <div className="space-y-1.5">
+            {espNodes.map((n) => {
+              const onEdge = labelsByModule.get(n.id) ?? '—';
+              const ctrl = n.controlPort != null ? `:${n.controlPort}` : '';
+              const rebooting = Object.values(pendingById).some(
+                (p) =>
+                  p.scope === 'fleet' &&
+                  p.action === 'fleet.reboot_module' &&
+                  p.deviceId === n.id,
+              );
+              return (
+                <div
+                  key={n.id}
+                  className="rounded border border-slate-100 bg-slate-50/80 px-1.5 py-1 space-y-1"
+                >
+                  <div className="flex items-center justify-between gap-1 text-[10px] font-mono">
+                    <span className="text-slate-700 font-semibold">{n.id}</span>
+                    <span className="text-slate-500 truncate" title="control HTTP">
+                      {ctrl || '—'}
+                    </span>
+                    <span className={n.healthy ? 'text-emerald-600' : 'text-red-500'}>
+                      {n.healthy ? 'ok' : 'down'}
+                    </span>
+                    <span className="text-slate-500" title="silence">
+                      {fmtMs(n.silenceMs)}
+                    </span>
+                    <span className="text-slate-500" title="conn / discovered">
+                      {n.connected ?? '?'}/{n.discovered ?? '?'}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="h-5 px-1.5 text-[9px]"
+                      disabled={!connected || rebooting}
+                      onClick={() =>
+                        dispatchCommand('fleet', 'fleet.reboot_module', {
+                          params: { moduleId: n.id },
+                        })
+                      }
+                      title="POST bridge control /reboot"
+                    >
+                      {rebooting ? <Loader2 className="w-3 h-3 animate-spin" /> : 'Reboot'}
+                    </Button>
+                  </div>
+                  <div className="text-[9px] text-slate-500">
+                    Devices on this edge: <span className="font-mono text-slate-700">{onEdge}</span>
+                  </div>
+                </div>
+              );
+            })}
           </div>
         )}
       </Section>

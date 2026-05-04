@@ -36,6 +36,7 @@ export interface GatewayHealthV1 extends WSMessage {
     silenceMs: number | null;
     discovered: number | null;
     connected: number | null;
+    controlPort: number;
   }[];
   mode: 'normal' | 'degraded';
   /** G-C.5: hysteresis-applied pipeline + transport knobs (independent of `mode`). */
@@ -201,6 +202,7 @@ export class HealthReporter {
         silenceMs: b.silenceMs ?? null,
         discovered: b.discovered ?? null,
         connected: b.connected ?? null,
+        controlPort: b.controlPort,
       }),
     );
 

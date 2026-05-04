@@ -17,6 +17,7 @@ import {
   RefreshCcw,
   Radio,
   Waves,
+  Loader2,
 } from 'lucide-react';
 import { Card, CardContent, CardHeader } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -34,10 +35,12 @@ import {
 import { ChannelQualityBars } from '@/components/quality/ChannelQualityBars';
 import { ArtifactStrip } from '@/components/artifacts/ArtifactStrip';
 import { useArtifactStore } from '@/stores/artifactStore';
+import { useCommandStore } from '@/stores/commandStore';
+import type { DispatchCommandFn } from '@/hooks/useGateway';
 
 interface Props {
   entry: DeviceRegistryEntry;
-  send: (msg: object) => void;
+  dispatchCommand: DispatchCommandFn;
   onCheckImpedance?: (deviceId: string) => void;
   onCalibrate?: (deviceId: string) => void;
 }
@@ -56,12 +59,14 @@ const BAND_BAR: Record<string, string> = {
   gamma: 'bg-pink-500',
 };
 
-function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) {
+function DeviceCardInner({ entry, dispatchCommand, onCheckImpedance, onCalibrate }: Props) {
   const placeholder = isPlaceholderSlot(entry);
 
   const liveByLabel = useDeviceStore((s) => s.devices.get(entry.label));
   const liveByMac = useDeviceStore((s) => s.devices.get(entry.mac));
   const live = liveByLabel ?? liveByMac;
+
+  const pendingById = useCommandStore((s) => s.pendingById);
 
   const quality = useQualityStore((s) => s.byDevice[entry.mac] ?? s.byDevice[entry.label]);
   const calibration = useCalibrationStore(
@@ -81,15 +86,14 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
 
   const deviceCmdId = entry.mac;
 
-  function dispatch(action: string, params?: Record<string, unknown>): void {
-    send({
-      type: 'command',
-      scope: 'device',
-      action,
-      deviceId: deviceCmdId,
-      params,
-      id: `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    });
+  function devicePending(action: string): boolean {
+    return Object.values(pendingById).some(
+      (p) => p.scope === 'device' && p.deviceId === deviceCmdId && p.action === action,
+    );
+  }
+
+  function runDevice(action: string, params?: Record<string, unknown>): void {
+    dispatchCommand('device', action, { deviceId: deviceCmdId, params });
   }
 
   const channelMode = live?.channelMode ?? 'monopolar';
@@ -110,6 +114,15 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
             <span className="text-[10px] text-slate-400 font-mono">
               {macShortFmt(entry.mac)}
             </span>
+            {live?.moduleId != null && live.moduleId.length > 0 && (
+              <Badge
+                variant="outline"
+                className="text-[9px] h-4 px-1 font-mono border-slate-300 text-slate-600 shrink-0"
+                title="ESP32 edge module"
+              >
+                {live.moduleId}
+              </Badge>
+            )}
           </div>
           <Badge className={`text-[10px] h-5 ${pill.bg} ${pill.text} border-0 shrink-0`}>
             {pill.label}
@@ -200,10 +213,15 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
             <Button
               size="sm"
               className="h-6 text-[10px] gap-1"
-              onClick={() => dispatch('connect')}
-              disabled={placeholder}
+              onClick={() => runDevice('connect')}
+              disabled={placeholder || devicePending('connect')}
             >
-              <Zap className="w-3 h-3" /> Connect
+              {devicePending('connect') ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Zap className="w-3 h-3" />
+              )}{' '}
+              Connect
             </Button>
           )}
           {(connectionState === 'connected' || connectionState === 'streaming') && (
@@ -211,18 +229,30 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
               size="sm"
               variant="outline"
               className="h-6 text-[10px] gap-1"
-              onClick={() => dispatch('disconnect')}
+              onClick={() => runDevice('disconnect')}
+              disabled={devicePending('disconnect')}
             >
-              <CircleOff className="w-3 h-3" /> Disconnect
+              {devicePending('disconnect') ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <CircleOff className="w-3 h-3" />
+              )}{' '}
+              Disconnect
             </Button>
           )}
           {connectionState === 'connected' && (
             <Button
               size="sm"
               className="h-6 text-[10px] gap-1 bg-green-600 hover:bg-green-700"
-              onClick={() => dispatch('start')}
+              onClick={() => runDevice('start')}
+              disabled={devicePending('start')}
             >
-              <Play className="w-3 h-3" /> Start
+              {devicePending('start') ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Play className="w-3 h-3" />
+              )}{' '}
+              Start
             </Button>
           )}
           {connectionState === 'streaming' && (
@@ -230,9 +260,15 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
               size="sm"
               variant="destructive"
               className="h-6 text-[10px] gap-1"
-              onClick={() => dispatch('stop')}
+              onClick={() => runDevice('stop')}
+              disabled={devicePending('stop')}
             >
-              <Square className="w-3 h-3" /> Stop
+              {devicePending('stop') ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <Square className="w-3 h-3" />
+              )}{' '}
+              Stop
             </Button>
           )}
           {FEATURES.calibrationPanel && (
@@ -265,14 +301,20 @@ function DeviceCardInner({ entry, send, onCheckImpedance, onCalibrate }: Props) 
               variant="outline"
               className="h-6 text-[10px] gap-1"
               onClick={() =>
-                dispatch('bipolar.toggle', {
+                runDevice('bipolar.toggle', {
                   enabled: channelMode !== 'bipolar',
                 })
               }
-              disabled={placeholder || connectionState === 'disconnected'}
+              disabled={
+                placeholder || connectionState === 'disconnected' || devicePending('bipolar.toggle')
+              }
               title="Toggle monopolar / bipolar derivation"
             >
-              <ActivityIcon className="w-3 h-3" />
+              {devicePending('bipolar.toggle') ? (
+                <Loader2 className="w-3 h-3 animate-spin" />
+              ) : (
+                <ActivityIcon className="w-3 h-3" />
+              )}
               {channelMode === 'bipolar' ? 'BIP' : 'MON'}
             </Button>
           )}

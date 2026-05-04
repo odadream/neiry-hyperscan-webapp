@@ -41,6 +41,7 @@
 | Признаки → Gateway | OSC / разрозненные пути; шторм событий — известная проблема | Батч 30 Hz (или эквивалент): см. Gateway v2 Phase 0 |
 | TD | Несколько контрактов (legacy WS, OSC) | **Один выбранный канон на шоу**: `td.frame.v1` **или** согласованный OSC+WS; не оба без явного правила |
 | Команды на устройства | Dashboard → Gateway → IPC CLI **или** сценарии bridge | Dashboard → Gateway → **маршрут на нужный bridge** (fleet / оркестратор HTTP) → serial JSON на ESP |
+| Лаунчер `start-services.ps1` (Windows) | Часто CLI + ESP параллельно → риск дублирования `device.state` в Gateway | **По умолчанию:** Gateway + Dashboard + **ESP fleet**; Windows CLI BLE — **`-WithCli`** (отладка). Ingress помечается `source` (`esp32` / `cli`), приоритет **ESP**. См. [refactor-esp32-primary-pipeline.md](../ops/refactor-esp32-primary-pipeline.md). |
 
 **Важно:** строка «Gateway читает LSL» — это **текущая реализация и фаза G1 roadmap**, а не финальное состояние зала. Оба утверждения в документации **корректны в своей фазе**; переход описан в §7.
 
@@ -256,6 +257,7 @@ flowchart LR
 | 2026-05-03 | **G-D done (Dashboard v3):** фичи в `apps/dashboard/src/lib/features.ts`; протокол и сторы; DSP `send_json_to_gateway` + `control_server`; Gateway `Unifier` OSC v1 + `sync.matrix.v1` tick; `system-reboot.ts`; CLI IPC `disconnect_all` / `ble_rescan`; smokes + `g-d-dashboard-gate.ps1`. |
 | 2026-05-03 | **G-C.5 done:** `GatewayDegradationController` + `FrameClock.setRateHz` + `FrameAssembler.setFpsTarget` / `setSyncBandsReduced` + `GatewayWebSocketServer.setGc55TransportDegraded`; health payload `degradation` block; env `GATEWAY_AUTO_DEGRADE`; Dashboard `degrade` badge. |
 | 2026-05-03 | **G-C done (observability only):** `gateway.health.v1` 1 Hz (P0) + JSONL append `var/logs/gateway/run-<iso>.jsonl`; envs `GATEWAY_HEALTH_INTERVAL_MS` / `GATEWAY_HEALTH_LOG_DIR` / `GATEWAY_SKIP_HEALTH`; `FrameClock.getStats().jitterMs`; `Unifier.getDeviceFreshness()`; `GatewayWebSocketServer.getOutboundMetrics()`; `SystemMonitor.checkESP32Fleet()` пробрасывает `silenceMs/discovered/connected/packets`; Dashboard `Sidebar` блок Gateway Health. Gate: [`scripts/g-c-health-gate.ps1`](../../scripts/g-c-health-gate.ps1) — `smoke_gc_health.mjs` (≥5 msg + ≥5 JSONL lines) + регрессия `smoke_ga_frame.mjs` (≥25 Hz). Runbook: [`g-c-observability.md`](../ops/g-c-observability.md). Авто-деградация выделена отдельной строкой G-C.5 (next). |
+| 2026-05-04 | **ESP primary ingress (лаб):** `start-services.ps1` по умолчанию без CLI, с ESP fleet; `-WithCli` / `-NoEsp`. Bridge шлёт `esp32.event` с `moduleId`; `device.state` / Unifier — `source` + приоритет ESP над CLI. Dashboard: `scope: fleet` (`fleet.start` / `fleet.stop` / `fleet.reboot_module`), панель ESP Fleet, badge модуля на карточке, `commandStore` + `command.ack` до 15s. Runbook: [`refactor-esp32-primary-pipeline.md`](../ops/refactor-esp32-primary-pipeline.md). |
 
 ---
 

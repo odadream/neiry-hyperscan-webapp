@@ -150,7 +150,7 @@ Gateway emits one **`gateway.health.v1`** snapshot per `GATEWAY_HEALTH_INTERVAL_
 | `qos.p2Dropped` | number | Cumulative P2 oldest-message drops (capacity exceeded). |
 | `qos.p1Coalesced` | number | Cumulative P1 frames replaced before send (latest-only policy). |
 | `devices[]` | array | Per-device freshness; `lastBandpowerMs` / `lastSyncMs` are `null` until first sample. |
-| `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). |
+| `espNodes[]` | array | ESP32 fleet bridges from `SystemMonitor.checkESP32Fleet()` (empty if no fleet). Each node: `id`, `healthy`, `silenceMs`, `discovered`, `connected`, `controlPort` (bridge HTTP control, health + reboot). |
 | `mode` | string | Heuristic operator signal: `degraded` if `actualFps < 0.8 * nominalFpsTarget` **or** P2 drop rate > 100/interval. Compared against **nominal** `GATEWAY_FRAME_RATE_HZ`, not the halved clock, so a slow stack still reads `degraded` even after G-C.5 halves the tick rate. |
 | `degradation.active` | boolean | **G-C.5:** hysteresis-applied auto-degradation (halved frame rate, single sync band in `td.frame.v1`, P2 cap 48). |
 | `degradation.nominalFpsTarget` | number | Always `GATEWAY_FRAME_RATE_HZ` (baseline before halving). |
@@ -409,7 +409,7 @@ The client can send commands to control devices. Gateway forwards them to the CL
 | Field | Type | Required | Description |
 |-------|------|----------|-------------|
 | `type` | string | yes | Must be `"command"` |
-| `scope` | string | yes | `global`, `device`, `session`, `calibration`, `system` |
+| `scope` | string | yes | `global`, `device`, `session`, `calibration`, `system`, `fleet` |
 | `action` | string | yes | Scope-specific verb (see table below) |
 | `deviceId` | string | scope=device | Device id (label or MAC) |
 | `params` | object | no | Action-specific arguments |
@@ -422,6 +422,7 @@ The client can send commands to control devices. Gateway forwards them to the CL
 - `session` → `start`, `stop`
 - `calibration` → `start`
 - `system` → `reboot`
+- `fleet` → `fleet.start` (spawn orchestrator + logs under `var/logs/fleet/`), `fleet.stop` (fleet HTTP `/shutdown`), `fleet.reboot_module` (requires `params.moduleId`, e.g. `E1`; Gateway `POST`s that bridge’s `/reboot`)
 
 ### Acknowledgment response
 

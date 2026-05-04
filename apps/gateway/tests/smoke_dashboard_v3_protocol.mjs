@@ -133,6 +133,44 @@ async function main() {
     console.log(`[smoke_d8] OK shape: ${msg.type}`);
   });
 
+  const fleetId = `smoke-fleet-${Date.now()}`;
+  const fleetAck = await new Promise((resolve) => {
+    const deadline = setTimeout(() => {
+      ws.off('message', onFleetMsg);
+      resolve({ ok: false, reason: 'command.ack timeout (8s)' });
+    }, 8000);
+    function onFleetMsg(data) {
+      let msg;
+      try {
+        msg = JSON.parse(data.toString());
+      } catch {
+        return;
+      }
+      if (msg?.type === 'command.ack' && msg.id === fleetId) {
+        clearTimeout(deadline);
+        ws.off('message', onFleetMsg);
+        resolve({ ok: true, status: msg.status, message: msg.message });
+      }
+    }
+    ws.on('message', onFleetMsg);
+    ws.send(
+      JSON.stringify({
+        type: 'command',
+        scope: 'fleet',
+        action: 'fleet.stop',
+        id: fleetId,
+      }),
+    );
+  });
+  if (!fleetAck.ok) {
+    console.error(`[smoke_d8] FAIL: fleet command — ${fleetAck.reason}`);
+    ws.close();
+    process.exit(1);
+  }
+  console.log(
+    `[smoke_d8] OK fleet.stop ack: status=${fleetAck.status} msg=${fleetAck.message ?? ''}`,
+  );
+
   await new Promise((r) => setTimeout(r, args.windowMs));
   ws.close();
 

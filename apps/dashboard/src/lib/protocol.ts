@@ -261,6 +261,8 @@ export interface WSGatewayHealthV1 {
     silenceMs: number | null;
     discovered: number | null;
     connected: number | null;
+    /** Bridge HTTP control port (health, reboot). */
+    controlPort?: number;
   }[];
   mode: 'normal' | 'degraded';
   /** G-C.5: hysteresis-applied auto-degradation (frame/sync/P2). */

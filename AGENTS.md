@@ -47,7 +47,7 @@ neiry-hyperscan-webapp/
 │   └── neiry-ble-core/         # Shared BLE protocol library
 │
 ├── scripts/                    # Automation scripts
-│   ├── start-services.ps1      # Start Gateway + Dashboard + CLI (+ optional -WithDsp for apps/dsp-engine)
+│   ├── start-services.ps1      # Gateway + Dashboard + ESP fleet (orchestrator); -WithCli for Windows BLE debug; -WithDsp for dsp-engine
 │   ├── stop-services.ps1       # Graceful shutdown
 │   ├── com-port-guard.ps1      # Release COM4 from stale ESP processes
 │   ├── esp32-test-orchestrator.ps1
@@ -196,13 +196,17 @@ neiry-hyperscan-webapp/
 
 ### Unified Launcher (Recommended)
 ```powershell
-# Start all services in separate windows (independent process trees)
+# Default: Gateway + Dashboard + ESP32 multi-bridge orchestrator (production ingress).
+# Use -ResolveEsp if var/temp/esp32-modules.json is missing. Omit ESP with -NoEsp (headless/audit).
 .\scripts\start-services.ps1
 
 # Start with cleanup (kill stale node, free port 8081, remove lock)
 .\scripts\start-services.ps1 -KillStale
 
-# Full v3 hall stack: same + DSP engine after CLI (LSL must be up; use -DspDelaySec to tune)
+# Add Windows BLE CLI (debug / parity with legacy pipeline) — not default
+.\scripts\start-services.ps1 -WithCli
+
+# Full v3 hall stack: default stack + DSP engine (LSL must be up; use -DspDelaySec to tune)
 .\scripts\start-services.ps1 -KillStale -WithDsp -MaxDevices 12
 
 # Stop all services gracefully
@@ -211,6 +215,8 @@ neiry-hyperscan-webapp/
 # Force-kill any remaining processes
 .\scripts\stop-services.ps1 -Force
 ```
+
+Runbook (ESP primary ingress, dashboard fleet commands, rollback): [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md).
 
 ### Production readiness audit (pre-PR)
 Static checks + optional headless stack + smoke wrappers (no BLE/ESP by default). See [`docs/ops/audit-loop.md`](docs/ops/audit-loop.md).

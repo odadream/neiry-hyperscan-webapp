@@ -59,7 +59,7 @@ function deviceStubFromRegistry(entry: DeviceRegistryEntry): DeviceUIState {
 }
 
 export default function App() {
-  const { connected, send } = useGateway();
+  const { connected, send, dispatchCommand } = useGateway();
   const deviceIds = useDeviceStore((s) => s.deviceIds);
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
@@ -80,15 +80,9 @@ export default function App() {
 
   const handleCalibrate = useCallback(
     (deviceId: string) => {
-      send({
-        type: 'command',
-        scope: 'calibration',
-        action: 'start',
-        deviceId,
-        id: `cal-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-      });
+      dispatchCommand('calibration', 'start', { deviceId });
     },
-    [send],
+    [dispatchCommand],
   );
 
   const runSystemRebootCommand = useCallback(() => {
@@ -111,7 +105,9 @@ export default function App() {
           onOpenSidebar={() => setDrawerOpen(true)}
           onRebootRequested={() => setRebootConfirmOpen(true)}
         />
-        {FEATURES.globalControls && <GlobalControlsBar send={send} connected={connected} />}
+        {FEATURES.globalControls && (
+          <GlobalControlsBar dispatchCommand={dispatchCommand} connected={connected} />
+        )}
         {FEATURES.sessionRecorder && (
           <div className="px-3 pt-2">
             <RecordingPanel send={send} connected={connected} />
@@ -125,7 +121,7 @@ export default function App() {
               <DeviceCard
                 key={entry.slot}
                 entry={entry}
-                send={send}
+                dispatchCommand={dispatchCommand}
                 onCheckImpedance={handleCheckImpedance}
                 onCalibrate={handleCalibrate}
               />
@@ -149,7 +145,10 @@ export default function App() {
               )}
             </div>
             <div className="min-h-[260px]">
-              <SystemStatusPanel connected={connected} />
+              <SystemStatusPanel
+                connected={connected}
+                dispatchCommand={dispatchCommand}
+              />
             </div>
           </div>
         </main>

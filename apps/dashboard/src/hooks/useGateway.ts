@@ -1,5 +1,12 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { WSMessage } from '@/lib/protocol';
+import type { CommandScope, WSMessage } from '@/lib/protocol';
+import { useCommandStore } from '@/stores/commandStore';
+
+export type DispatchCommandFn = (
+  scope: CommandScope,
+  action: string,
+  opts?: { deviceId?: string; params?: Record<string, unknown> },
+) => void;
 
 /** Same hostname as the Vite page avoids Firefox/IPv6 mismatches (127.0.0.1 page vs localhost WS). */
 function resolveGatewayWsUrl(): string {
@@ -43,6 +50,13 @@ export function useGateway() {
       ws.onmessage = (event) => {
         try {
           const msg = JSON.parse(event.data) as WSMessage;
+          if (msg.type === 'command.ack') {
+            useCommandStore.getState().resolveAck({
+              id: msg.id,
+              status: msg.status,
+              message: msg.message,
+            });
+          }
           setLastMessage(msg);
           for (const h of handlersRef.current) {
             try {
@@ -95,6 +109,38 @@ export function useGateway() {
     }
   }, []);
 
+  const dispatchCommand = useCallback<DispatchCommandFn>((scope, action, opts) => {
+    const id = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const fleetModuleId =
+      scope === 'fleet' &&
+      action === 'fleet.reboot_module' &&
+      opts?.params &&
+      typeof opts.params.moduleId === 'string'
+        ? opts.params.moduleId
+        : undefined;
+    useCommandStore.getState().markPending({
+      id,
+      scope,
+      action,
+      deviceId: opts?.deviceId ?? fleetModuleId,
+    });
+    const payload: Record<string, unknown> = {
+      type: 'command',
+      scope,
+      action,
+      id,
+    };
+    if (opts?.deviceId !== undefined) {
+      payload.deviceId = opts.deviceId;
+    }
+    if (opts?.params !== undefined) {
+      payload.params = opts.params;
+    }
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(JSON.stringify(payload));
+    }
+  }, []);
+
   const subscribe = useCallback((handler: (msg: WSMessage) => void) => {
     handlersRef.current.add(handler);
     return () => { handlersRef.current.delete(handler); };
@@ -107,5 +153,5 @@ export function useGateway() {
     };
   }, [connect, disconnect]);
 
-  return { connected, lastMessage, send, subscribe, connect, disconnect };
+  return { connected, lastMessage, send, dispatchCommand, subscribe, connect, disconnect };
 }
