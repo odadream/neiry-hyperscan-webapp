@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useCallback } from 'react';
-import type { CommandScope, WSMessage } from '@/lib/protocol';
+import type { CommandScope, UIEventKind, WSMessage, WSUIEventV1 } from '@/lib/protocol';
 import { useCommandStore } from '@/stores/commandStore';
 
 export type DispatchCommandFn = (
@@ -38,7 +38,8 @@ export function useGateway() {
     if (wsRef.current?.readyState === WebSocket.CONNECTING) return;
 
     try {
-      const ws = new WebSocket(resolveGatewayWsUrl());
+      const wsUrl = resolveGatewayWsUrl();
+      const ws = new WebSocket(wsUrl);
       wsRef.current = ws;
 
       ws.onopen = () => {
@@ -109,6 +110,39 @@ export function useGateway() {
     }
   }, []);
 
+  const emitUiEvent = useCallback(
+    (kind: UIEventKind, step: string | undefined, data?: Record<string, unknown>): void => {
+      if (wsRef.current?.readyState !== WebSocket.OPEN) return;
+      const payload: WSUIEventV1 = {
+        type: 'ui.event.v1',
+        ts: Date.now(),
+        kind,
+        ...(step !== undefined && step.length > 0 ? { step } : {}),
+        ...(data !== undefined ? { data } : {}),
+      };
+      wsRef.current.send(JSON.stringify(payload));
+    },
+    [],
+  );
+
+  useEffect(() => {
+    useCommandStore.getState().setLifecycleHooks({
+      onTimeout: (pending) => {
+        emitUiEvent('command.timeout', undefined, {
+          id: pending.id,
+          scope: pending.scope,
+          action: pending.action,
+          deviceId: pending.deviceId,
+          sentAt: pending.sentAt,
+          waitedMs: Date.now() - pending.sentAt,
+        });
+      },
+    });
+    return () => {
+      useCommandStore.getState().setLifecycleHooks({});
+    };
+  }, [emitUiEvent]);
+
   const dispatchCommand = useCallback<DispatchCommandFn>((scope, action, opts) => {
     const id = `c-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const fleetModuleId =
@@ -123,6 +157,14 @@ export function useGateway() {
       scope,
       action,
       deviceId: opts?.deviceId ?? fleetModuleId,
+    });
+    const sentAt = useCommandStore.getState().pendingById[id]?.sentAt ?? Date.now();
+    emitUiEvent('command.dispatched', undefined, {
+      id,
+      scope,
+      action,
+      deviceId: opts?.deviceId ?? fleetModuleId,
+      sentAt,
     });
     const payload: Record<string, unknown> = {
       type: 'command',
@@ -139,7 +181,7 @@ export function useGateway() {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload));
     }
-  }, []);
+  }, [emitUiEvent]);
 
   const subscribe = useCallback((handler: (msg: WSMessage) => void) => {
     handlersRef.current.add(handler);
@@ -153,5 +195,5 @@ export function useGateway() {
     };
   }, [connect, disconnect]);
 
-  return { connected, lastMessage, send, dispatchCommand, subscribe, connect, disconnect };
+  return { connected, lastMessage, send, emitUiEvent, dispatchCommand, subscribe, connect, disconnect };
 }

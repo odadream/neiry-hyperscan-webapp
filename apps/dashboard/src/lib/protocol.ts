@@ -242,6 +242,22 @@ export interface WSCommand {
  *  - `devices[].lastBandpowerMs / lastSyncMs` are `null` until the first sample.
  *  - `espNodes[]` is empty when the ESP32 fleet is not running.
  */
+/** Cold-start cycle log — dashboard → Gateway → `var/logs/cycle/<runId>/ui.jsonl`. */
+export type UIEventKind =
+  | 'command.dispatched'
+  | 'command.ack'
+  | 'command.timeout'
+  | 'step.enter'
+  | 'operator.note';
+
+export interface WSUIEventV1 {
+  type: 'ui.event.v1';
+  ts: number;
+  kind: UIEventKind;
+  step?: string;
+  data?: Record<string, unknown>;
+}
+
 export interface WSGatewayHealthV1 {
   type: 'gateway.health.v1';
   ts: number;
@@ -263,7 +279,19 @@ export interface WSGatewayHealthV1 {
     connected: number | null;
     /** Bridge HTTP control port (health, reboot). */
     controlPort?: number;
+    packets?: number | null;
+    firmwareVersion?: string | null;
+    bridgeReady?: boolean | null;
+    edgeRegistryLabel?: string | null;
+    edgeMismatch?: boolean | null;
   }[];
+  /** UDP OSC ingress (Gateway); absent on gateways older than 2026-05. */
+  osc?: {
+    listenPort: number;
+    datagrams: number;
+    lastDatagramMs: number | null;
+    silenceMs: number | null;
+  };
   mode: 'normal' | 'degraded';
   /** G-C.5: hysteresis-applied auto-degradation (frame/sync/P2). */
   degradation: {
@@ -283,6 +311,7 @@ export type WSMessage =
   | WSTdFrameV1
   | WSSystemStatus
   | WSCommandAck
+  | WSUIEventV1
   | WSGatewayHealthV1
   | WSDeviceQualityV1
   | WSDeviceArtifactsV1

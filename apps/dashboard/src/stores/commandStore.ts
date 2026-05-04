@@ -10,10 +10,16 @@ export interface PendingCommand {
 
 const ACK_TIMEOUT_MS = 15000;
 
+export interface CommandLifecycleHooks {
+  onTimeout?: (pending: PendingCommand) => void;
+}
+
 interface CommandStoreState {
   pendingById: Record<string, PendingCommand>;
   timeouts: Record<string, ReturnType<typeof setTimeout>>;
   lastError: string | null;
+  lifecycleHooks: CommandLifecycleHooks;
+  setLifecycleHooks: (hooks: CommandLifecycleHooks) => void;
   markPending: (cmd: { id: string; scope: string; action: string; deviceId?: string }) => void;
   resolveAck: (ack: { id?: string; status?: string; message?: string }) => void;
   clearTransientError: () => void;
@@ -27,12 +33,18 @@ export const useCommandStore = create<CommandStoreState>((set, get) => ({
   pendingById: {},
   timeouts: {},
   lastError: null,
+  lifecycleHooks: {},
+
+  setLifecycleHooks: (hooks) => {
+    set({ lifecycleHooks: hooks });
+  },
 
   markPending: ({ id, scope, action, deviceId }) => {
     const pending: PendingCommand = { id, scope, action, deviceId, sentAt: Date.now() };
     const t = setTimeout(() => {
       const cur = get();
       if (!cur.pendingById[id]) return;
+      const timedOut = cur.pendingById[id];
       const { [id]: _p, ...restPending } = cur.pendingById;
       const { [id]: _t, ...restTimeouts } = cur.timeouts;
       void _p;
@@ -42,6 +54,11 @@ export const useCommandStore = create<CommandStoreState>((set, get) => ({
         timeouts: restTimeouts,
         lastError: `Timeout (${ACK_TIMEOUT_MS / 1000}s): ${scope}.${action}`,
       });
+      try {
+        cur.lifecycleHooks.onTimeout?.(timedOut);
+      } catch {
+        /* ignore */
+      }
       window.setTimeout(() => {
         get().clearTransientError();
       }, 5000);

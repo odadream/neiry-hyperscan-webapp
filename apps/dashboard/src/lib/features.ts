@@ -21,6 +21,8 @@ export const FEATURES = {
   globalControls: true,
   /** System Reboot button + sequencer dialog. */
   systemReboot: true,
+  /** Cold-start cycle: StepPicker + OperatorNotesPanel (ui.event.v1). */
+  operatorNotes: true,
 } as const;
 
 export type FeatureFlag = keyof typeof FEATURES;

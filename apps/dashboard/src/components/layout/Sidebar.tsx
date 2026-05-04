@@ -283,6 +283,14 @@ export function Sidebar({ connected }: Props) {
                   <div className="flex items-center gap-1 text-[9px] text-blue-600">
                     <Activity className="w-3 h-3 animate-pulse" />
                     {d.stats.effectiveSampleRate.toFixed(0)} Hz · {d.stats.packetLossPercent.toFixed(1)}% loss
+                    {d.source === 'esp32' && (
+                      <span
+                        className="ml-auto font-mono text-[9px] text-slate-500 border border-slate-300 rounded px-1 py-0"
+                        title={`ESP bridge auto-started streaming after MTU exchange (module ${d.moduleId ?? '?'}). Start All / Stop All still work; this chip just explains why the card became 'streaming' without an operator click.`}
+                      >
+                        ESP auto-stream
+                      </span>
+                    )}
                   </div>
                 )}
               </div>

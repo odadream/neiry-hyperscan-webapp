@@ -28,6 +28,7 @@ interface Props {
 
 function fmtMs(value: number | null | undefined): string {
   if (value == null) return '—';
+  if (value < 0) return '—';
   if (value < 1000) return `${Math.round(value)} ms`;
   return `${(value / 1000).toFixed(1)} s`;
 }
@@ -50,12 +51,54 @@ export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
   const lastUpdate = useSystemStore((s) => s.lastUpdate);
   const health = useHealthStore((s) => s.health);
 
-  const espNodes = health?.espNodes ?? [];
+  const espNodes = useMemo(() => health?.espNodes ?? [], [health?.espNodes]);
   const fps = health?.fps;
   const ws = health?.ws;
   const qos = health?.qos;
   const mode = health?.mode ?? 'normal';
   const degraded = health?.degradation?.active ?? false;
+  const osc = health?.osc;
+
+  // RC4: top-of-panel cue so operators see whether the ESP fleet is live before
+  // reaching the (long) ESP Fleet section. Names mirror docs/ops runbooks
+  // (`espNodes`, `silenceMs`) so the dashboard string and the runbook agree.
+  const fleetSummary = useMemo<{
+    label: string;
+    tone: 'live' | 'idle' | 'degraded';
+    title: string;
+  }>(() => {
+    if (espNodes.length === 0) {
+      return {
+        label: 'ESP fleet: idle',
+        tone: 'idle',
+        title:
+          'gateway.health.v1.espNodes is empty. Either the orchestrator is not running, or it has not yet reported /health.',
+      };
+    }
+    const healthyCount = espNodes.filter((n) => n.healthy).length;
+    const stale = espNodes.some(
+      (n) => typeof n.silenceMs === 'number' && n.silenceMs > 4000,
+    );
+    if (healthyCount === 0) {
+      return {
+        label: `ESP fleet: 0/${espNodes.length} healthy${stale ? ' (silence>4s)' : ''}`,
+        tone: 'degraded',
+        title:
+          'No ESP node reports healthy. Check orchestrator window / bridge logs (var/logs/esp32-bridge/*).',
+      };
+    }
+    return {
+      label: `ESP fleet: ${healthyCount}/${espNodes.length} healthy`,
+      tone: 'live',
+      title: 'gateway.health.v1.espNodes — at least one bridge is reporting healthy.',
+    };
+  }, [espNodes]);
+  const fleetToneClass =
+    fleetSummary.tone === 'live'
+      ? 'text-emerald-600'
+      : fleetSummary.tone === 'degraded'
+        ? 'text-red-500'
+        : 'text-slate-500';
 
   const pendingById = useCommandStore((s) => s.pendingById);
   const lastError = useCommandStore((s) => s.lastError);
@@ -108,11 +151,19 @@ export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
           <Server className="w-3.5 h-3.5" />
           System Status
         </h3>
-        <span
-          className={`text-[10px] font-mono ${connected ? 'text-emerald-600' : 'text-red-500'}`}
-        >
-          {connected ? 'gateway live' : 'gateway offline'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span
+            className={`text-[10px] font-mono ${fleetToneClass}`}
+            title={fleetSummary.title}
+          >
+            {fleetSummary.label}
+          </span>
+          <span
+            className={`text-[10px] font-mono ${connected ? 'text-emerald-600' : 'text-red-500'}`}
+          >
+            {connected ? 'gateway live' : 'gateway offline'}
+          </span>
+        </div>
       </div>
 
       <Section title="Modules" icon={<Activity className="w-3 h-3" />}>
@@ -252,9 +303,66 @@ export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
                   <div className="text-[9px] text-slate-500">
                     Devices on this edge: <span className="font-mono text-slate-700">{onEdge}</span>
                   </div>
+                  <div className="text-[9px] text-slate-500 flex flex-wrap gap-x-2 gap-y-0.5 font-mono">
+                    <span title="Firmware app version from bridge.ready">
+                      fw:{' '}
+                      <span className="text-slate-700">{n.firmwareVersion ?? '—'}</span>
+                    </span>
+                    <span title="Serial bridge saw bridge.ready">
+                      serial:{' '}
+                      <span
+                        className={
+                          n.bridgeReady === true
+                            ? 'text-emerald-600'
+                            : n.bridgeReady === false
+                              ? 'text-amber-600'
+                              : 'text-slate-400'
+                        }
+                      >
+                        {n.bridgeReady === true ? 'ok' : n.bridgeReady === false ? 'wait' : '—'}
+                      </span>
+                    </span>
+                    <span title="Edge registry label from MAC">
+                      reg: <span className="text-slate-700">{n.edgeRegistryLabel ?? '—'}</span>
+                    </span>
+                    {n.edgeMismatch ? (
+                      <span className="text-red-600 font-semibold" title="registry vs ESP32_MODULE_ID">
+                        USB?
+                      </span>
+                    ) : null}
+                    <span title="EEG packets (bridge HealthMonitor)">
+                      pkts: <span className="text-slate-700">{n.packets ?? '—'}</span>
+                    </span>
+                  </div>
                 </div>
               );
             })}
+          </div>
+        )}
+      </Section>
+
+      <Section title="OSC ingress" icon={<Radio className="w-3 h-3" />}>
+        {!health ? (
+          <Empty text="awaiting gateway.health.v1" />
+        ) : !osc ? (
+          <Empty text="no osc block (upgrade gateway)" />
+        ) : (
+          <div className="space-y-0.5 text-[10px] font-mono text-slate-700">
+            <Row label="listen">
+              <span>127.0.0.1:{osc.listenPort}</span>
+            </Row>
+            <Row label="silence">
+              <span
+                className={
+                  osc.silenceMs != null && osc.silenceMs > 5000 ? 'text-amber-600' : 'text-slate-800'
+                }
+              >
+                {fmtMs(osc.silenceMs)}
+              </span>
+            </Row>
+            <Row label="datagrams">
+              <span title="UDP datagrams received since Gateway start">{osc.datagrams}</span>
+            </Row>
           </div>
         )}
       </Section>

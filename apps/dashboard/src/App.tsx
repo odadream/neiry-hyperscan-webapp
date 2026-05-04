@@ -33,6 +33,8 @@ import { Badge } from '@/components/ui/badge';
 import { Activity, Bluetooth } from 'lucide-react';
 import { useDeviceStore } from '@/stores/deviceStore';
 import { useGateway } from '@/hooks/useGateway';
+import { StepPicker } from '@/components/operator/StepPicker';
+import { OperatorNotesPanel } from '@/components/operator/OperatorNotesPanel';
 import { FEATURES } from '@/lib/features';
 import { DEVICE_REGISTRY, type DeviceRegistryEntry } from '@/lib/deviceRegistry';
 import type { DeviceUIState } from '@/lib/protocol';
@@ -59,7 +61,7 @@ function deviceStubFromRegistry(entry: DeviceRegistryEntry): DeviceUIState {
 }
 
 export default function App() {
-  const { connected, send, dispatchCommand } = useGateway();
+  const { connected, send, emitUiEvent, dispatchCommand } = useGateway();
   const deviceIds = useDeviceStore((s) => s.deviceIds);
 
   const [impedanceDevice, setImpedanceDevice] = useState<DeviceUIState | null>(null);
@@ -105,6 +107,12 @@ export default function App() {
           onOpenSidebar={() => setDrawerOpen(true)}
           onRebootRequested={() => setRebootConfirmOpen(true)}
         />
+        {FEATURES.operatorNotes && (
+          <div className="px-3 pt-2 flex flex-wrap gap-2 items-start">
+            <StepPicker emitUiEvent={emitUiEvent} connected={connected} />
+            <OperatorNotesPanel emitUiEvent={emitUiEvent} connected={connected} />
+          </div>
+        )}
         {FEATURES.globalControls && (
           <GlobalControlsBar dispatchCommand={dispatchCommand} connected={connected} />
         )}
