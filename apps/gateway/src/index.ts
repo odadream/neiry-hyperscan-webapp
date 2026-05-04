@@ -9,6 +9,7 @@ import { Unifier } from './unifier.js';
 import { CommandExecutor } from './command-executor.js';
 import { HealthReporter } from './health-reporter.js';
 import { GatewayDegradationController } from './gateway-degradation.js';
+import { CycleRecorder } from './cycle-recorder.js';
 
 const WS_PORT = Number(process.env.GATEWAY_WS_PORT) || 8081;
 const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
@@ -44,6 +45,14 @@ async function main() {
   const wss = new GatewayWebSocketServer(WS_PORT);
   wss.start();
 
+  const cycleRecorder = CycleRecorder.fromEnv();
+  if (cycleRecorder) {
+    await cycleRecorder.start();
+    wss.onUiEvent = (msg) => {
+      void cycleRecorder.ingestUiEvent(msg);
+    };
+  }
+
   // Command executor — handles dashboard control buttons
   const executor = new CommandExecutor();
 
@@ -51,7 +60,9 @@ async function main() {
   const unifier = new Unifier(wss, executor, {
     frameMode: FRAME_MODE,
     frameRateHz: FRAME_RATE_HZ,
+    cycleRecorder,
   });
+  executor.setIngressSnapshotProvider(() => unifier.getIngressSnapshot());
   unifier.start();
 
   // Send current state to new dashboard clients
@@ -118,6 +129,10 @@ async function main() {
         intervalMs: healthIntervalMs,
         logDir: healthLogDir,
         degradation: degradationCtl,
+        getOscIngress: () => ({
+          listenPort: OSC_PORT,
+          ...osc.getIngressStats(),
+        }),
       });
   if (reporter) {
     await reporter.start();
@@ -134,6 +149,7 @@ async function main() {
     if (!skipSysmon) sysmon.stop();
     unifier.stop();
     wss.stop();
+    void cycleRecorder?.stop();
     process.exit(0);
   };
   process.on('SIGINT', shutdown);

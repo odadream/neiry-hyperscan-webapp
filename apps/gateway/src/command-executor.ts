@@ -24,11 +24,25 @@ function gatewayBleOrchestrationDisabled(): boolean {
   return v === '1' || v === 'true' || v === 'yes' || v === 'on';
 }
 
+/** When false (default), `scan` does not spawn Windows CLI — ESP-primary safe. Set via `start-services.ps1 -WithCli`. */
+function gatewayScanUsesCli(): boolean {
+  const v = process.env.GATEWAY_SCAN_USES_CLI?.trim().toLowerCase();
+  return v === '1' || v === 'true' || v === 'yes' || v === 'on';
+}
+
 export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system' | 'fleet';
 
 export interface CommandResult {
   success: boolean;
   message: string;
+}
+
+/** Minimal row from `Unifier` for ESP32-bridge stream relay (no circular import). */
+export interface IngressDeviceRow {
+  deviceId: string;
+  connectionState: 'disconnected' | 'connecting' | 'connected' | 'streaming';
+  source?: 'esp32' | 'cli' | 'osc';
+  moduleId?: string;
 }
 
 export interface ScopedCommand {
@@ -48,6 +62,12 @@ interface PendingCommand {
 export class CommandExecutor {
   private cliProc?: ReturnType<typeof spawn>;
   private pendingCommands = new Map<string, PendingCommand>();
+  private getIngressSnapshot?: () => IngressDeviceRow[];
+
+  /** Wired from `index.ts` after `Unifier` exists — drives ESP32 `stream.*` relay. */
+  setIngressSnapshotProvider(fn: () => IngressDeviceRow[]): void {
+    this.getIngressSnapshot = fn;
+  }
 
   /** Legacy single-arg entry (still used by older `command.ack` paths). */
   async execute(action: string, deviceId?: string): Promise<CommandResult> {
@@ -90,25 +110,50 @@ export class CommandExecutor {
 
   private async executeGlobal(action: string): Promise<CommandResult> {
     switch (action) {
-      case 'start_all':
+      case 'start_all': {
+        if (!gatewayBleOrchestrationDisabled()) {
+          const espFirst = await this.tryEspIngressStreamAction('start');
+          if (espFirst !== null) {
+            return espFirst;
+          }
+        }
         if (this.cliProc && !this.cliProc.killed) {
           return this.sendCLIBroadcast('start_all');
         }
         return this.startCLI();
-      case 'stop_all':
+      }
+      case 'stop_all': {
+        if (!gatewayBleOrchestrationDisabled()) {
+          const espFirst = await this.tryEspIngressStreamAction('stop');
+          if (espFirst !== null) {
+            return espFirst;
+          }
+        }
         if (this.cliProc && !this.cliProc.killed) {
           return this.sendCLIBroadcast('stop_all');
         }
-        return this.stopCLI();
+        return {
+          success: true,
+          message: 'No streaming devices (ESP ingress had none; CLI not running).',
+        };
+      }
       case 'scan':
       case 'rescan':
         return this.scanRestart();
       case 'release':
         return this.releaseDevices();
       case 'connect_all':
-      case 'disconnect_all':
+      case 'disconnect_all': {
+        if (!gatewayBleOrchestrationDisabled()) {
+          const op = action === 'connect_all' ? 'connect' : 'disconnect';
+          const espFirst = await this.tryEspIngressLifecycleAction(op);
+          if (espFirst !== null) {
+            return espFirst;
+          }
+        }
         // Forwarded to CLI IPC as broadcast actions; CLI fans out per-device.
         return this.sendCLIBroadcast(action);
+      }
       case 'pair_mode':
         return {
           success: false,
@@ -127,6 +172,16 @@ export class CommandExecutor {
   ): Promise<CommandResult> {
     if (!deviceId) {
       return { success: false, message: `${action} requires deviceId` };
+    }
+    if (
+      !gatewayBleOrchestrationDisabled() &&
+      (action === 'start' || action === 'stop')
+    ) {
+      const snap = this.getIngressSnapshot?.() ?? [];
+      const row = snap.find((d) => d.deviceId.toLowerCase() === deviceId.toLowerCase());
+      if (row?.source === 'esp32' && row.moduleId) {
+        return this.relayEspSingleStream(row, action as 'start' | 'stop');
+      }
     }
     if (action === 'bipolar.toggle') {
       // Resolve enabled flag locally if the dashboard sends one; otherwise
@@ -306,8 +361,8 @@ export class CommandExecutor {
       return { success: false, message: `CLI already running (PID ${existingPid})` };
     }
 
-    console.log('[Command] Starting CLI: node tsx/cli.mjs src/core/index.ts --auto --max-devices 4 --duration 999999');
-    this.cliProc = spawn(process.execPath, [TSX_CLI, 'src/core/index.ts', '--auto', '--max-devices', '4', '--duration', '999999'], {
+    console.log('[Command] Starting CLI: node tsx/cli.mjs src/core/index.ts --auto --max-devices 12 --duration 999999');
+    this.cliProc = spawn(process.execPath, [TSX_CLI, 'src/core/index.ts', '--auto', '--max-devices', '12', '--duration', '999999'], {
       cwd: CLI_ROOT,
       detached: false,
       windowsHide: false,
@@ -367,6 +422,22 @@ export class CommandExecutor {
   }
 
   private async scanRestart(): Promise<CommandResult> {
+    if (gatewayBleOrchestrationDisabled()) {
+      return {
+        success: true,
+        message: 'Scan skipped (GATEWAY_SKIP_LSL — no BLE orchestration).',
+      };
+    }
+    if (!gatewayScanUsesCli()) {
+      if (this.cliProc && !this.cliProc.killed) {
+        return this.sendCLIBroadcast('ble_rescan');
+      }
+      return {
+        success: true,
+        message:
+          'Scan ignored (ESP-primary: no Windows CLI). Use ESP32 discovery; launch with -WithCli if Scan must drive Windows BLE.',
+      };
+    }
     const pid = this.getCLIPid();
     if (pid) {
       console.log('[Command] Restarting CLI for fresh BLE scan...');
@@ -449,6 +520,189 @@ export class CommandExecutor {
     });
   }
 
+  /**
+   * When headsets are on the ESP32 path (`source === 'esp32'`), Start/Stop ALL
+   * must hit each bridge HTTP `/command` — Windows CLI `start_all` only sees
+   * up to `--max-devices` BLE slots and does not own ESP-linked MACs.
+   *
+   * @returns `null` = no matching ESP rows → caller falls back to CLI behaviour.
+   */
+  private async tryEspIngressStreamAction(
+    op: 'start' | 'stop',
+  ): Promise<CommandResult | null> {
+    const snap = this.getIngressSnapshot?.() ?? [];
+    const want = snap.filter((d) => {
+      if (d.source !== 'esp32' || !d.moduleId) return false;
+      if (op === 'start') return d.connectionState === 'connected';
+      return d.connectionState === 'streaming';
+    });
+    if (want.length === 0) {
+      return null;
+    }
+
+    let ports: Map<string, number>;
+    try {
+      ports = await this.fetchFleetModuleControlPorts();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        success: false,
+        message: `ESP start/stop: fleet /health failed (${msg}). Is the orchestrator up?`,
+      };
+    }
+
+    const cmdType = op === 'start' ? 'stream.start' : 'stream.stop';
+    const parts: string[] = [];
+    let allOk = true;
+    for (const row of want) {
+      const port = ports.get(row.moduleId!.trim().toLowerCase());
+      if (port === undefined) {
+        allOk = false;
+        parts.push(`${row.deviceId}: no control port for module ${row.moduleId}`);
+        continue;
+      }
+      try {
+        const id = `gw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const resp = await fetch(`http://127.0.0.1:${port}/command`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, type: cmdType, deviceMac: row.deviceId }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!resp.ok) {
+          allOk = false;
+          parts.push(`${row.deviceId}: HTTP ${resp.status}`);
+        } else {
+          parts.push(`${row.deviceId}: ${cmdType} ok`);
+        }
+      } catch (e) {
+        allOk = false;
+        parts.push(`${row.deviceId}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      await new Promise<void>((r) => setTimeout(r, 200));
+    }
+
+    return { success: allOk, message: parts.join('; ') };
+  }
+
+  /**
+   * ESP-aware lifecycle relay for `connect_all` / `disconnect_all`. The
+   * Windows CLI IPC handler ignores ESP-bound MACs, so without this helper
+   * the dashboard buttons hit the 15 s CLI timeout while the ESP fleet
+   * actually owns the BLE link (see docs/research/cycle-audit-2026-05-04.md
+   * RC3).
+   *
+   * For `connect`: target rows that are NOT yet bound to CLI and are
+   * disconnected. The bridge's reconnect-allow-list is reset by the
+   * `device.connect` POST itself.
+   *
+   * For `disconnect`: target rows where `source === 'esp32'` and the link
+   * is up. The bridge issues `stream.stop` followed by `scan.start`.
+   *
+   * @returns `null` when no ESP rows match → caller falls back to CLI.
+   */
+  private async tryEspIngressLifecycleAction(
+    op: 'connect' | 'disconnect',
+  ): Promise<CommandResult | null> {
+    const snap = this.getIngressSnapshot?.() ?? [];
+    const want = snap.filter((d) => {
+      if (d.source !== 'esp32' || !d.moduleId) return false;
+      if (op === 'connect') {
+        return d.connectionState === 'disconnected';
+      }
+      return d.connectionState !== 'disconnected';
+    });
+    if (want.length === 0) {
+      return null;
+    }
+
+    let ports: Map<string, number>;
+    try {
+      ports = await this.fetchFleetModuleControlPorts();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        success: false,
+        message: `ESP ${op}_all: fleet /health failed (${msg}). Is the orchestrator up?`,
+      };
+    }
+
+    const cmdType = op === 'connect' ? 'device.connect' : 'device.disconnect';
+    const parts: string[] = [];
+    let allOk = true;
+    for (const row of want) {
+      const port = ports.get(row.moduleId!.trim().toLowerCase());
+      if (port === undefined) {
+        allOk = false;
+        parts.push(`${row.deviceId}: no control port for module ${row.moduleId}`);
+        continue;
+      }
+      try {
+        const id = `gw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const resp = await fetch(`http://127.0.0.1:${port}/command`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ id, type: cmdType, deviceMac: row.deviceId }),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!resp.ok) {
+          allOk = false;
+          parts.push(`${row.deviceId}: HTTP ${resp.status}`);
+        } else {
+          parts.push(`${row.deviceId}: ${cmdType} ok`);
+        }
+      } catch (e) {
+        allOk = false;
+        parts.push(`${row.deviceId}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      await new Promise<void>((r) => setTimeout(r, 200));
+    }
+
+    return { success: allOk, message: parts.join('; ') };
+  }
+
+  private async relayEspSingleStream(
+    row: IngressDeviceRow,
+    action: 'start' | 'stop',
+  ): Promise<CommandResult> {
+    const cmdType = action === 'start' ? 'stream.start' : 'stream.stop';
+    if (action === 'start' && row.connectionState !== 'connected') {
+      return {
+        success: false,
+        message: `ESP ${row.deviceId}: start expects connected (got ${row.connectionState})`,
+      };
+    }
+    if (action === 'stop' && row.connectionState !== 'streaming') {
+      return {
+        success: false,
+        message: `ESP ${row.deviceId}: stop expects streaming (got ${row.connectionState})`,
+      };
+    }
+    try {
+      const ports = await this.fetchFleetModuleControlPorts();
+      const port = ports.get(row.moduleId!.trim().toLowerCase());
+      if (port === undefined) {
+        return { success: false, message: `No bridge control port for module ${row.moduleId}` };
+      }
+      const id = `gw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const resp = await fetch(`http://127.0.0.1:${port}/command`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ id, type: cmdType, deviceMac: row.deviceId }),
+        signal: AbortSignal.timeout(12_000),
+      });
+      if (!resp.ok) {
+        return { success: false, message: `${row.deviceId}: ${cmdType} HTTP ${resp.status}` };
+      }
+      return { success: true, message: `${row.deviceId}: ${cmdType} accepted` };
+    } catch (e) {
+      return {
+        success: false,
+        message: `${row.deviceId}: ${e instanceof Error ? e.message : String(e)}`,
+      };
+    }
+  }
+
   private fleetHttpBase(): string {
     const raw = process.env.GATEWAY_FLEET_CONTROL_URL?.trim();
     if (raw) return raw.replace(/\/+$/, '');
@@ -465,7 +719,7 @@ export class CommandExecutor {
     const out = new Map<string, number>();
     for (const m of data.modules ?? []) {
       if (m?.id && typeof m.port === 'number') {
-        out.set(String(m.id).trim(), m.port);
+        out.set(String(m.id).trim().toLowerCase(), m.port);
       }
     }
     return out;
@@ -540,7 +794,7 @@ export class CommandExecutor {
       }
       try {
         const ports = await this.fetchFleetModuleControlPorts();
-        const port = ports.get(moduleId);
+        const port = ports.get(moduleId.toLowerCase());
         if (port === undefined) {
           const keys = [...ports.keys()].join(', ') || 'none';
           return {

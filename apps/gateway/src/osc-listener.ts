@@ -18,6 +18,8 @@ export interface OSCListenerHooks {
 export class OSCListener {
   private socket = createSocket('udp4');
   private running = false;
+  private datagramCount = 0;
+  private lastDatagramAt = 0;
 
   constructor(
     private port: number,
@@ -29,6 +31,8 @@ export class OSCListener {
     this.running = true;
     this.socket.on('message', (buf: Buffer, _rinfo: RemoteInfo) => {
       try {
+        this.datagramCount += 1;
+        this.lastDatagramAt = Date.now();
         this.hooks?.onBatchStart?.();
         for (const msg of this.parseAll(buf)) {
           this.onMessage(msg);
@@ -46,6 +50,21 @@ export class OSCListener {
   stop(): void {
     this.running = false;
     this.socket.close();
+  }
+
+  /** UDP ingress stats for gateway.health.v1 (one count per OSC datagram). */
+  getIngressStats(): {
+    datagrams: number;
+    lastDatagramMs: number | null;
+    silenceMs: number | null;
+  } {
+    const last = this.lastDatagramAt === 0 ? null : this.lastDatagramAt;
+    const silenceMs = last === null ? null : Date.now() - last;
+    return {
+      datagrams: this.datagramCount,
+      lastDatagramMs: last,
+      silenceMs,
+    };
   }
 
   /** Parse one datagram: a single OSC message, or every message inside an OSC bundle. */

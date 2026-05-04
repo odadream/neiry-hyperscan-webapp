@@ -37,7 +37,24 @@ export interface GatewayHealthV1 extends WSMessage {
     discovered: number | null;
     connected: number | null;
     controlPort: number;
+    /** EEG packets counted by esp32-bridge HealthMonitor (merged into fleet status). */
+    packets?: number | null;
+    /** From firmware `bridge.ready` → esp32-bridge /health (null on old firmware). */
+    firmwareVersion?: string | null;
+    /** True after `bridge.ready` parsed (serial path alive). */
+    bridgeReady?: boolean | null;
+    /** Edge registry label derived from efuse/BLE MAC (null if unknown). */
+    edgeRegistryLabel?: string | null;
+    /** True when registry label ≠ ESP32_MODULE_ID (USB swap). */
+    edgeMismatch?: boolean | null;
   }[];
+  /** UDP OSC ingress bound on 127.0.0.1 (bandpower / compact DSP path). */
+  osc: {
+    listenPort: number;
+    datagrams: number;
+    lastDatagramMs: number | null;
+    silenceMs: number | null;
+  };
   mode: 'normal' | 'degraded';
   /** G-C.5: hysteresis-applied pipeline + transport knobs (independent of `mode`). */
   degradation: {
@@ -45,9 +62,18 @@ export interface GatewayHealthV1 extends WSMessage {
     nominalFpsTarget: number;
     effectiveFrameRateHz: number;
   };
+  /** Present on JSONL lines when NEIRY_RUN_ID is set (cold-start cycle tagging). */
+  runId?: string;
 }
 
 export interface HealthReporterOptions {
+  /** Snapshot OSC UDP listener (datagrams / silence). */
+  getOscIngress?: () => {
+    listenPort: number;
+    datagrams: number;
+    lastDatagramMs: number | null;
+    silenceMs: number | null;
+  };
   /** Tick period for emit + log append. */
   intervalMs?: number;
   /**
@@ -72,6 +98,7 @@ export class HealthReporter {
   private logDir: string;
   private disableLog: boolean;
   private readonly degradation: GatewayDegradationController | null;
+  private readonly getOscIngress: HealthReporterOptions['getOscIngress'];
 
   private interval: ReturnType<typeof setInterval> | null = null;
   private startedAt = 0;
@@ -94,6 +121,7 @@ export class HealthReporter {
     this.disableLog = opts.disableLog ?? false;
     this.logDir = opts.logDir ?? join('var', 'logs', 'gateway');
     this.degradation = opts.degradation ?? null;
+    this.getOscIngress = opts.getOscIngress;
   }
 
   async start(): Promise<void> {
@@ -107,6 +135,11 @@ export class HealthReporter {
         const iso = new Date().toISOString().replace(/[:.]/g, '-');
         this.logPath = join(absDir, `run-${iso}.jsonl`);
         this.logHandle = await open(this.logPath, 'a');
+        const rid = process.env.NEIRY_RUN_ID?.trim();
+        if (rid && this.logHandle) {
+          const meta = { _meta: true, runId: rid, logPath: this.logPath, ts: Date.now() };
+          await this.logHandle.write(JSON.stringify(meta) + '\n');
+        }
       } catch (err) {
         console.error('[HealthReporter] failed to open log file, JSONL disabled:', err);
         this.logHandle = null;
@@ -159,7 +192,9 @@ export class HealthReporter {
     }
     if (this.logHandle) {
       try {
-        await this.logHandle.write(JSON.stringify(payload) + '\n');
+        const rid = process.env.NEIRY_RUN_ID?.trim();
+        const forLog = rid ? { ...payload, runId: rid } : payload;
+        await this.logHandle.write(JSON.stringify(forLog) + '\n');
       } catch (err) {
         console.error('[HealthReporter] log write error:', err);
       }
@@ -203,8 +238,23 @@ export class HealthReporter {
         discovered: b.discovered ?? null,
         connected: b.connected ?? null,
         controlPort: b.controlPort,
+        packets: b.packets ?? null,
+        firmwareVersion: b.firmwareVersion ?? null,
+        bridgeReady: b.bridgeReady ?? null,
+        edgeRegistryLabel: b.edgeRegistryLabel ?? null,
+        edgeMismatch: b.edgeMismatch ?? null,
       }),
     );
+
+    const oscListen = Number(process.env.GATEWAY_OSC_PORT) || 7002;
+    const osc = this.getOscIngress
+      ? this.getOscIngress()
+      : {
+          listenPort: oscListen,
+          datagrams: 0,
+          lastDatagramMs: null,
+          silenceMs: null,
+        };
 
     return {
       type: 'gateway.health.v1',
@@ -224,6 +274,7 @@ export class HealthReporter {
       },
       devices: freshness,
       espNodes,
+      osc,
       mode,
       degradation,
     };

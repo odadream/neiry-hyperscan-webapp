@@ -227,7 +227,7 @@ export class GatewayWebSocketServer {
       ws.on('message', (data: Buffer) => {
         try {
           const msg = JSON.parse(data.toString()) as WSMessage;
-          void this.handleCommand(msg, ws);
+          void this.handleCommand(msg);
         } catch (err) {
           console.error('[WS] Invalid message:', err);
         }
@@ -381,10 +381,20 @@ export class GatewayWebSocketServer {
     this.pending.delete(ws);
   }
 
-  private async handleCommand(msg: WSMessage, ws: WebSocket): Promise<void> {
+  private async handleCommand(msg: WSMessage): Promise<void> {
     if (msg.type === 'command') {
       console.log('[WS] Received command:', msg);
       await this.onCommand?.(msg);
+      return;
+    }
+
+    if (msg.type === 'ui.event.v1') {
+      // Cycle log channel — silently noop when no recorder is attached.
+      try {
+        await this.onUiEvent?.(msg);
+      } catch (err) {
+        console.error('[WS] ui.event.v1 handler error:', err);
+      }
       return;
     }
 
@@ -401,4 +411,6 @@ export class GatewayWebSocketServer {
   onConnect?: (ws: WebSocket) => void;
   onCommand?: (msg: WSMessage) => void | Promise<void>;
   onBridgeEvent?: (ctx: BridgeIngressContext) => void | Promise<void>;
+  /** Hook for cycle-recorder ingestion of dashboard UI events. */
+  onUiEvent?: (msg: WSMessage) => void | Promise<void>;
 }

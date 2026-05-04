@@ -5,7 +5,7 @@ import type { OSCMessage } from './osc-listener.js';
 import type { SystemStatus } from './system-monitor.js';
 import type { BridgeIngressContext, GatewayWebSocketServer, WSMessage } from './websocket-server.js';
 import type { WebSocket } from 'ws';
-import { CommandExecutor } from './command-executor.js';
+import { CommandExecutor, type IngressDeviceRow } from './command-executor.js';
 import { DEVICE_REGISTRY, DEVICE_SERIALS } from 'neiry-ble-core';
 import {
   FrameAssembler,
@@ -14,6 +14,7 @@ import {
 } from './frame-assembler.js';
 import { FrameClock } from './frame-clock.js';
 import { runSystemReboot } from './system-reboot.js';
+import type { CycleRecorder } from './cycle-recorder.js';
 
 export interface DeviceState {
   deviceId: string;
@@ -61,6 +62,8 @@ export interface UnifierOptions {
   frameMode?: boolean;
   /** G-A FrameClock target rate. Default 30 Hz. */
   frameRateHz?: number;
+  /** Optional cold-start cycle recorder (NEIRY_RUN_ID). */
+  cycleRecorder?: CycleRecorder | null;
 }
 
 export class Unifier {
@@ -91,11 +94,14 @@ export class Unifier {
   /** G-D D-4: periodic full sync matrix for Dashboard v3 (5 Hz). */
   private syncMatrixInterval?: ReturnType<typeof setInterval>;
 
+  private readonly cycleRecorder: CycleRecorder | null;
+
   constructor(
     private wss: GatewayWebSocketServer,
     private executor: CommandExecutor,
     opts: UnifierOptions = {},
   ) {
+    this.cycleRecorder = opts.cycleRecorder ?? null;
     this.frameMode = opts.frameMode ?? false;
     this.frameRateHz = Math.max(1, Math.floor(opts.frameRateHz ?? 30));
     if (this.frameMode) {
@@ -445,12 +451,13 @@ export class Unifier {
       return;
     }
 
-    // Connection: /neiry/status/<id>/connected
+    // Connection: /neiry/status/<id>/connected  (CLI batterySender: 1 = link up, 0 = down)
+    // Must NOT map 1.0 → streaming — use the dedicated /streaming address for EEG flow.
     const connMatch = addr.match(/^\/neiry\/status\/([^/]+)\/connected$/);
     if (connMatch && typeof args[0] === 'number') {
       const shortId = connMatch[1];
       const deviceId = this.resolveShortId(shortId);
-      const state = args[0] > 0.5 ? 'streaming' : 'connected';
+      const state = args[0] > 0.5 ? 'connected' : 'disconnected';
       this.updateDevice(deviceId, { connectionState: state }, { source: 'osc' });
       if (!this.frameMode) {
         this.emitDeviceState(deviceId);
@@ -633,6 +640,16 @@ export class Unifier {
     }
   }
 
+  /** Snapshot for Gateway `start_all` / `stop_all` → ESP32 bridge HTTP relay. */
+  getIngressSnapshot(): IngressDeviceRow[] {
+    return Array.from(this.devices.values()).map((d) => ({
+      deviceId: d.deviceId,
+      connectionState: d.connectionState,
+      source: d.source,
+      moduleId: d.moduleId,
+    }));
+  }
+
   // --- Commands from dashboard ---
   async onCommand(msg: WSMessage): Promise<void> {
     console.log('[Unifier] Command received:', msg);
@@ -658,6 +675,13 @@ export class Unifier {
         ...(id ? { id } : {}),
         scope: 'system',
       });
+      void this.cycleRecorder?.stampCommandAck({
+        id,
+        scope: 'system',
+        action,
+        status: 'success',
+        message: 'Reboot sequence started',
+      });
       return;
     }
 
@@ -678,6 +702,13 @@ export class Unifier {
       message: result.message,
       ...(id ? { id } : {}),
       ...(scope ? { scope } : {}),
+    });
+    void this.cycleRecorder?.stampCommandAck({
+      id,
+      scope,
+      action,
+      status: result.success ? 'success' : 'error',
+      message: result.message,
     });
   }
 

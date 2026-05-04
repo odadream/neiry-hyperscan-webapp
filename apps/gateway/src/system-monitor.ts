@@ -25,6 +25,11 @@ export interface ESP32BridgeInfo {
   discovered?: number;
   connected?: number;
   packets?: number;
+  /** From esp32-bridge `/health.firmware.version` (bridge.ready, new firmware). */
+  firmwareVersion?: string | null;
+  bridgeReady?: boolean | null;
+  edgeRegistryLabel?: string | null;
+  edgeMismatch?: boolean | null;
 }
 
 export interface SystemStatus {
@@ -118,24 +123,43 @@ export class SystemMonitor {
           id: string;
           port: number;
           healthy: boolean;
-          status?: {
-            discovered?: number;
-            connected?: number;
-            packets?: number;
-            silenceMs?: number;
-          };
+          status?:
+            | {
+                discovered?: number;
+                connected?: number;
+                packets?: number;
+                silenceMs?: number;
+              }
+            | string;
+          edge?: { registryLabel?: string; mismatch?: boolean };
+          firmware?: { version?: string | null; bridgeReady?: boolean };
         }[];
       };
       if (fleet.modules && Array.isArray(fleet.modules)) {
-        return fleet.modules.map((m) => ({
-          id: m.id,
-          controlPort: m.port,
-          healthy: m.healthy,
-          silenceMs: m.status?.silenceMs,
-          discovered: m.status?.discovered,
-          connected: m.status?.connected,
-          packets: m.status?.packets,
-        }));
+        return fleet.modules.map((m) => {
+          const st = typeof m.status === 'object' && m.status !== null ? m.status : undefined;
+          const fwVer =
+            typeof m.firmware?.version === 'string' && m.firmware.version.trim().length > 0
+              ? m.firmware.version.trim()
+              : null;
+          const reg =
+            typeof m.edge?.registryLabel === 'string' && m.edge.registryLabel.trim().length > 0
+              ? m.edge.registryLabel.trim()
+              : null;
+          return {
+            id: m.id,
+            controlPort: m.port,
+            healthy: m.healthy,
+            silenceMs: st?.silenceMs,
+            discovered: st?.discovered,
+            connected: st?.connected,
+            packets: st?.packets,
+            firmwareVersion: fwVer,
+            bridgeReady: typeof m.firmware?.bridgeReady === 'boolean' ? m.firmware.bridgeReady : null,
+            edgeRegistryLabel: reg,
+            edgeMismatch: m.edge?.mismatch === true,
+          };
+        });
       }
     } catch {
       // Fleet control not running — check legacy single bridge
@@ -151,16 +175,32 @@ export class SystemMonitor {
             packets?: number;
             silenceMs?: number;
           };
+          firmware?: { version?: string | null; bridgeReady?: boolean };
+          edge?: { registryLabel?: string; mismatch?: boolean };
         };
+        const st = data.status;
+        const fwVer =
+          typeof data.firmware?.version === 'string' && data.firmware.version.trim().length > 0
+            ? data.firmware.version.trim()
+            : null;
+        const reg =
+          typeof data.edge?.registryLabel === 'string' && data.edge.registryLabel.trim().length > 0
+            ? data.edge.registryLabel.trim()
+            : null;
         return [
           {
             id: 'm1',
             controlPort: 18777,
             healthy: true,
-            silenceMs: data.status?.silenceMs,
-            discovered: data.status?.discovered,
-            connected: data.status?.connected,
-            packets: data.status?.packets,
+            silenceMs: st?.silenceMs,
+            discovered: st?.discovered,
+            connected: st?.connected,
+            packets: st?.packets,
+            firmwareVersion: fwVer,
+            bridgeReady:
+              typeof data.firmware?.bridgeReady === 'boolean' ? data.firmware.bridgeReady : null,
+            edgeRegistryLabel: reg,
+            edgeMismatch: data.edge?.mismatch === true,
           },
         ];
       } catch {
