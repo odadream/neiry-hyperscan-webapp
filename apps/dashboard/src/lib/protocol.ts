@@ -15,6 +15,10 @@ export interface WSDeviceState {
   deviceId: string;
   state: 'disconnected' | 'connecting' | 'connected' | 'streaming';
   rssi: number | null;
+  /** Set when Gateway merges ESP32 bridge vs OSC/CLI ingress. */
+  source?: 'esp32' | 'cli' | 'osc';
+  /** ESP32_MODULE_ID (E1, E2, …) when `source === 'esp32'`. */
+  moduleId?: string;
 }
 
 export interface WSDeviceEEG {
@@ -97,6 +101,8 @@ export interface WSTdFrameV1 {
     state: string;
     battery: number | null;
     quality: string;
+    moduleId?: string;
+    source?: 'esp32' | 'cli' | 'osc';
   }[];
 }
 
@@ -206,6 +212,8 @@ export interface WSCommandAck {
   message: string;
   /** Correlation id, present when the originating command carried one. */
   id?: string;
+  /** Echoed from scoped commands (global, device, fleet, …). */
+  scope?: string;
 }
 
 /**
@@ -213,7 +221,7 @@ export interface WSCommandAck {
  * `command-executor` to the right backend (CLI IPC, DSP HTTP, bridge HTTP, or
  * an internal sequencer) based on `scope`.
  */
-export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system';
+export type CommandScope = 'global' | 'device' | 'session' | 'calibration' | 'system' | 'fleet';
 
 export interface WSCommand {
   type: 'command';
@@ -296,6 +304,10 @@ export interface DeviceUIState {
   status: string;
   connectionState: 'disconnected' | 'connecting' | 'connected' | 'streaming';
   rssi: number | null;
+  /** Last ingress that owns connection state (ESP preferred in Gateway). */
+  source?: 'esp32' | 'cli' | 'osc';
+  /** ESP32_MODULE_ID when the device is bound to an edge module. */
+  moduleId?: string;
   battery: number | null;
   eegBuffers: Record<string, EEGPoint[]>;
   stats: {

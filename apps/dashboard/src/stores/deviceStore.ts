@@ -28,6 +28,8 @@ function createDeviceState(deviceId: string): DeviceUIState {
     status: 'unpaired',
     connectionState: 'disconnected',
     rssi: null,
+    source: undefined,
+    moduleId: undefined,
     battery: null,
     eegBuffers: {},
     stats: { packetsReceived: 0, packetsLost: 0, packetLossPercent: 0, effectiveSampleRate: 0 },
@@ -108,6 +110,12 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
               if (s.battery !== null && s.battery !== undefined) {
                 patch.battery = s.battery;
               }
+              if (s.moduleId !== undefined) {
+                patch.moduleId = s.moduleId;
+              }
+              if (s.source === 'esp32' || s.source === 'cli' || s.source === 'osc') {
+                patch.source = s.source;
+              }
               if (Object.keys(patch).length > 0) {
                 next.set(s.id, { ...dev, ...patch });
                 deviceChanged = true;
@@ -149,7 +157,17 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
             }
 
             case 'device.state': {
-              updateDevice(m.deviceId, { connectionState: m.state, rssi: m.rssi });
+              const stPatch: Partial<DeviceUIState> = {
+                connectionState: m.state,
+                rssi: m.rssi,
+              };
+              if (m.moduleId !== undefined) {
+                stPatch.moduleId = m.moduleId;
+              }
+              if (m.source === 'esp32' || m.source === 'cli' || m.source === 'osc') {
+                stPatch.source = m.source;
+              }
+              updateDevice(m.deviceId, stPatch);
               break;
             }
 

@@ -10,6 +10,14 @@ export interface WSMessage {
 export interface BridgeEventMessage extends WSMessage {
   type: 'esp32.event';
   event: WSMessage;
+  /** ESP32_MODULE_ID from bridge (E1, E2, …). */
+  moduleId?: string;
+}
+
+/** Payload for Unifier bridge ingress (ESP32 edge module + firmware event). */
+export interface BridgeIngressContext {
+  event: WSMessage;
+  moduleId?: string;
 }
 
 export type WsOutboundPriority = 'p0' | 'p1' | 'p2';
@@ -381,14 +389,16 @@ export class GatewayWebSocketServer {
     }
 
     if (msg.type === 'esp32.event') {
-      const bridgeEvent = (msg as BridgeEventMessage).event;
+      const raw = msg as BridgeEventMessage;
+      const bridgeEvent = raw.event;
+      const moduleId = typeof raw.moduleId === 'string' ? raw.moduleId : undefined;
       if (bridgeEvent && typeof bridgeEvent === 'object') {
-        await this.onBridgeEvent?.(bridgeEvent as WSMessage);
+        await this.onBridgeEvent?.({ event: bridgeEvent as WSMessage, moduleId });
       }
     }
   }
 
   onConnect?: (ws: WebSocket) => void;
   onCommand?: (msg: WSMessage) => void | Promise<void>;
-  onBridgeEvent?: (event: WSMessage) => void | Promise<void>;
+  onBridgeEvent?: (ctx: BridgeIngressContext) => void | Promise<void>;
 }

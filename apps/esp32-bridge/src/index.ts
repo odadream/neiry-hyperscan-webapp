@@ -79,7 +79,7 @@ async function main(): Promise<void> {
   }
 
   const serial = new SerialTransport(config.serialPath, config.baudRate);
-  const gateway = config.gatewayUrl ? new GatewayClient(config.gatewayUrl) : null;
+  const gateway = config.gatewayUrl ? new GatewayClient(config.gatewayUrl, config.moduleId) : null;
   gateway?.connect();
 
   serial.on('event', (event) => {

@@ -3,7 +3,7 @@
 import type { EEGSample } from './downsampler.js';
 import type { OSCMessage } from './osc-listener.js';
 import type { SystemStatus } from './system-monitor.js';
-import type { GatewayWebSocketServer, WSMessage } from './websocket-server.js';
+import type { BridgeIngressContext, GatewayWebSocketServer, WSMessage } from './websocket-server.js';
 import type { WebSocket } from 'ws';
 import { CommandExecutor } from './command-executor.js';
 import { DEVICE_REGISTRY, DEVICE_SERIALS } from 'neiry-ble-core';
@@ -40,6 +40,10 @@ export interface DeviceState {
     gamma: number;
   } | null;
   channelMode: 'monopolar' | 'bipolar';
+  /** Last writer for connectionState / module binding (ESP wins over OSC/CLI). */
+  source?: 'esp32' | 'cli' | 'osc';
+  /** ESP32_MODULE_ID when `source === 'esp32'`. */
+  moduleId?: string;
 }
 
 export interface SyncPair {
@@ -447,9 +451,9 @@ export class Unifier {
       const shortId = connMatch[1];
       const deviceId = this.resolveShortId(shortId);
       const state = args[0] > 0.5 ? 'streaming' : 'connected';
-      this.updateDevice(deviceId, { connectionState: state });
+      this.updateDevice(deviceId, { connectionState: state }, { source: 'osc' });
       if (!this.frameMode) {
-        this.wss.broadcast({ type: 'device.state', deviceId, state, rssi: null });
+        this.emitDeviceState(deviceId);
       }
       return;
     }
@@ -459,14 +463,13 @@ export class Unifier {
       const shortId = streamMatch[1];
       const deviceId = this.resolveShortId(shortId);
       const streaming = args[0] > 0.5;
-      this.updateDevice(deviceId, { connectionState: streaming ? 'streaming' : 'connected' });
+      this.updateDevice(
+        deviceId,
+        { connectionState: streaming ? 'streaming' : 'connected' },
+        { source: 'osc' },
+      );
       if (!this.frameMode) {
-        this.wss.broadcast({
-          type: 'device.state',
-          deviceId,
-          state: streaming ? 'streaming' : 'connected',
-          rssi: null,
-        });
+        this.emitDeviceState(deviceId);
       }
       return;
     }
@@ -527,20 +530,22 @@ export class Unifier {
   }
 
   // --- ESP32 bridge events ---
-  onBridgeEvent(event: WSMessage): void {
+  onBridgeEvent(ctx: BridgeIngressContext): void {
+    const event = ctx.event;
+    const edgeModuleId = ctx.moduleId;
     const eventType = String(event.type ?? '');
     const maybeMac = typeof event.deviceMac === 'string' ? event.deviceMac : '';
     const deviceId = maybeMac ? maybeMac.toLowerCase() : '';
 
     if (eventType === 'device.connected' && deviceId) {
-      this.updateDevice(deviceId, { connectionState: 'connected' });
-      this.wss.broadcast({ type: 'device.state', deviceId, state: 'connected', rssi: null });
+      this.updateDevice(deviceId, { connectionState: 'connected' }, { source: 'esp32', moduleId: edgeModuleId });
+      this.emitDeviceState(deviceId);
       return;
     }
 
     if (eventType === 'device.disconnected' && deviceId) {
-      this.updateDevice(deviceId, { connectionState: 'disconnected' });
-      this.wss.broadcast({ type: 'device.state', deviceId, state: 'disconnected', rssi: null });
+      this.updateDevice(deviceId, { connectionState: 'disconnected' }, { source: 'esp32', moduleId: edgeModuleId });
+      this.emitDeviceState(deviceId);
       return;
     }
 
@@ -565,8 +570,8 @@ export class Unifier {
       if (deviceId && (state === 'connected' || state === 'streaming' || state === 'waiting')) {
         const mapped =
           state === 'streaming' ? 'streaming' : state === 'connected' ? 'connected' : 'disconnected';
-        this.updateDevice(deviceId, { connectionState: mapped });
-        this.wss.broadcast({ type: 'device.state', deviceId, state: mapped, rssi: null });
+        this.updateDevice(deviceId, { connectionState: mapped }, { source: 'esp32', moduleId: edgeModuleId });
+        this.emitDeviceState(deviceId);
       }
       this.wss.broadcast({ type: 'esp32.diag', event });
       return;
@@ -599,6 +604,8 @@ export class Unifier {
         deviceId: dev.deviceId,
         state: dev.connectionState,
         rssi: dev.rssi,
+        ...(dev.source ? { source: dev.source } : {}),
+        ...(dev.moduleId ? { moduleId: dev.moduleId } : {}),
       });
       if (dev.battery !== null) {
         this.wss.sendTo(ws, { type: 'device.battery', deviceId: dev.deviceId, level: dev.battery });
@@ -707,15 +714,51 @@ export class Unifier {
     return dev;
   }
 
-  private updateDevice(deviceId: string, patch: Partial<DeviceState>): void {
+  private updateDevice(
+    deviceId: string,
+    patch: Partial<DeviceState>,
+    ingress?: { source: 'esp32' | 'cli' | 'osc'; moduleId?: string },
+  ): void {
     let dev = this.devices.get(deviceId);
     if (!dev) {
       dev = this.createDeviceState(deviceId);
       this.devices.set(deviceId, dev);
       this.broadcastDeviceInfo(dev);
     }
-    Object.assign(dev, patch);
+
+    let effective: Partial<DeviceState> = { ...patch };
+    if (effective.connectionState !== undefined && ingress) {
+      if (dev.source === 'esp32' && ingress.source !== 'esp32') {
+        const { connectionState: _drop, ...rest } = effective;
+        void _drop;
+        effective = rest;
+        if (Object.keys(effective).length === 0) {
+          return;
+        }
+      } else {
+        effective = {
+          ...effective,
+          source: ingress.source,
+          ...(ingress.source === 'esp32' && ingress.moduleId ? { moduleId: ingress.moduleId } : {}),
+        };
+      }
+    }
+
+    Object.assign(dev, effective);
     this.noteAssemblerStatus(deviceId);
+  }
+
+  private emitDeviceState(deviceId: string): void {
+    const dev = this.devices.get(deviceId);
+    if (!dev) return;
+    this.wss.broadcast({
+      type: 'device.state',
+      deviceId,
+      state: dev.connectionState,
+      rssi: dev.rssi,
+      ...(dev.source ? { source: dev.source } : {}),
+      ...(dev.moduleId ? { moduleId: dev.moduleId } : {}),
+    });
   }
 
   private updateBandpower(deviceId: string, band: string, value: number): void {
@@ -783,6 +826,8 @@ export class Unifier {
       // No structured quality flag yet; keep stable token so dashboard can
       // render a placeholder until DSP feeds quality summaries explicitly.
       quality: dev.connectionState === 'streaming' ? 'ok' : 'unknown',
+      ...(dev.moduleId ? { moduleId: dev.moduleId } : {}),
+      ...(dev.source ? { source: dev.source } : {}),
     };
     this.assembler.noteStatus(deviceId, status);
   }
@@ -833,7 +878,9 @@ export class Unifier {
         patch.connectionState = y ? 'streaming' : c ? 'connected' : 'disconnected';
       }
       if (Object.keys(patch).length > 0) {
-        this.updateDevice(id, patch);
+        const ingress =
+          patch.connectionState !== undefined ? ({ source: 'osc' } as const) : undefined;
+        this.updateDevice(id, patch, ingress);
       }
     }
 

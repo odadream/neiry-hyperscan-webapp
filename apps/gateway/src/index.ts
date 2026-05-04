@@ -59,7 +59,7 @@ async function main() {
 
   // Forward commands from dashboard
   wss.onCommand = (msg) => unifier.onCommand(msg);
-  wss.onBridgeEvent = (event) => unifier.onBridgeEvent(event);
+  wss.onBridgeEvent = (ctx) => unifier.onBridgeEvent(ctx);
 
   // LSL inlet — raw EEG (optional: skip in automated G-A smoke / headless gates
   // where OSC-only ingress is enough — LSL child processes can starve the

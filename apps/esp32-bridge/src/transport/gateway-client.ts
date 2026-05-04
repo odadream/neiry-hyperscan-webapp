@@ -40,7 +40,10 @@ export class GatewayClient {
   private nextDelayMs: number | null = null;
   private intentionalClose = false;
 
-  constructor(private readonly url: string) {}
+  constructor(
+    private readonly url: string,
+    private readonly moduleId: string,
+  ) {}
 
   connect(): void {
     this.intentionalClose = false;
@@ -148,6 +151,7 @@ export class GatewayClient {
       JSON.stringify({
         type: 'esp32.event',
         event,
+        moduleId: this.moduleId,
       }),
     );
   }

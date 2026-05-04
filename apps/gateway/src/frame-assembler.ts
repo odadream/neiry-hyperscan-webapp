@@ -21,6 +21,10 @@ export interface DeviceStatus {
   battery: number | null;
   /** Free-form quality flag, defaults to 'unknown'. */
   quality: string;
+  /** ESP32_MODULE_ID when edge-owned. */
+  moduleId?: string;
+  /** Ingress that last wrote connection state (ESP preferred over OSC in Unifier). */
+  source?: 'esp32' | 'cli' | 'osc';
 }
 
 export interface SyncPairInput {
@@ -54,6 +58,8 @@ export interface TdFrameStatusEntry {
   state: string;
   battery: number | null;
   quality: string;
+  moduleId?: string;
+  source?: 'esp32' | 'cli' | 'osc';
 }
 
 export interface TdFrameV1 {
@@ -209,7 +215,14 @@ export class FrameAssembler {
     for (const [id, cur] of this.status.entries()) {
       const prev = this.prevStatus.get(id);
       if (!prev || statusDiffers(prev, cur)) {
-        delta.push({ id, state: cur.state, battery: cur.battery, quality: cur.quality });
+        delta.push({
+          id,
+          state: cur.state,
+          battery: cur.battery,
+          quality: cur.quality,
+          ...(cur.moduleId ? { moduleId: cur.moduleId } : {}),
+          ...(cur.source ? { source: cur.source } : {}),
+        });
         this.prevStatus.set(id, { ...cur });
       }
     }
@@ -219,7 +232,14 @@ export class FrameAssembler {
   private collectFullStatus(): TdFrameStatusEntry[] {
     const out: TdFrameStatusEntry[] = [];
     for (const [id, cur] of this.status.entries()) {
-      out.push({ id, state: cur.state, battery: cur.battery, quality: cur.quality });
+      out.push({
+        id,
+        state: cur.state,
+        battery: cur.battery,
+        quality: cur.quality,
+        ...(cur.moduleId ? { moduleId: cur.moduleId } : {}),
+        ...(cur.source ? { source: cur.source } : {}),
+      });
       this.prevStatus.set(id, { ...cur });
     }
     return out;
@@ -227,5 +247,11 @@ export class FrameAssembler {
 }
 
 function statusDiffers(a: DeviceStatus, b: DeviceStatus): boolean {
-  return a.state !== b.state || a.battery !== b.battery || a.quality !== b.quality;
+  return (
+    a.state !== b.state ||
+    a.battery !== b.battery ||
+    a.quality !== b.quality ||
+    a.moduleId !== b.moduleId ||
+    a.source !== b.source
+  );
 }
