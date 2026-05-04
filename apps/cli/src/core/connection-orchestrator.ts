@@ -69,18 +69,28 @@ export class ConnectionOrchestrator {
       }
     }
 
-    // Phase 3: Start streaming on all connected
+    // Phase 3: start EEG only for standalone CLI runs. When spawned under Gateway
+    // (Node IPC: process.send), the dashboard owns Start / start_all — otherwise
+    // start_all ack shows "already streaming" and UI disagrees with operator flow.
     const connected = results.filter((r) => r.connected);
-    this.logger.info('streaming', `Starting EEG on ${connected.length} connected device(s)`);
-    for (const result of connected) {
-      const ok = await this.manager.startSignal(result.deviceId);
-      result.streaming = ok;
-      if (ok) {
-        this.logger.success('streaming', `${result.deviceName} streaming`, { deviceId: result.deviceId });
-      } else {
-        this.logger.error('streaming', `${result.deviceName} failed to start streaming`, undefined, 'START_FAILED');
+    const skipAutoStream = typeof process.send === 'function';
+    if (skipAutoStream) {
+      this.logger.info(
+        'streaming',
+        `Gateway IPC mode: skipping auto startSignal for ${connected.length} connected device(s) — use dashboard Start.`,
+      );
+    } else {
+      this.logger.info('streaming', `Starting EEG on ${connected.length} connected device(s)`);
+      for (const result of connected) {
+        const ok = await this.manager.startSignal(result.deviceId);
+        result.streaming = ok;
+        if (ok) {
+          this.logger.success('streaming', `${result.deviceName} streaming`, { deviceId: result.deviceId });
+        } else {
+          this.logger.error('streaming', `${result.deviceName} failed to start streaming`, undefined, 'START_FAILED');
+        }
+        await sleep(500); // Small delay between starts
       }
-      await sleep(500); // Small delay between starts
     }
 
     return this.buildReport(startTime, results);
