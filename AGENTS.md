@@ -225,7 +225,7 @@ pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -KillStale
 
 Runbook (ESP primary ingress, dashboard fleet commands, rollback): [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md).
 
-Cold start / full shutdown (PC, ESP USB, headsets order): [`docs/ops/system-cold-start-shutdown.md`](docs/ops/system-cold-start-shutdown.md) — сценарии **Production** (`start-services.ps1 -NoCycle`) и **Debug** (цикл логов по умолчанию).
+Lab pipeline — единый runbook (запуск по слоям, cold start, shutdown): [`docs/ops/lab-pipeline-runbook.md`](docs/ops/lab-pipeline-runbook.md). Краткое перенаправление: [`docs/ops/system-cold-start-shutdown.md`](docs/ops/system-cold-start-shutdown.md).
 
 Cycle logging (`runId`, operator `note.ps1`, `cycle-report.ps1`): [`docs/ops/cycle-logging.md`](docs/ops/cycle-logging.md).
 
@@ -318,6 +318,8 @@ export const FEATURES = {
 - `SystemControls.tsx` duplicate component (functionality already in Sidebar)
 - `SystemStatusCard.tsx` orphaned component (functionality already in Sidebar)
 
+**See also (canonical vs this v2.1 snapshot):** current Dashboard v3 UI, fleet commands, and WS contracts — [`docs/ops/dashboard-v3.md`](docs/ops/dashboard-v3.md). ESP-primary ingress (`source` / `moduleId`, `-WithCli`) — [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md). Rollout log (G-A…G-D, E-primary) — [`docs/architecture/planned-architecture-master.md`](docs/architecture/planned-architecture-master.md) §10.
+
 ## ESP32 Flash, Update & Debug Protocol
 
 **All agents MUST follow this protocol when flashing, updating, or debugging ESP32 firmware.**
@@ -405,6 +407,8 @@ Firmware changes to enable 2M PHY + Data Length Extension broke Headband Pro com
 
 **Fix:** Reverted `ble_gap_set_prefered_le_phy()` and `ble_gap_write_sugg_def_data_len()` calls. Firmware uses default 1M PHY. Stable 1-device streaming confirmed at 250 Hz.
 
+**See also:** same canonical links as under [Dashboard v2.1 Changes](#dashboard-v21-changes) — [`docs/ops/dashboard-v3.md`](docs/ops/dashboard-v3.md), [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md), [`docs/architecture/planned-architecture-master.md`](docs/architecture/planned-architecture-master.md) §10.
+
 ## Recent Fixes (2026-04-26)
 
 ### Multi-device scan race condition
@@ -425,6 +429,8 @@ Lab inventory colors (`white`, `new`, `onboarded`) replaced with user-assigned n
 | `d3:a1:df:fd:ec:98` | 822096 | **7** |
 
 Updated in: `packages/neiry-ble-core/src/devices.ts`, `apps/cli/src/tools/hotswap/lib/state.py`.
+
+**See also:** canonical post-rollout docs — [`docs/ops/dashboard-v3.md`](docs/ops/dashboard-v3.md), [`docs/ops/refactor-esp32-primary-pipeline.md`](docs/ops/refactor-esp32-primary-pipeline.md), [`docs/architecture/planned-architecture-master.md`](docs/architecture/planned-architecture-master.md) §10.
 
 ---
 
@@ -471,6 +477,6 @@ Quick view:
 - 3-device: connects reliably; rate caps at ~95–125 Hz / device pending
   conn-param-override stabilisation. See open issues in the consolidated note.
 
-Active branch: `feat/esp32-multi-device`.
+Active git branch varies by workspace — verify with `git branch --show-current`. The consolidated research note states which branch the measurements used.
 
 ## Version

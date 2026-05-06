@@ -1,5 +1,7 @@
 # ESP32-SDK-CLI Baseline Validation — 3-Person Multi-Device + Scaling Fix
 
+> **Historical baseline:** branch/commit fixed at measurement time. For current measurements and open issues see [`esp32-multi-device-pipeline.md`](esp32-multi-device-pipeline.md).
+
 **Date:** 2026-05-02  
 **Branch:** `feat/esp32-multi-device`  
 **Baseline Tag:** `v0.7.0`  

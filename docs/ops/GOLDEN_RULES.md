@@ -51,7 +51,7 @@ Before touching any code, run through this list. It prevents 80% of repeat mista
 
 ## 2. Pre-Session Checklist
 
-Use this before EVERY recording session, test, or firmware flash.
+Use this before EVERY recording session, test, or firmware flash. **Полный порядок запуска лабораторного стека (слой за слоем, лаунчер, выключение):** [`lab-pipeline-runbook.md`](lab-pipeline-runbook.md).
 
 ```markdown
 □ Devices charged (> 50%)

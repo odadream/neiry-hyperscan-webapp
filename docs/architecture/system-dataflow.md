@@ -15,7 +15,16 @@ flowchart LR
   metricsPipeline --> observability[ObservabilityStack]
 ```
 
-## Current Implementation (CLI Pipeline)
+## Current lab implementation (ESP-primary)
+
+```
+[Headband Pro] --BLE--> [ESP32-C5 firmware] --USB--> [esp32-bridge] --LSL-->
+        [dsp-engine] --OSC :7000--> [Gateway WS :8081] --> [Dashboard / TouchDesigner]
+```
+
+См. единый операторский план: [`../ops/lab-pipeline-runbook.md`](../ops/lab-pipeline-runbook.md). Детали дорожной карты: [`planned-architecture-master.md`](planned-architecture-master.md).
+
+## Legacy CLI pipeline (historical, до ESP / Gateway / dsp-engine)
 
 ```
 [Headband Pro] --BLE--> [CLI/core/index.ts] --JSON--> [lsl-bridge.py] --LSL-->
@@ -37,6 +46,8 @@ flowchart LR
             [Browser/visualizer]                   [other consumers]
 ```
 
+Скрипты `lsl-*.py` в `apps/cli/src/legacy/`; `osc-bridge.py` — визуализатор, не текущий Gateway.
+
 ## Notes
 
 - Gateway ingress must tolerate RF-noisy environments.
@@ -49,4 +60,4 @@ When perception, media, and effects services exist, extend this diagram with the
 
 ---
 
-*Updated: 2026-05-02*
+*Updated: 2026-05-06*

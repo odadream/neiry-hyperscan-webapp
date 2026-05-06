@@ -1,10 +1,10 @@
 # ESP32 Bridge — Test Checklist & Troubleshooting
 
+> **Единый план полного лабораторного стека** (лаунчер, слои, Dashboard): [`lab-pipeline-runbook.md`](lab-pipeline-runbook.md).  
 > **For the complete flash/build/debug protocol, see:** `docs/ops/esp-flash-and-debug-protocol.md`  
 > **All agents MUST follow the protocol when flashing or updating firmware.**
 
-> Branch: `feat/esp32-bridge-live-stream`  
-> Prepared while you were sleeping. Ready for hardware-in-loop test.
+> Branch note: исторически `feat/esp32-bridge-live-stream`; проверяйте актуальную ветку в `git`.
 
 ---
 

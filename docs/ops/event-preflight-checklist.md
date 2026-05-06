@@ -1,5 +1,7 @@
 # Event Preflight Checklist
 
+> Лабораторный стенд и пошаговый запуск по слоям: **[`lab-pipeline-runbook.md`](lab-pipeline-runbook.md)**. Этот файл — дополнительный чеклист перед **событием/площадкой** (T-24h и т.д.).
+
 ## T-24h
 
 - [ ] Verify deployed version and config hashes.

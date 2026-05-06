@@ -1,5 +1,7 @@
 # ESP32-C5 3-Device Streaming Baseline
 
+> **Historical baseline:** branch/commit fixed at measurement time. For current measurements and open issues see [`esp32-multi-device-pipeline.md`](esp32-multi-device-pipeline.md).
+
 **Date:** 2026-05-02  
 **Branch:** `refactor/firmware-modular`  
 **Firmware commit base:** `08820db` (non-blocking security init + modularization)  

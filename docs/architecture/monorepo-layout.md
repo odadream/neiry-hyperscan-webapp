@@ -6,22 +6,24 @@ Single repository for stage-grade hyperscanning plus companion domains (percepti
 
 | Area | Path | Role |
 |------|------|------|
-| CLI application | `apps/cli/` | Main BLE acquisition + LSL/OSC pipeline |
+| CLI application | `apps/cli/` | Windows BLE acquisition + validation tools (optional lab path) |
 | CLI core | `apps/cli/src/core/` | Production modules (NEVER import from tools/) |
 | CLI tools | `apps/cli/src/tools/` | Standalone scripts, diagnostics, development helpers |
 | CLI legacy | `apps/cli/src/legacy/` | Deprecated scripts (DO NOT import in new code) |
 | Dashboard | `apps/dashboard/` | React web dashboard |
 | Gateway | `apps/gateway/` | Gateway service |
+| DSP engine | `apps/dsp-engine/` | Python: multi-inlet LSL → bandpower / sync → OSC to Gateway |
 | Visualizer | `apps/visualizer/` | Real-time WebGL visualizer |
 | ESP32 firmware | `apps/esp32-firmware/` | ESP-IDF v5.5 project for the ESP32-C5 BLE central |
 | ESP32 bridge | `apps/esp32-bridge/` | Node.js bridge from ESP32 serial to LSL/Gateway |
 | ESP32 bridge helpers | `apps/esp32-bridge/scripts/` | Python helpers (`serial-relay.py`, `debug/`) |
 | Shared BLE library | `packages/neiry-ble-core/` | Cross-domain BLE protocol library |
-| Shared contracts | `libs/contracts/` | Cross-domain messages and API shapes (schemas TBD) |
-| Domain code | `libs/domains/<name>/` | Adapters and domain logic; no imports from sibling domains |
-| Neiry SDK glue | `libs/domains/neiry/sdk-adapters/` | Vendor SDK wrappers |
-| Ingress | `services/gateway/` | Device session ingress, reconnection, delivery |
-| Coordination | `services/orchestration/` | Session policy and routing between domains (placeholder) |
+| Audit workspace | `audit/` | Static checks invoked by `scripts/audit.ps1` |
+| Shared contracts | `libs/contracts/` | *(planned — not present in repo)* cross-domain message schemas |
+| Domain code | `libs/domains/<name>/` | *(planned — not present in repo)* domain adapters |
+| Neiry SDK glue | `libs/domains/neiry/sdk-adapters/` | *(planned — not present in repo)* vendor SDK wrappers |
+| Ingress | `services/gateway/` | *(planned — not present in repo)* separate service layout |
+| Coordination | `services/orchestration/` | *(planned — not present in repo)* orchestration placeholder |
 | UIs | `apps/` | Operator and stage apps |
 | Docs by domain | `docs/` | Documentation (ONLY here) |
 | Architecture | `docs/architecture/` | System design, audit reports |
@@ -29,8 +31,8 @@ Single repository for stage-grade hyperscanning plus companion domains (percepti
 | Research | `docs/research/` | Investigation notes (current); `archive/` for superseded handoffs |
 | Operations | `docs/ops/` | Runbooks and procedures |
 | Devices | `docs/devices/` | Hardware / firmware device profiles |
-| AI / RAG | `docs/ai/` | Runbooks and retrieval config (when introduced) |
-| Venues | `docs/venues/` | Site-specific operational notes (when introduced) |
+| AI / RAG | `docs/ai/` | *(planned — not present in repo)* |
+| Venues | `docs/venues/` | *(planned — not present in repo)* |
 | Automation | `scripts/` | PowerShell, Python automation scripts |
 | Runtime data | `var/` | EEG sessions, logs, captures, temp files (gitignored) |
 

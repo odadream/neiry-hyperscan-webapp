@@ -1,5 +1,7 @@
 # ESP32-SDK-CLI Three-Way Baseline Validation
 
+> **Historical baseline:** branch/commit fixed at measurement time. For current measurements and open issues see [`esp32-multi-device-pipeline.md`](esp32-multi-device-pipeline.md).
+
 **Date:** 2026-04-29  
 **Branch:** `feat/esp32-bridge-live-stream`  
 **Baseline Tag:** `v0.6.0`  

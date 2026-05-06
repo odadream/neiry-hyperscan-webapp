@@ -113,7 +113,7 @@ The gate asserts both:
 | `mode` flips to `degraded` under no-load | Cold start: FrameClock window not yet full, `actualFps` low until ~`window / target` seconds elapse. | Re-check after warmup. The G-C gate uses a 12 s pre-roll for this reason. |
 | `ws.maxBufferedBytes` keeps growing | A WS client is not reading the socket promptly. | Identify slow client (TouchDesigner with a blocking script, etc.). The 4 MiB cap from G-A.5 will eventually pause enqueue and start dropping P2 / coalescing P1. |
 | `qos.p0Dropped > 0` | A client's outbound buffer is at the hard cap **and** we're trying to enqueue P0 control messages. | Disconnect the offending client; investigate why `bufferedAmount` saturates. P0 should never drop in healthy operation. |
-| `espNodes` empty even though bridges are running | Fleet control HTTP not on `127.0.0.1:18780` (or single-bridge fallback `:18777`) — see `apps/gateway/src/system-monitor.ts`. | Make sure the orchestrator is running and the URL matches. |
+| `espNodes` empty even though bridges are running | Fleet control HTTP not on **`127.0.0.1:18888`** (default in `apps/gateway/src/system-monitor.ts`; fallback `18889..` if URL ACL collides) or single-bridge control on `:18777` — see `SystemMonitor`. | Make sure the orchestrator is running and `GATEWAY_FLEET_CONTROL_URL` matches the actual fleet port. |
 | Gateway log: `[HealthReporter] log close error: ...` | Process killed before reporter finished closing the file. | Harmless; the file is still complete (each line is `appendFile`'d before `close`). |
 
 ## What is NOT here (yet)

@@ -4,7 +4,7 @@
     Lab automation: BLE advertisement preflight, COM→E* resolve, headset MAC partition, then start-services.
 
 .DESCRIPTION
-    Replaces the long manual checklist in docs/ops/system-cold-start-shutdown.md for the common
+    Implements docs/ops/lab-pipeline-runbook.md (Preflight + start-services) for the common
     case: all ESP32 edges registered, headsets 4–7 in devices.ts, Windows host with BLE + USB.
 
     Steps:

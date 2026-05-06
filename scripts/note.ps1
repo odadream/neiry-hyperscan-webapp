@@ -28,7 +28,7 @@ Usage:
     pwsh -NoProfile -File .\scripts\note.ps1 -Step A5 -Text "..." [-Tags csv] [-Severity info|warn|error] [-Run <runId>] [-NoAutoCycle]
 
 Steps:
-    A1..A8    Cold-start steps (see docs/ops/system-cold-start-shutdown.md)
+    A1..A8    Cold-start steps (see docs/ops/lab-pipeline-runbook.md)
     B1..B10   Shutdown steps
     misc      Free-form note not tied to a step
     free      Same as misc

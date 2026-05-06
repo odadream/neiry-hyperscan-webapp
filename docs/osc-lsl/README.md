@@ -1,5 +1,7 @@
 # OSC & LSL Documentation
 
+> **Legacy CLI-only пайплайн.** Ниже — схемы и команды для `apps/cli/src/legacy/lsl-bandpower-osc.py`, `lsl-intersync-osc.py`, `apps/visualizer/src/osc-bridge.py` и WebSocket **`:8080`** на визуализаторе. В **текущем** лабораторном стенде ingress: ESP32 → `esp32-bridge` → LSL → `apps/dsp-engine` → Gateway **WebSocket `:8081`**. См. [`../ops/lab-pipeline-runbook.md`](../ops/lab-pipeline-runbook.md), [`../protocols/gateway-websocket-api.md`](../protocols/gateway-websocket-api.md), [`../architecture/planned-architecture-master.md`](../architecture/planned-architecture-master.md).
+
 > Полная документация по потоковой передаче данных в проекте Neiry Hyperscan WebApp.
 > Covers OSC output, LSL streaming, data flow, integration with TouchDesigner and other software.
 > **Version:** 2026-04-25 (post-restructure)

@@ -98,7 +98,7 @@ unconditionally launches `node tsx … src/core/index.ts --auto …` ([command-e
 which conflicts with the ESP fleet (forbidden by
 [`docs/ops/refactor-esp32-primary-pipeline.md`](../ops/refactor-esp32-primary-pipeline.md)).
 Operators press Scan reflexively per
-[`docs/ops/system-cold-start-shutdown.md`](../ops/system-cold-start-shutdown.md).
+[`docs/ops/lab-pipeline-runbook.md`](../ops/lab-pipeline-runbook.md) (ранее `system-cold-start-shutdown.md`).
 
 ## 3. Root causes
 

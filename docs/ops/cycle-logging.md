@@ -2,7 +2,7 @@
 
 Единый **`runId`** (`cycle-<UTC-ISO>`) связывает события дашборда, Gateway, мостов ESP32 и заметки оператора за один «сеанс» от запуска лаунчера до `stop-services.ps1`.
 
-Полная схема файлов и отчёта: см. раздел **«Файловая раскладка»** ниже. Операторский runbook по шагам A/B: [`system-cold-start-shutdown.md`](system-cold-start-shutdown.md).
+Полная схема файлов и отчёта: см. раздел **«Файловая раскладка»** ниже. Операторский runbook по шагам A/B: [`lab-pipeline-runbook.md`](lab-pipeline-runbook.md) (раньше — `system-cold-start-shutdown.md`).
 
 ## Когда создаётся цикл
 

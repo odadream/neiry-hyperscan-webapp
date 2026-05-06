@@ -1,8 +1,10 @@
 # Аудит Архитектуры Neiry Hyperscan Pipeline
 
+> **Исторический снимок аудита** 2026-04-24 (`restructure/monorepo` @ `523f3f6`). Не использовать как руководство по **текущей** системе. Актуально: [`planned-architecture-master.md`](planned-architecture-master.md), [`../ops/lab-pipeline-runbook.md`](../ops/lab-pipeline-runbook.md).
+
 **Дата аудита:** 2026-04-24 (Обновлено 2026-04-25)
 **Версия:** restructure/monorepo @ 523f3f6
-**Статус:** Активный — исправления в процессе
+**Статус:** зафиксированный снимок (архив текста ниже без правок содержания)
 
 ---
 

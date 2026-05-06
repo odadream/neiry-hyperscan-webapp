@@ -225,6 +225,7 @@ flowchart LR
 
 | Тема | Документ |
 |------|----------|
+| Лабораторный запуск / остановка пайплайна (единый runbook) | [../ops/lab-pipeline-runbook.md](../ops/lab-pipeline-runbook.md) |
 | Сценический SLO, принципы зала | [spectacle-target-architecture.md](spectacle-target-architecture.md) |
 | Масштаб 12, G0–G3, fleet | [esp32-roadmap-12-devices.md](esp32-roadmap-12-devices.md) |
 | Кадр, QoS, фазы Gateway | [gateway-v2-tech-design.md](gateway-v2-tech-design.md) |
