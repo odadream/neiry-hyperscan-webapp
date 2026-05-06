@@ -777,6 +777,7 @@ async function main() {
             case 'connect_all': {
               const discovered = manager.getDevices();
               if (discovered.length === 0) {
+                ok = true;
                 msgOut = 'No devices discovered. Run scan first.';
                 break;
               }

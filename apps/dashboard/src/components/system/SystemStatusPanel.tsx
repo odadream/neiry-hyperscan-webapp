@@ -14,6 +14,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import { AudioInputMeters } from '@/components/system/AudioInputMeters';
 import { useSystemStore } from '@/stores/systemStore';
 import { useHealthStore } from '@/stores/healthStore';
 import { useDeviceStore } from '@/stores/deviceStore';
@@ -224,6 +225,11 @@ export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
       </Section>
 
       <Section title="ESP Fleet" icon={<Cable className="w-3 h-3" />}>
+        <p className="text-[9px] text-slate-500 mb-1.5 leading-snug">
+          Health columns: <span className="font-mono text-slate-600">ok</span>/<span className="font-mono text-slate-600">down</span> = bridge{' '}
+          <span className="font-mono">healthy</span> in <span className="font-mono">gateway.health.v1</span>; time = silence since last ingress (
+          <span className="font-mono">silenceMs</span>).
+        </p>
         <div className="flex flex-wrap gap-1 mb-1.5">
           <Button
             size="sm"
@@ -365,6 +371,10 @@ export function SystemStatusPanel({ connected, dispatchCommand }: Props) {
             </Row>
           </div>
         )}
+      </Section>
+
+      <Section title="Audio Inputs" icon={<Activity className="w-3 h-3" />}>
+        <AudioInputMeters />
       </Section>
 
       <Section title="Gateway Health" icon={<HeartPulse className="w-3 h-3" />}>

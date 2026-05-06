@@ -120,7 +120,14 @@ export class CommandExecutor {
         if (this.cliProc && !this.cliProc.killed) {
           return this.sendCLIBroadcast('start_all');
         }
-        return this.startCLI();
+        if (gatewayScanUsesCli()) {
+          return this.startCLI();
+        }
+        return {
+          success: false,
+          message:
+            'start_all: no ESP devices to start (fleet ingress empty). Start ESP fleet + bridges first, merge targetMacs into esp32-modules.json, connect headsets. CLI not auto-started (ESP-primary). Use launcher -WithCli only for Windows BLE.',
+        };
       }
       case 'stop_all': {
         if (!gatewayBleOrchestrationDisabled()) {
@@ -149,6 +156,13 @@ export class CommandExecutor {
           const espFirst = await this.tryEspIngressLifecycleAction(op);
           if (espFirst !== null) {
             return espFirst;
+          }
+          const profileRelay =
+            op === 'connect'
+              ? await this.tryFleetProfileLifecycleRelay('connect')
+              : await this.tryFleetProfileLifecycleRelay('disconnect');
+          if (profileRelay !== null) {
+            return profileRelay;
           }
         }
         // Forwarded to CLI IPC as broadcast actions; CLI fans out per-device.
@@ -511,10 +525,12 @@ export class CommandExecutor {
         return;
       }
       const id = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const timeoutMs =
+        action === 'connect_all' || action === 'disconnect_all' ? 120_000 : 15_000;
       const timeout = setTimeout(() => {
         this.pendingCommands.delete(id);
         resolve({ success: false, message: `Command timeout (${action})` });
-      }, 15000);
+      }, timeoutMs);
       this.pendingCommands.set(id, { resolve, timeout });
       this.cliProc.send({ id, action });
     });
@@ -588,7 +604,7 @@ export class CommandExecutor {
   /**
    * ESP-aware lifecycle relay for `connect_all` / `disconnect_all`. The
    * Windows CLI IPC handler ignores ESP-bound MACs, so without this helper
-   * the dashboard buttons hit the 15 s CLI timeout while the ESP fleet
+   * the dashboard buttons could hit the CLI IPC timeout while the ESP fleet
    * actually owns the BLE link (see docs/research/cycle-audit-2026-05-04.md
    * RC3).
    *
@@ -654,6 +670,129 @@ export class CommandExecutor {
       } catch (e) {
         allOk = false;
         parts.push(`${row.deviceId}: ${e instanceof Error ? e.message : String(e)}`);
+      }
+      await new Promise<void>((r) => setTimeout(r, 200));
+    }
+
+    return { success: allOk, message: parts.join('; ') };
+  }
+
+  private readEsp32ModulesProfileRows(): { id: string; targetMacs?: string }[] {
+    const path = join(REPO_ROOT, 'var', 'temp', 'esp32-modules.json');
+    if (!existsSync(path)) {
+      return [];
+    }
+    try {
+      const raw: unknown = JSON.parse(readFileSync(path, 'utf-8'));
+      if (!Array.isArray(raw)) {
+        return [];
+      }
+      const out: { id: string; targetMacs?: string }[] = [];
+      for (const item of raw) {
+        if (!item || typeof item !== 'object') continue;
+        const o = item as Record<string, unknown>;
+        if (typeof o.id !== 'string') continue;
+        out.push({
+          id: o.id.trim(),
+          targetMacs: typeof o.targetMacs === 'string' ? o.targetMacs : undefined,
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  private parseEsp32TargetMacList(csv: string | undefined): string[] {
+    if (!csv) return [];
+    const re = /^[0-9a-f]{2}(:[0-9a-f]{2}){5}$/i;
+    return csv
+      .split(',')
+      .map((m) => m.trim().toLowerCase())
+      .filter((m) => re.test(m));
+  }
+
+  /**
+   * Snapshot-only lifecycle relay misses cold dashboard clicks (no `esp32` rows
+   * in Unifier yet) and lab stacks without merged bridge events. Uses the same
+   * `targetMacs` list as the orchestrator profile.
+   *
+   * @returns `null` if the profile lists no MACs or fleet `/health` is
+   * unreachable (caller falls back to CLI, e.g. `-NoEsp` audit stack).
+   */
+  private async tryFleetProfileLifecycleRelay(
+    op: 'connect' | 'disconnect',
+  ): Promise<CommandResult | null> {
+    const rows = this.readEsp32ModulesProfileRows();
+    const jobs: { moduleId: string; mac: string }[] = [];
+    for (const r of rows) {
+      const moduleId = r.id.trim().toLowerCase();
+      if (!moduleId) continue;
+      for (const mac of this.parseEsp32TargetMacList(r.targetMacs)) {
+        jobs.push({ moduleId, mac });
+      }
+    }
+    if (jobs.length === 0) {
+      if (rows.length > 0) {
+        const anyMac = rows.some((r) => this.parseEsp32TargetMacList(r.targetMacs).length > 0);
+        if (!anyMac) {
+          return {
+            success: false,
+            message:
+              `ESP ${op}_all: var/temp/esp32-modules.json has modules but no targetMacs. Run merge-esp32-target-partition.ps1 or lab-cold-start with partition (see docs/devices/esp32-lab-headset-partition.json).`,
+          };
+        }
+      }
+      return null;
+    }
+
+    let ports: Map<string, number>;
+    try {
+      ports = await this.fetchFleetModuleControlPorts();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      return {
+        success: false,
+        message: `ESP ${op}_all: fleet /health unreachable (${msg}). Start the ESP orchestrator (System Status fleet.start or start-services), then retry.`,
+      };
+    }
+
+    const cmdType = op === 'connect' ? 'device.connect' : 'device.disconnect';
+    const parts: string[] = [];
+    let allOk = true;
+    for (const { moduleId, mac } of jobs) {
+      const port = ports.get(moduleId);
+      if (port === undefined) {
+        allOk = false;
+        parts.push(`${mac}: no bridge control port for module ${moduleId}`);
+        continue;
+      }
+      try {
+        const id = `gw-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+        const body: Record<string, unknown> =
+          op === 'disconnect'
+            ? {
+                id,
+                type: cmdType,
+                deviceMac: mac,
+                payload: { autoReconnect: false },
+              }
+            : { id, type: cmdType, deviceMac: mac };
+        const resp = await fetch(`http://127.0.0.1:${port}/command`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: AbortSignal.timeout(12_000),
+        });
+        if (!resp.ok) {
+          allOk = false;
+          parts.push(`${mac}: HTTP ${resp.status}`);
+        } else {
+          parts.push(`${mac}: ${cmdType} ok`);
+        }
+      } catch (e) {
+        allOk = false;
+        parts.push(`${mac}: ${e instanceof Error ? e.message : String(e)}`);
       }
       await new Promise<void>((r) => setTimeout(r, 200));
     }
@@ -730,6 +869,23 @@ export class CommandExecutor {
     params?: Record<string, unknown>,
   ): Promise<CommandResult> {
     if (action === 'fleet.start') {
+      const base = this.fleetHttpBase();
+      try {
+        const probe = await fetch(`${base}/health`, { signal: AbortSignal.timeout(2500) });
+        if (probe.ok) {
+          const data = (await probe.json()) as { modules?: unknown[] };
+          const n = Array.isArray(data.modules) ? data.modules.length : 0;
+          if (n > 0) {
+            return {
+              success: true,
+              message: `Fleet already running (${n} module(s) at ${base}/health). Launcher likely started ESP Fleet — no second orchestrator spawned.`,
+            };
+          }
+        }
+      } catch {
+        /* proceed — fleet control not reachable */
+      }
+
       const profile = join(REPO_ROOT, 'var', 'temp', 'esp32-modules.json');
       const resolveScript = join(REPO_ROOT, 'scripts', 'resolve-esp32-modules.ps1');
       const orch = join(REPO_ROOT, 'scripts', 'esp32-multi-bridge-orchestrator.ps1');
@@ -765,7 +921,7 @@ export class CommandExecutor {
       child.unref();
       return {
         success: true,
-        message: `ESP fleet orchestrator started (pid=${child.pid ?? '?'}). Fleet: ${this.fleetHttpBase()}`,
+        message: `ESP fleet orchestrator started (pid=${child.pid ?? '?'}). Fleet: ${base}`,
       };
     }
 

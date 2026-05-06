@@ -10,6 +10,14 @@ export interface PendingCommand {
 
 const ACK_TIMEOUT_MS = 15000;
 
+/** Windows BLE fan-out can exceed 15s; keep slightly above Gateway CLI IPC cap. */
+function ackTimeoutMs(scope: string, action: string): number {
+  if (scope === 'global' && (action === 'connect_all' || action === 'disconnect_all')) {
+    return 125_000;
+  }
+  return ACK_TIMEOUT_MS;
+}
+
 export interface CommandLifecycleHooks {
   onTimeout?: (pending: PendingCommand) => void;
 }
@@ -41,6 +49,7 @@ export const useCommandStore = create<CommandStoreState>((set, get) => ({
 
   markPending: ({ id, scope, action, deviceId }) => {
     const pending: PendingCommand = { id, scope, action, deviceId, sentAt: Date.now() };
+    const timeoutMs = ackTimeoutMs(scope, action);
     const t = setTimeout(() => {
       const cur = get();
       if (!cur.pendingById[id]) return;
@@ -52,7 +61,7 @@ export const useCommandStore = create<CommandStoreState>((set, get) => ({
       set({
         pendingById: restPending,
         timeouts: restTimeouts,
-        lastError: `Timeout (${ACK_TIMEOUT_MS / 1000}s): ${scope}.${action}`,
+        lastError: `Timeout (${timeoutMs / 1000}s): ${scope}.${action}`,
       });
       try {
         cur.lifecycleHooks.onTimeout?.(timedOut);
@@ -62,7 +71,7 @@ export const useCommandStore = create<CommandStoreState>((set, get) => ({
       window.setTimeout(() => {
         get().clearTransientError();
       }, 5000);
-    }, ACK_TIMEOUT_MS);
+    }, timeoutMs);
     set((s) => ({
       pendingById: { ...s.pendingById, [id]: pending },
       timeouts: { ...s.timeouts, [id]: t },
