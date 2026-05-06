@@ -105,8 +105,14 @@ calculate_and_set_led_state() every 50 ms:
 
 LED changes are accompanied by structured JSONL events on the serial link:
 
-- `diag.state` — state transitions (`waiting`, `scanning`, `found`,
-  `connecting`, `connected`, `streaming`, `error`, `recovering`).
+- `diag.led.sys` — emitted **once per change** of the visible LED v2.0 base state
+  (`idle`, `scanning`, `found`, `connected-1`…`connected-3`, `streaming-1`…`streaming-3`,
+  `mixed-scan-1`, `mixed-scan-2`, `mixed-conn-1`, `error`, `recovering`). Payload
+  includes `connected`, `streaming`, and `scanning` counts/flags so hosts can match
+  the table above without guessing from the legacy phase model.
+- `diag.state` — legacy phase transitions from host/GAP flow (`waiting`, `scanning`,
+  `found`, `connecting`, `connected`, `streaming`, `error`, `recovering`); does **not**
+  distinguish e.g. `streaming-1` vs `streaming-2` vs rainbow `streaming-3`.
 - `diag.alert` — failures and timeouts (e.g.
   `MTU_EXCHANGE_FAILED`, `STARTUP_SEQUENCE_FAILED`, `STREAM_SILENCE`).
 - `diag.recovery` — automatic recovery actions (e.g.

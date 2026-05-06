@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Lab default: headsets 4+5 → E1, 6 → E2, 7 → E3",
+  "byEdgeLabel": {
+    "E1": ["c0:33:3e:e4:e5:1c", "c1:b9:9b:4e:88:70"],
+    "E2": ["d3:78:f1:2d:93:bd"],
+    "E3": ["d3:a1:df:fd:ec:98"]
+  },
+  "_expect": {
+    "E2": { "minConnected": 1 },
+    "E3": { "minConnected": 1 }
+  }
+}

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "description": "Three headsets on E3, one on E1, E2 standby",
+  "byEdgeLabel": {
+    "E1": ["d3:78:f1:2d:93:bd"],
+    "E2": [],
+    "E3": ["c0:33:3e:e4:e5:1c", "c1:b9:9b:4e:88:70", "d3:a1:df:fd:ec:98"]
+  },
+  "_expect": {
+    "E2": { "maxConnected": 0 },
+    "E3": { "maxConnected": 3 },
+    "E1": { "minConnected": 1 }
+  }
+}

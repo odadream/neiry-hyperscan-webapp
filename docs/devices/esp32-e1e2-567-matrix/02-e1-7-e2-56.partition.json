@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "description": "E1: 7, E2: 5+6",
+  "byEdgeLabel": {
+    "E1": ["d3:a1:df:fd:ec:98"],
+    "E2": ["c1:b9:9b:4e:88:70", "d3:78:f1:2d:93:bd"]
+  },
+  "_expect": {
+    "E1": { "minConnected": 1, "minPackets": 150 },
+    "E2": { "minConnected": 2, "minPackets": 500 }
+  }
+}

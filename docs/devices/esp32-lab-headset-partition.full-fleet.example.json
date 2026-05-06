@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "description": "Example: all headsets from packages/neiry-ble-core/src/devices.ts (labels 1–7) split across E1/E2/E3 for max fleet load (3+3+1). When labels 8–9 appear in the registry, add their MACs to E3 (or rebalance to 3+3+3). Copy to a lab-specific path and pass -PartitionPath to lab-cold-start-automation.ps1.",
+  "byEdgeLabel": {
+    "E1": ["c3:d3:02:0e:6a:a8", "fc:e3:27:df:34:61", "c1:ce:e2:e5:3b:a8"],
+    "E2": ["c0:33:3e:e4:e5:1c", "c1:b9:9b:4e:88:70", "d3:78:f1:2d:93:bd"],
+    "E3": ["d3:a1:df:fd:ec:98"]
+  }
+}

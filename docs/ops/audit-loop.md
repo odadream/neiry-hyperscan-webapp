@@ -50,6 +50,7 @@ then adjust the rule with a regression fixture under audit/test/fixtures/.
 
 ## Notes
 
+- **PowerShell** — аудит запускает `powershellLint` (PSScriptAnalyzer через `scripts/ps-lint.ps1`). Нужен модуль на машине: см. [`docs/ops/powershell-lint.md`](powershell-lint.md).
 - **D1 bundle-rate** (`smoke_d1_bundle_rate.py`) is intentionally **not** run inside the integrated live audit because it needs an exclusive UDP bind on the same port Gateway uses for OSC. Use `scripts/d0-dsp-engine-gate.ps1` for that measurement.
 - **ESP32 E0/E1 gates** only run with `-Hardware` and require the lab edge stack.
 - Live mode starts **mock LSL → DSP → Gateway → Vite preview**, runs **WS command probes** and **embedded Gateway smokes**, then tears everything down and frees ports **8081 / 8082 / 5173**.

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "description": "Alternate 2+1+1: 4+6 on E1, 5 on E2, 7 on E3",
+  "byEdgeLabel": {
+    "E1": ["c0:33:3e:e4:e5:1c", "d3:78:f1:2d:93:bd"],
+    "E2": ["c1:b9:9b:4e:88:70"],
+    "E3": ["d3:a1:df:fd:ec:98"]
+  },
+  "_expect": {
+    "E2": { "minConnected": 1 },
+    "E3": { "minConnected": 1 }
+  }
+}

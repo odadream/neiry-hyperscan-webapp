@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "description": "E1 heavy: 5+6+7, E2 standby",
+  "byEdgeLabel": {
+    "E1": ["c1:b9:9b:4e:88:70", "d3:78:f1:2d:93:bd", "d3:a1:df:fd:ec:98"],
+    "E2": []
+  },
+  "_expect": {
+    "E1": { "minConnected": 3, "minPackets": 700 },
+    "E2": { "maxConnected": 0 }
+  }
+}

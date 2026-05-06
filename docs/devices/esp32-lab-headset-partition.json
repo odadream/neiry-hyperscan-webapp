@@ -1,9 +1,21 @@
 {
-  "version": 1,
-  "description": "Maps fleet edge labels (E1/E2/E3) to headset BLE MACs for ESP32_TARGET_MACS. Prevents three bridges from racing the same advertisements. MACs match packages/neiry-ble-core/src/devices.ts labels 4–7.",
+  "version": 2,
+  "description": "Nine-head fleet (lab labels/color 4-12): three MACs per edge (E1/E2/E3). Matches DEVICE_REGISTRY entries for the production lab matrix. Merge into var/temp/esp32-modules.json via scripts/merge-esp32-target-partition.ps1 after resolve-esp32-modules.",
   "byEdgeLabel": {
-    "E1": ["c0:33:3e:e4:e5:1c", "c1:b9:9b:4e:88:70"],
-    "E2": ["d3:78:f1:2d:93:bd"],
-    "E3": ["d3:a1:df:fd:ec:98"]
+    "E1": [
+      "c0:33:3e:e4:e5:1c",
+      "c1:b9:9b:4e:88:70",
+      "d3:78:f1:2d:93:bd"
+    ],
+    "E2": [
+      "d3:a1:df:fd:ec:98",
+      "c6:82:ae:cb:63:26",
+      "f9:fc:e1:2b:b6:98"
+    ],
+    "E3": [
+      "da:c1:43:e4:5d:b0",
+      "f1:61:ad:fa:f8:a5",
+      "ce:ab:93:4c:8a:c7"
+    ]
   }
 }
