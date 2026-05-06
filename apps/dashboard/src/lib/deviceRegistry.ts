@@ -27,11 +27,11 @@ export const DEVICE_REGISTRY: readonly DeviceRegistryEntry[] = [
   { slot: 4, label: '5', serial: '822222', mac: 'c1:b9:9b:4e:88:70' },
   { slot: 5, label: '6', serial: '822273', mac: 'd3:78:f1:2d:93:bd' },
   { slot: 6, label: '7', serial: '822096', mac: 'd3:a1:df:fd:ec:98' },
-  { slot: 7, label: '8', serial: 'tbd', mac: '00:00:00:00:00:08' },
-  { slot: 8, label: '9', serial: 'tbd', mac: '00:00:00:00:00:09' },
-  { slot: 9, label: '10', serial: 'tbd', mac: '00:00:00:00:00:0a' },
-  { slot: 10, label: '11', serial: 'tbd', mac: '00:00:00:00:00:0b' },
-  { slot: 11, label: '12', serial: 'tbd', mac: '00:00:00:00:00:0c' },
+  { slot: 7, label: '8', serial: '821477', mac: 'c6:82:ae:cb:63:26' },
+  { slot: 8, label: '9', serial: '821648', mac: 'f9:fc:e1:2b:b6:98' },
+  { slot: 9, label: '10', serial: '820965', mac: 'da:c1:43:e4:5d:b0' },
+  { slot: 10, label: '11', serial: '820907', mac: 'f1:61:ad:fa:f8:a5' },
+  { slot: 11, label: '12', serial: '821071', mac: 'ce:ab:93:4c:8a:c7' },
 ] as const;
 
 /** True for slots reserved for future hardware (no real headband bound yet). */

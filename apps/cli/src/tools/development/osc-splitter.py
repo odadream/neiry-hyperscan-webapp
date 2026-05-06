@@ -83,6 +83,17 @@ class OSCSplitter:
         """Bind the listening socket and enter the receive loop."""
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        # Windows quirk: sending UDP to an unreachable destination may trigger
+        # WSAECONNRESET (WinError 10054) on subsequent recvfrom() calls.
+        # When the splitter forwards to a port that is not currently bound, this
+        # would crash the loop. Disable the behaviour (best-effort).
+        if sys.platform.startswith("win"):
+            try:
+                # https://learn.microsoft.com/windows/win32/winsock/winsock-ioctls
+                SIO_UDP_CONNRESET = 0x9800000C
+                self.sock.ioctl(SIO_UDP_CONNRESET, False)
+            except Exception:
+                pass
         self.sock.bind((self.listen_host, self.listen_port))
 
         print("=" * 55)
@@ -97,7 +108,13 @@ class OSCSplitter:
 
         try:
             while True:
-                data, addr = self.sock.recvfrom(65535)
+                try:
+                    data, addr = self.sock.recvfrom(65535)
+                except ConnectionResetError:
+                    # Windows can raise WSAECONNRESET (WinError 10054) on UDP recvfrom()
+                    # when an ICMP port unreachable is received (e.g., one forward target
+                    # is not bound). Treat it as a dropped packet and continue.
+                    continue
                 self._on_packet(data, addr)
         except KeyboardInterrupt:
             print("\n[STOP] Interrupted by user.")

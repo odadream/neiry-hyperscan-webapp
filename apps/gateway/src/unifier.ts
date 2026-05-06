@@ -443,7 +443,7 @@ export class Unifier {
     const batteryMatch = addr.match(/^\/neiry\/status\/([^/]+)\/battery$/);
     if (batteryMatch && typeof args[0] === 'number') {
       const shortId = batteryMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       this.updateDevice(deviceId, { battery: args[0] });
       if (!this.frameMode) {
         this.wss.broadcast({ type: 'device.battery', deviceId, level: args[0] });
@@ -456,7 +456,7 @@ export class Unifier {
     const connMatch = addr.match(/^\/neiry\/status\/([^/]+)\/connected$/);
     if (connMatch && typeof args[0] === 'number') {
       const shortId = connMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       const state = args[0] > 0.5 ? 'connected' : 'disconnected';
       this.updateDevice(deviceId, { connectionState: state }, { source: 'osc' });
       if (!this.frameMode) {
@@ -468,7 +468,7 @@ export class Unifier {
     const streamMatch = addr.match(/^\/neiry\/status\/([^/]+)\/streaming$/);
     if (streamMatch && typeof args[0] === 'number') {
       const shortId = streamMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       const streaming = args[0] > 0.5;
       this.updateDevice(
         deviceId,
@@ -486,7 +486,7 @@ export class Unifier {
     if (packetsMatch && typeof args[0] === 'number') {
 
       const shortId = packetsMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       this.updateDeviceStats(deviceId, 'packetsReceived', args[0]);
       return;
     }
@@ -495,7 +495,7 @@ export class Unifier {
     if (lossMatch && typeof args[0] === 'number') {
 
       const shortId = lossMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       this.updateDeviceStats(deviceId, 'packetLossPercent', args[0]);
       return;
     }
@@ -504,7 +504,7 @@ export class Unifier {
     if (rateMatch && typeof args[0] === 'number') {
 
       const shortId = rateMatch[1];
-      const deviceId = this.resolveShortId(shortId);
+      const deviceId = this.resolveOscDeviceId(shortId);
       this.updateDeviceStats(deviceId, 'effectiveSampleRate', args[0]);
       return;
     }
@@ -514,7 +514,7 @@ export class Unifier {
     if (bpMatch && typeof args[0] === 'number') {
       const shortId = bpMatch[1];
       const band = bpMatch[2] as 'theta' | 'alpha' | 'beta' | 'gamma';
-      const deviceId = shortId === 'all' ? 'all' : this.resolveShortId(shortId);
+      const deviceId = shortId === 'all' ? 'all' : this.resolveOscDeviceId(shortId);
       this.updateBandpower(deviceId, band, args[0]);
       return;
     }

@@ -37,28 +37,28 @@
     },
     {
       "label": "8",
-      "serial": "tbd",
-      "mac": "00:00:00:00:00:08"
+      "serial": "821477",
+      "mac": "c6:82:ae:cb:63:26"
     },
     {
       "label": "9",
-      "serial": "tbd",
-      "mac": "00:00:00:00:00:09"
+      "serial": "821648",
+      "mac": "f9:fc:e1:2b:b6:98"
     },
     {
       "label": "10",
-      "serial": "tbd",
-      "mac": "00:00:00:00:00:0a"
+      "serial": "820965",
+      "mac": "da:c1:43:e4:5d:b0"
     },
     {
       "label": "11",
-      "serial": "tbd",
-      "mac": "00:00:00:00:00:0b"
+      "serial": "820907",
+      "mac": "f1:61:ad:fa:f8:a5"
     },
     {
       "label": "12",
-      "serial": "tbd",
-      "mac": "00:00:00:00:00:0c"
+      "serial": "821071",
+      "mac": "ce:ab:93:4c:8a:c7"
     }
   ],
   "filters": {

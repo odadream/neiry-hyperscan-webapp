@@ -48,7 +48,8 @@ unless you pass -WithCli (debug / SDK parity).
                     After profile is ready, merge docs/devices/esp32-lab-headset-partition.json
                     into targetMacs (fleet lab: avoids multi-bridge connect storms).
   -MaxDevices N     CLI --max-devices when -WithCli (default 12)
-  -WithDsp          Start apps/dsp-engine (waits DspDelaySec for LSL from bridges)
+  -WithDsp          Start apps/dsp-engine (waits DspDelaySec for LSL from bridges).
+                    Also sets GATEWAY_OSC_PORT=7000 so Gateway matches dsp-engine config.
   -DspDelaySec N    Seconds before DSP start (default 8)
   -NoCycle          Skip the debug cycle wrapper (no NEIRY_RUN_ID, no cycle log dir)
   -CycleTag <name>  Free-form tag stored in run.json (e.g. "esp3-fleet-test")
@@ -158,7 +159,8 @@ if ($TouchDesigner) {
 
 $frameMode = if ($LegacyFrameMode) { "false" } else { "true" }
 $gatewayEnv = "set GATEWAY_V2_FRAME_MODE=$frameMode && set GATEWAY_FRAME_RATE_HZ=$FrameRateHz"
-if ($TouchDesigner) { $gatewayEnv += " && set GATEWAY_OSC_PORT=7000" }
+# DSP `config.json` uses osc.gateway_port 7000; align Gateway listener (default 7002 is legacy/TD path).
+if ($TouchDesigner -or $WithDsp) { $gatewayEnv += " && set GATEWAY_OSC_PORT=7000" }
 if ($WithCli) { $gatewayEnv += " && set GATEWAY_SCAN_USES_CLI=1" }
 
 # Cycle (debug) wrapper: single runId stamped onto every spawned process via env.
@@ -242,6 +244,7 @@ if (-not $NoCycle) {
                 GATEWAY_FRAME_RATE_HZ = $FrameRateHz
             }
             if ($WithCli) { $ge['GATEWAY_SCAN_USES_CLI'] = '1' }
+            if ($TouchDesigner -or $WithDsp) { $ge['GATEWAY_OSC_PORT'] = '7000' }
             $ge )
         repoRoot = $root
     }
@@ -351,7 +354,8 @@ if ($WithCli) {
 if ($WithDsp) {
     Write-Host "Waiting ${DspDelaySec}s before DSP (LSL from ESP bridges / CLI)..." -ForegroundColor DarkGray
     Start-Sleep -Seconds $DspDelaySec
-    Start-NeiryService -Name "DSP" -WorkingDir "$root\apps\dsp-engine" -Command "set DSP_CONFIG=config.json && python src/main.py"
+    # Longer LSL resolve window: fleet can finish registering outlets just after DspDelaySec.
+    Start-NeiryService -Name "DSP" -WorkingDir "$root\apps\dsp-engine" -Command "set DSP_CONFIG=config.json && set DSP_CONNECT_TIMEOUT=35 && python src/main.py"
 }
 
 Write-Host "`nLaunched. Stop: .\scripts\stop-services.ps1" -ForegroundColor Green
