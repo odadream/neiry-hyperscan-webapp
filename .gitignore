@@ -36,6 +36,7 @@ audit/test/fixtures/_selftest-out/
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json
+!.vscode/settings.json
 .idea
 .DS_Store
 *.suo
@@ -54,6 +55,10 @@ __pycache__/
 # Temp files
 *_err.txt
 *_out.txt
+
+# Tool / wizard backups (local only; never commit)
+*.bak-wizard-*
+**/esp32-edge-registry.json.bak-*
 
 # Local ESP-IDF installer config
 eim_config.toml

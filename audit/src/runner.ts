@@ -22,6 +22,7 @@ import type { CheckContext } from './context.js';
 import { runInvariants } from './checks/invariants.js';
 import { runTypecheck } from './checks/typecheck.js';
 import { runLint } from './checks/lint.js';
+import { runPowershellLint } from './checks/powershellLint.js';
 import { runBuild } from './checks/build.js';
 import { runContracts } from './checks/contracts.js';
 import { runPlanCompliance } from './checks/planCompliance.js';
@@ -50,6 +51,7 @@ const CHECKS: CheckDef[] = [
   { name: 'invariants', fn: runInvariants, modes: ['static', 'live', 'hardware'] },
   { name: 'typecheck', fn: runTypecheck, modes: ['static', 'live', 'hardware'] },
   { name: 'lint', fn: runLint, modes: ['static', 'live', 'hardware'] },
+  { name: 'powershellLint', fn: runPowershellLint, modes: ['static', 'live', 'hardware'] },
   { name: 'build', fn: runBuild, modes: ['static', 'live', 'hardware'] },
   { name: 'contracts', fn: runContracts, modes: ['static', 'live', 'hardware'] },
   { name: 'plan', fn: runPlanCompliance, modes: ['static', 'live', 'hardware'] },
@@ -175,6 +177,7 @@ function areaForModule(name: string): ModuleResult['area'] {
     case 'typecheck':
       return 'typecheck';
     case 'lint':
+    case 'powershellLint':
       return 'lint';
     case 'build':
       return 'build';
@@ -220,12 +223,12 @@ Usage:
   tsx audit/src/runner.ts [--static|--live|--hardware] [--module <name>]
 
 Modes:
-  --static    invariants + typecheck + lint + build + contracts + plan
+  --static    invariants + typecheck + lint + powershellLint + build + contracts + plan
   --live      (default) static + servicesUp + smokeSuite (no hardware)
   --hardware  live + e0/e1 lab gates (requires devices)
 
 Options:
-  --module <name>  Run only the named module
+  --module <name>  Run only the named module (e.g. powershellLint)
   -h, --help       This help
 `);
 }

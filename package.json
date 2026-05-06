@@ -23,7 +23,8 @@
     "esp:auto": "pwsh -File ./scripts/esp-auto.ps1",
     "build:gateway": "cd apps/gateway && npm run build",
     "test:esp-vs-sdk": "pwsh -File ./scripts/record-esp-vs-sdk.ps1",
-    "test": "echo 'Run tests in individual workspaces'"
+    "test": "echo 'Run tests in individual workspaces'",
+    "lint:ps": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/ps-lint.ps1"
   },
   "devDependencies": {
     "concurrently": "^9.2.1"

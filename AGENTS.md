@@ -157,6 +157,7 @@ neiry-hyperscan-webapp/
 ### Code Quality
 - **ESLint v9** with `typescript-eslint` recommended + type-aware rules
 - **Prettier** with 100 char line width, single quotes
+- **PowerShell:** [PSScriptAnalyzer](https://github.com/PowerShell/PSScriptAnalyzer) (`Install-Module PSScriptAnalyzer -Scope CurrentUser`), settings in repo root `PSScriptAnalyzerSettings.psd1`; run `npm run lint:ps` or see `docs/ops/powershell-lint.md` (also `audit` module `powershellLint`).
 - Run before commit:
   ```bash
   cd apps/cli
@@ -200,7 +201,7 @@ neiry-hyperscan-webapp/
 # Use -ResolveEsp if var/temp/esp32-modules.json is missing. Omit ESP with -NoEsp (headless/audit).
 .\scripts\start-services.ps1
 
-# Start with cleanup (kill stale node, free port 8081, remove lock)
+# Start with cleanup (stop prior Neiry stack: Neiry cmd + repo apps/*/node only; free 8081 if ours; lock)
 .\scripts\start-services.ps1 -KillStale
 
 # Add Windows BLE CLI (debug / parity with legacy pipeline) — not default
@@ -345,7 +346,7 @@ User asks to flash/update ESP
 ### Critical ESP32 Context
 - **Console:** USB Serial/JTAG (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y`). Bridge `serialPath` must match the USB CDC port (e.g. `COM5`).
 - **DTR/RTS requirement (Windows + ESP32 auto-reset):** `DTR=true` pulls GPIO0 LOW through the devkit's auto-reset circuit, causing the ESP32 to enter **download mode** (`waiting for download`) on reset. The bridge now asserts `port.set({ dtr: false, rts: false })` immediately after open. TX works correctly with DTR=false.
-- **Node.js `serialport` v13 incompatibility (Windows + ESP32-C5 USB Serial/JTAG):** `serialport` v13.0.0 successfully opens the port but receives **zero bytes**. Python `pyserial` reads the same port correctly. Production workaround: use the Python TCP relay (`apps/esp32-bridge/scripts/serial-relay.py`) and connect the bridge via `tcp:127.0.0.1:5555`.
+- **Node.js `serialport` v13 incompatibility (Windows + ESP32-C5 USB Serial/JTAG):** `serialport` v13.0.0 successfully opens the port but receives **zero bytes**. Python `pyserial` reads the same port correctly. Production workaround: use the Python TCP relay (`apps/esp32-bridge/scripts/serial-relay.py`) and connect the bridge via `tcp:127.0.0.1:<relayPort>` (single-board tutorials often use `5555`; `scripts/resolve-esp32-modules.ps1` defaults to **`5570+`** per module so fleets avoid TCP collisions with other desktop stacks on `5555-5559`).
 - **Baud rate:** Bridge opens at 921600. USB Serial/JTAG ignores baud, but external UART dongles must match.
 - **NVS & bonding:** Standard `idf.py flash` preserves NVS. `erase-flash` destroys it. If bonding is lost after flash, it's usually because the headband was bonded elsewhere, not because of the flash itself.
 - **Serial corruption:** If JSONL lines appear concatenated/broken (e.g. `{"type":"diag.state"...{"type":"diag.tick"...}}`), this is a firmware-level `vprintf`/`fflush` race under rapid `emit_serial_json()` calls. Fix requires firmware change + reflash.
