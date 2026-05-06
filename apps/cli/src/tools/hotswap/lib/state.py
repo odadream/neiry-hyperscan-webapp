@@ -14,18 +14,18 @@ from datetime import datetime
 from typing import Any, Dict, Optional
 
 DEVICE_REGISTRY = {
+    "C3:D3:02:0E:6A:A8": {
+        "serial": "820976", "name": "Headband", "color": "1", "paired_adapters": [],
+    },
     "FC:E3:27:DF:34:61": {
         "serial": "822058", "name": "Headband Pro", "color": "2", "paired_adapters": [],
-    },
-    "C0:33:3E:E4:E5:1C": {
-        "serial": "821654", "name": "Headband Pro", "color": "4", "paired_adapters": [],
     },
     "C1:CE:E2:E5:3B:A8": {
         "serial": "822204", "name": "Headband Pro", "color": "3",
         "paired_adapters": [], "profile_version": "1.0", "date_added": "2026-04-21",
     },
-    "C3:D3:02:0E:6A:A8": {
-        "serial": "820976", "name": "Headband", "color": "1", "paired_adapters": [],
+    "C0:33:3E:E4:E5:1C": {
+        "serial": "821654", "name": "Headband Pro", "color": "4", "paired_adapters": [],
     },
     "C1:B9:9B:4E:88:70": {
         "serial": "822222", "name": "Headband Pro", "color": "5", "paired_adapters": [],
@@ -35,6 +35,24 @@ DEVICE_REGISTRY = {
     },
     "D3:A1:DF:FD:EC:98": {
         "serial": "822096", "name": "Headband Pro", "color": "7", "paired_adapters": [],
+    },
+    "C6:82:AE:CB:63:26": {
+        "serial": "821477", "name": "Headband Pro", "color": "8", "paired_adapters": [],
+    },
+    "F9:FC:E1:2B:B6:98": {
+        "serial": "821648", "name": "Headband Pro", "color": "9", "paired_adapters": [],
+    },
+    "DA:C1:43:E4:5D:B0": {
+        "serial": "820965", "name": "Headband Pro", "color": "10", "paired_adapters": [],
+    },
+    "F1:61:AD:FA:F8:A5": {
+        "serial": "820907", "name": "Headband Pro", "color": "11", "paired_adapters": [],
+    },
+    "CE:AB:93:4C:8A:C7": {
+        "serial": "821071", "name": "Headband Pro", "color": "12", "paired_adapters": [],
+    },
+    "C8:58:70:49:AA:78": {
+        "serial": "821113", "name": "Headband Pro", "color": "13", "paired_adapters": [],
     },
 }
 

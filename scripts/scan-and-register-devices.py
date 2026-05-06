@@ -27,6 +27,7 @@ import re
 import struct
 import subprocess
 import sys
+import shutil
 from datetime import datetime
 from pathlib import Path
 
@@ -396,8 +397,12 @@ def run_wizard(*, sweep_sec: float) -> None:
 def rebuild_neiry_ble_core() -> bool:
     """Run npm run build in packages/neiry-ble-core."""
     print("[BUILD] Rebuilding neiry-ble-core...")
+    npm_exec = shutil.which("npm") or shutil.which("npm.cmd")
+    if not npm_exec:
+        print("[WARN] npm not found in PATH; skip package rebuild.")
+        return True
     result = subprocess.run(
-        ["npm", "run", "build"],
+        [npm_exec, "run", "build"],
         cwd=ROOT / "packages/neiry-ble-core",
         capture_output=True,
         text=True,
