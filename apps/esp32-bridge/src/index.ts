@@ -58,10 +58,12 @@ async function main(): Promise<void> {
     .split(',')
     .map((x) => x.trim().toLowerCase())
     .filter((x) => x.length > 0);
+  const fleetStandby = process.env.ESP32_FLEET_STANDBY === '1';
 
   const manager = new HeadbandSessionManager({
     maxDevices: config.maxDevices,
     targetMacs,
+    fleetStandby,
   });
   const reporter = new DiagnosticsReporter(
     join(process.cwd(), '..', '..', 'var', 'logs', 'esp32-bridge', config.moduleId, `run_${new Date().toISOString().replace(/[:.]/g, '-')}`),
@@ -432,6 +434,17 @@ async function handleEvent(
     const state = event.payload?.state ?? 'unknown';
     const reason = event.payload?.reason ?? '';
     logger.info('esp-state-change', { state, reason });
+  }
+
+  if (event.type === 'diag.led.sys') {
+    const sysState =
+      typeof event.payload?.sysState === 'string' ? event.payload.sysState : 'unknown';
+    const connected = typeof event.payload?.connected === 'number' ? event.payload.connected : -1;
+    const streaming =
+      typeof event.payload?.streaming === 'number' ? event.payload.streaming : -1;
+    const scanningRaw = event.payload?.scanning;
+    const scanning = typeof scanningRaw === 'boolean' ? scanningRaw : undefined;
+    logger.info('esp-led-sys', { sysState, connected, streaming, scanning });
   }
 
   const commands = manager.handleEvent(event);

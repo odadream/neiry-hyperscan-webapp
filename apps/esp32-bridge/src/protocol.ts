@@ -29,7 +29,9 @@ export type BridgeEventType =
   | 'diag.alert'
   | 'diag.recovery'
   | 'diag.state'
-  | 'diag.command';
+  | 'diag.command'
+  /** Firmware LED v2.0 base state (`sys_state_name`); emitted on transitions only (ESP32 firmware). */
+  | 'diag.led.sys';
 
 export interface BridgeEvent {
   type: BridgeEventType;

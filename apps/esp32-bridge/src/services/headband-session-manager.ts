@@ -5,6 +5,8 @@ import { createCommandId } from '../utils/ids.js';
 interface SessionManagerOptions {
   maxDevices: number;
   targetMacs: string[];
+  /** Multi-bridge: no targetMacs for this edge — do not auto-connect to discovered devices (avoid stealing ads). */
+  fleetStandby: boolean;
 }
 
 interface InflightCommand {
@@ -74,24 +76,29 @@ export class HeadbandSessionManager {
     if (event.type === 'scan.result') {
       const descriptor = this.extractDescriptor(event);
       if (descriptor) {
-        this.discovered.set(descriptor.mac, descriptor);
+        const mac = HeadbandSessionManager.normMac(descriptor.mac);
+        this.discovered.set(mac, { ...descriptor, mac });
       }
       return this.buildConnectCommands();
     }
 
     if (event.type === 'device.connected' && event.deviceMac) {
-      this.connected.add(event.deviceMac);
-      this.reconnectAttempts.delete(event.deviceMac);
-      this.ackInflight('device.connect', event.deviceMac);
-      this.pendingStreamStart.add(event.deviceMac);
+      const mac = HeadbandSessionManager.normMac(event.deviceMac);
+      this.connected.add(mac);
+      this.reconnectAttempts.delete(mac);
+      this.ackInflight('device.connect', mac);
+      this.pendingStreamStart.add(mac);
       return this.buildConnectCommands();
     }
 
     if (event.type === 'device.disconnected' && event.deviceMac) {
-      const mac = event.deviceMac;
+      const mac = HeadbandSessionManager.normMac(event.deviceMac);
       this.connected.delete(mac);
       this.pendingStreamStart.delete(mac);
-      const suppressed = this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac));
+      if (this.options.fleetStandby) {
+        return [];
+      }
+      const suppressed = this.reconnectSuppressedMacs.has(mac);
       if (suppressed) {
         return [];
       }
@@ -113,36 +120,41 @@ export class HeadbandSessionManager {
     // Fallback: if MTU exchange failed but services are ready, start stream anyway.
     // Default MTU (23 bytes) is sufficient for Headband Pro EEG notifications.
     if (event.type === 'diag.tick' && event.deviceMac) {
-      if (event.payload?.servicesReady && this.pendingStreamStart.has(event.deviceMac)) {
+      const mac = HeadbandSessionManager.normMac(event.deviceMac);
+      if (event.payload?.servicesReady && this.pendingStreamStart.has(mac)) {
         return this.buildStreamStartCommands();
       }
     }
 
     if (event.type === 'stream.packet' && event.deviceMac) {
-      this.ackInflight('stream.start', event.deviceMac);
+      this.ackInflight('stream.start', HeadbandSessionManager.normMac(event.deviceMac));
     }
 
     if (event.type === 'error' && event.deviceMac) {
+      const mac = HeadbandSessionManager.normMac(event.deviceMac);
+      if (this.options.fleetStandby) {
+        return [];
+      }
       const code = event.payload?.code ?? '';
-      if (code === 'NOT_ENCRYPTED' && this.connected.has(event.deviceMac)) {
-        this.pendingStreamStart.add(event.deviceMac);
+      if (code === 'NOT_ENCRYPTED' && this.connected.has(mac)) {
+        this.pendingStreamStart.add(mac);
         return [];
       }
-      if (code === 'NOT_CONNECTED' && this.connected.has(event.deviceMac)) {
-        this.pendingStreamStart.add(event.deviceMac);
+      if (code === 'NOT_CONNECTED' && this.connected.has(mac)) {
+        this.pendingStreamStart.add(mac);
         return [];
       }
-      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(event.deviceMac))) {
+      if (this.reconnectSuppressedMacs.has(mac)) {
         return [];
       }
-      const attempt = (this.reconnectAttempts.get(event.deviceMac) ?? 0) + 1;
+      const attempt = (this.reconnectAttempts.get(mac) ?? 0) + 1;
       if (attempt <= 5) {
-        this.reconnectAttempts.set(event.deviceMac, attempt);
+        this.reconnectAttempts.set(mac, attempt);
         return [
           {
             id: createCommandId(),
             type: 'device.connect',
-            deviceMac: event.deviceMac,
+            deviceMac: mac,
             payload: { attempt, reason: 'error-retry' },
           },
         ];
@@ -152,8 +164,10 @@ export class HeadbandSessionManager {
     return [];
   }
 
-  getStatus(): { discovered: number; connected: number } {
-    return { discovered: this.discovered.size, connected: this.connected.size };
+  getStatus(): { discovered: number; connected: number; connectedMacs: string[] } {
+    const connectedMacs = [...this.connected];
+    connectedMacs.sort((a, b) => a.localeCompare(b));
+    return { discovered: this.discovered.size, connected: this.connected.size, connectedMacs };
   }
 
   isBridgeReady(): boolean {
@@ -162,9 +176,11 @@ export class HeadbandSessionManager {
 
   trackCommand(cmd: BridgeCommand): void {
     if (cmd.type !== 'device.connect' && cmd.type !== 'stream.start') return;
-    if (cmd.type === 'device.connect' && cmd.deviceMac) {
+    const normalizedMac =
+      cmd.deviceMac !== undefined ? HeadbandSessionManager.normMac(cmd.deviceMac) : undefined;
+    if (cmd.type === 'device.connect' && normalizedMac) {
       for (const [id, inflight] of this.inflightCommands) {
-        if (inflight.type === 'device.connect' && inflight.deviceMac === cmd.deviceMac) {
+        if (inflight.type === 'device.connect' && inflight.deviceMac === normalizedMac) {
           this.inflightCommands.delete(id);
         }
       }
@@ -173,7 +189,7 @@ export class HeadbandSessionManager {
     this.inflightCommands.set(cmd.id, {
       id: cmd.id,
       type: cmd.type,
-      deviceMac: cmd.deviceMac,
+      deviceMac: normalizedMac ?? cmd.deviceMac,
       sentAt: Date.now(),
       deadlineMs: Date.now() + deadline,
       attempt: 1,
@@ -181,6 +197,9 @@ export class HeadbandSessionManager {
   }
 
   checkTimeouts(): BridgeCommand[] {
+    if (this.options.fleetStandby) {
+      return [];
+    }
     const now = Date.now();
     const commands: BridgeCommand[] = [];
     for (const [id, inflight] of this.inflightCommands) {
@@ -220,49 +239,63 @@ export class HeadbandSessionManager {
   }
 
   private ackInflight(type: 'device.connect' | 'stream.start', deviceMac?: string): void {
+    const want = deviceMac !== undefined ? HeadbandSessionManager.normMac(deviceMac) : '';
     for (const [id, inflight] of this.inflightCommands) {
-      if (inflight.type === type && inflight.deviceMac === deviceMac) {
-        this.inflightCommands.delete(id);
-        break;
+      if (inflight.type !== type) continue;
+      if (deviceMac !== undefined) {
+        const got = HeadbandSessionManager.normMac(inflight.deviceMac ?? '');
+        if (got !== want) continue;
       }
+      this.inflightCommands.delete(id);
+      break;
     }
   }
 
   private hasInflightConnect(mac: string): boolean {
+    const n = HeadbandSessionManager.normMac(mac);
     const now = Date.now();
     for (const inflight of this.inflightCommands.values()) {
-      if (inflight.type === 'device.connect' && inflight.deviceMac === mac) {
-        if (now - inflight.sentAt < 5_000) return true;
-      }
+      if (inflight.type !== 'device.connect' || !inflight.deviceMac) continue;
+      if (HeadbandSessionManager.normMac(inflight.deviceMac) !== n) continue;
+      if (now < inflight.deadlineMs) return true;
     }
     return false;
   }
 
+  /** Counts in-flight device.connect until deadline (matches 15s connect timeout — not a 5s window). */
   private inflightConnectCount(): number {
     const now = Date.now();
     let count = 0;
     for (const inflight of this.inflightCommands.values()) {
-      if (inflight.type === 'device.connect') {
-        if (now - inflight.sentAt < 5_000) count += 1;
-      }
+      if (inflight.type !== 'device.connect') continue;
+      if (now < inflight.deadlineMs) count += 1;
     }
     return count;
   }
 
   private buildConnectCommands(): BridgeCommand[] {
     const commands: BridgeCommand[] = [];
+    if (this.options.fleetStandby) {
+      return commands;
+    }
+    const preferredTargets = this.options.targetMacs;
+    const usePreferredTargets = preferredTargets.length > 0;
+    // Firmware: two rapid device.connect calls both invoke start_connect(); the second stop_scan()
+    // interrupts deferred connect + scan for the first. Serialize when using ESP32_TARGET_MACS.
+    if (usePreferredTargets && this.inflightConnectCount() > 0) {
+      return commands;
+    }
     const remainingSlots =
       this.options.maxDevices - this.connected.size - this.inflightConnectCount();
     if (remainingSlots <= 0) return commands;
     const discoveredMacs = Array.from(this.discovered.keys());
-    const preferredTargets = this.options.targetMacs;
-    const usePreferredTargets = preferredTargets.length > 0;
     const candidates = usePreferredTargets ? preferredTargets : discoveredMacs;
 
-    for (const mac of candidates) {
+    for (const macRaw of candidates) {
       if (commands.length >= remainingSlots) break;
+      const mac = HeadbandSessionManager.normMac(macRaw);
       if (!usePreferredTargets && !this.discovered.has(mac)) continue;
-      if (this.reconnectSuppressedMacs.has(HeadbandSessionManager.normMac(mac))) continue;
+      if (this.reconnectSuppressedMacs.has(mac)) continue;
       if (this.connected.has(mac)) continue;
       if (this.hasInflightConnect(mac)) continue;
       commands.push({
@@ -270,6 +303,9 @@ export class HeadbandSessionManager {
         type: 'device.connect',
         deviceMac: mac,
       });
+      if (usePreferredTargets) {
+        break;
+      }
     }
 
     if (commands.length > 0) {

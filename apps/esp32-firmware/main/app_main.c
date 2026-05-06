@@ -1,4 +1,5 @@
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <inttypes.h>
@@ -77,10 +78,15 @@ typedef struct {
 #define HOST_IDLE_FAILSAFE_TIMEOUT_US (15ULL * 1000ULL * 1000ULL)
 
 static QueueHandle_t command_queue = NULL;
+/** GAP scan hit -> connect on host task (do not call ble_gap_connect from inside gap_event_handler). */
+typedef struct {
+    ble_addr_t addr;
+    char mac[32];
+} pending_gap_connect_t;
+static QueueHandle_t pending_gap_connect_q = NULL;
 static bool ble_ready = false;
 static bool scanning = false;
 static uint8_t own_addr_type = BLE_OWN_ADDR_PUBLIC;
-static ble_addr_t pending_connect_addr = {0};
 static ble_addr_t last_scan_addr = {0};
 static char last_scan_mac[18] = {0};
 static bool has_last_scan_addr = false;
@@ -151,13 +157,6 @@ static void free_session(device_session_t *session) {
     memset(session, 0, sizeof(*session));
     session->conn_handle = BLE_HS_CONN_HANDLE_NONE;
     active_session_count--;
-}
-
-static device_session_t* get_any_connected_session(void) {
-    for (int i = 0; i < MAX_DEVICES; i++) {
-        if (sessions[i].active && sessions[i].conn_handle != BLE_HS_CONN_HANDLE_NONE) return &sessions[i];
-    }
-    return NULL;
 }
 
 static bool any_session_streaming(void) {
@@ -369,7 +368,15 @@ static void recompute_led_state(void) {
     } else {
         target = SYS_IDLE;
     }
+    /* One JSONL line per change of visible LED v2.0 state (see docs/ops/esp32-led-indication.md). */
+    sys_state_t prev_sys = neiry_led_get_state();
     neiry_led_set_state(target);
+    if (prev_sys != target) {
+        emit_serial_json(
+            "{\"type\":\"diag.led.sys\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"sysState\":\"%s\",\"connected\":%d,"
+            "\"streaming\":%d,\"scanning\":%s}}\n",
+            esp_timer_get_time(), sys_state_name(target), connected, streaming, scanning ? "true" : "false");
+    }
 }
 
 static int32_t parse_int24_le(const uint8_t *p) {
@@ -402,6 +409,16 @@ static void emit_scan_result_adv(const ble_addr_t *addr, int rssi, const char *n
     snprintf(mac, sizeof(mac), "%02x:%02x:%02x:%02x:%02x:%02x", addr->val[5], addr->val[4], addr->val[3], addr->val[2], addr->val[1], addr->val[0]);
     if (name == NULL || name[0] == '\0') name = "Unknown";
     emit_serial_json("{\"type\":\"scan.result\",\"ts\":\"%" PRIu64 "\",\"payload\":{\"mac\":\"%s\",\"name\":\"%s\",\"rssi\":%d,\"addrType\":%u}}\n", esp_timer_get_time(), mac, name, rssi, (unsigned)addr->type);
+}
+
+/** Company ID 0xFFFF + 08 01 (see scripts/scan-and-register-devices.py). */
+static bool neiry_adv_matches_mfg_signature(const struct ble_hs_adv_fields *fields) {
+    if (fields == NULL || fields->mfg_data == NULL || fields->mfg_data_len < 5) {
+        return false;
+    }
+    const uint8_t *md = fields->mfg_data;
+    uint16_t cid = (uint16_t)md[0] | ((uint16_t)md[1] << 8);
+    return cid == 65535 && md[2] == 0x08 && md[3] == 0x01;
 }
 
 static void format_mac_from_ble_addr(const ble_addr_t *addr, char *out, size_t out_len) {
@@ -445,13 +462,6 @@ static bool add_deferred_connect_target(const char *mac) {
     return false;
 }
 
-static bool enqueue_device_connect(const char *mac) {
-    bridge_message_t m = {.type = CMD_DEVICE_CONNECT};
-    strncpy(m.device_mac, mac, sizeof(m.device_mac) - 1);
-    m.device_mac[sizeof(m.device_mac) - 1] = '\0';
-    return xQueueSend(command_queue, &m, pdMS_TO_TICKS(20)) == pdTRUE;
-}
-
 static void invalidate_scan_addr_cache(void) {
     has_last_scan_addr = false;
     last_scan_mac[0] = '\0';
@@ -488,8 +498,9 @@ static int disconnect_go_idle_done(uint16_t conn_handle, const struct ble_gatt_e
 }
 
 static int mtu_exchange_cb(uint16_t conn_handle, const struct ble_gatt_error *error, uint16_t mtu, void *arg) {
-    (void)mtu; (void)arg;
-    device_session_t *session = find_session_by_conn_handle(conn_handle);
+    (void)conn_handle;
+    (void)mtu;
+    (void)arg;
     if (error->status == 0) {
         emit_diag_state("mtu-exchanged", "gatt-mtu-ready");
     } else {
@@ -688,11 +699,42 @@ static void parse_json_command(const char *line, bridge_message_t *msg) {
     cJSON_Delete(root);
 }
 
+static int gap_event_handler(struct ble_gap_event *event, void *arg);
+
 static void stop_scan(void) {
     if (!scanning) return;
     int rc = ble_gap_disc_cancel();
     if (rc != 0 && rc != BLE_HS_EALREADY) ESP_LOGW(TAG, "ble_gap_disc_cancel rc=%d", rc);
     scanning = false;
+}
+
+/** Use the address from the discovery event (not a stale global) when connecting after deferred-target scan hit. */
+static void begin_gap_connect_to_peer(const ble_addr_t *addr, const char *mac) {
+    if (!ble_ready) {
+        emit_error("BLE_NOT_READY", "nimble host is not synced");
+        return;
+    }
+    if (addr == NULL || mac == NULL || mac[0] == '\0') {
+        emit_error("BAD_MAC", "gap connect requires addr + mac");
+        return;
+    }
+    device_session_t *session = find_session_by_mac(mac);
+    if (session == NULL) {
+        session = alloc_session(mac);
+    }
+    if (session == NULL) {
+        emit_error("SESSION_LIMIT", "max devices reached");
+        return;
+    }
+    stop_scan();
+    session->reconnect_pending = false;
+    emit_diag_alert_rc("CONNECT_ATTEMPT_ADDR_TYPE", addr->type, "connect addrType");
+    int rc = ble_gap_connect(own_addr_type, addr, 15000, NULL, gap_event_handler, session);
+    if (rc != 0) {
+        emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
+        emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
+        set_led_state(LED_ERROR, "connect-start-failed");
+    }
 }
 
 static void start_connect(const char *mac);
@@ -716,21 +758,37 @@ static int gap_event_handler(struct ble_gap_event *event, void *arg) {
                 memcpy(name, fields.name, len);
                 name[len] = '\0';
             }
-            if (name[0] != '\0' && strstr(name, "Headband") != NULL) {
+            bool named_headband = name[0] != '\0' && strstr(name, "Headband") != NULL;
+            bool mfg_neiry = (!named_headband) && neiry_adv_matches_mfg_signature(&fields);
+
+            /* Pairing may omit "Headband" from complete local name; accept Neiry manufacturer block. */
+            if (named_headband || mfg_neiry) {
+                if (mfg_neiry && (name[0] == '\0' || strstr(name, "Headband") == NULL)) {
+                    strncpy(name, "Headband-mfg", sizeof(name) - 1);
+                    name[sizeof(name) - 1] = '\0';
+                }
                 emit_scan_result_adv(&event->disc.addr, event->disc.rssi, name);
                 format_mac_from_ble_addr(&event->disc.addr, last_scan_mac, sizeof(last_scan_mac));
                 last_scan_addr = event->disc.addr;
                 has_last_scan_addr = true;
                 set_led_state(LED_FOUND, "scan-result");
                 if (remove_deferred_connect_target(last_scan_mac)) {
-                    char mac_copy[32];
-                    strncpy(mac_copy, last_scan_mac, sizeof(mac_copy) - 1);
-                    mac_copy[sizeof(mac_copy) - 1] = '\0';
-                    if (!enqueue_device_connect(mac_copy)) {
-                        (void)add_deferred_connect_target(mac_copy);
-                        emit_diag_alert("QUEUE_FULL", "defer connect after scan");
+                    /* Do not enqueue JSON device.connect: when it runs, last_scan_mac may be from
+                     * another adv. Post (addr, mac) to the host task for ble_gap_connect. */
+                    if (pending_gap_connect_q == NULL) {
+                        (void)add_deferred_connect_target(last_scan_mac);
+                        emit_diag_alert("PENDING_CONNECT_QUEUE", "not initialized");
                     } else {
-                        emit_diag_recovery("scan-hit-connect", "fresh-ble-addr");
+                        pending_gap_connect_t pg;
+                        pg.addr = event->disc.addr;
+                        strncpy(pg.mac, last_scan_mac, sizeof(pg.mac) - 1);
+                        pg.mac[sizeof(pg.mac) - 1] = '\0';
+                        if (xQueueSend(pending_gap_connect_q, &pg, 0) != pdTRUE) {
+                            (void)add_deferred_connect_target(last_scan_mac);
+                            emit_diag_alert("PENDING_CONNECT_QUEUE", "queue full, re-deferred");
+                        } else {
+                            emit_diag_recovery("scan-hit-connect", "queued-gap-connect");
+                        }
                     }
                 }
             }
@@ -892,14 +950,7 @@ static void start_connect(const char *mac) {
     session->reconnect_pending = false;
     if (has_last_scan_addr && strcmp(last_scan_mac, mac) == 0) {
         (void)remove_deferred_connect_target(mac);
-        pending_connect_addr = last_scan_addr;
-        emit_diag_alert_rc("CONNECT_ATTEMPT_ADDR_TYPE", pending_connect_addr.type, "connect addrType");
-        int rc = ble_gap_connect(own_addr_type, &pending_connect_addr, 15000, NULL, gap_event_handler, session);
-        if (rc != 0) {
-            emit_diag_alert_rc("CONNECT_START_FAILED_RC", rc, "ble_gap_connect");
-            emit_error("CONNECT_START_FAILED", "ble_gap_connect failed");
-            set_led_state(LED_ERROR, "connect-start-failed");
-        }
+        begin_gap_connect_to_peer(&last_scan_addr, mac);
         return;
     }
     if (!add_deferred_connect_target(mac)) {
@@ -970,6 +1021,12 @@ static void bridge_logic_task(void *arg) {
     (void)arg;
     bridge_message_t msg = {0};
     while (true) {
+        if (pending_gap_connect_q != NULL) {
+            pending_gap_connect_t pg;
+            while (xQueueReceive(pending_gap_connect_q, &pg, 0) == pdTRUE) {
+                begin_gap_connect_to_peer(&pg.addr, pg.mac);
+            }
+        }
         if (xQueueReceive(command_queue, &msg, pdMS_TO_TICKS(200)) == pdTRUE) {
             last_host_command_us = esp_timer_get_time();
             switch (msg.type) {
@@ -1161,9 +1218,10 @@ void app_main(void) {
     last_host_command_us = esp_timer_get_time();
     setvbuf(stdout, NULL, _IOLBF, 0);
     command_queue = xQueueCreate(32, sizeof(bridge_message_t));
+    pending_gap_connect_q = xQueueCreate(8, sizeof(pending_gap_connect_t));
     serial_log_mutex = xSemaphoreCreateMutex();
-    if (command_queue == NULL) {
-        ESP_LOGE(TAG, "Failed to create command queue");
+    if (command_queue == NULL || pending_gap_connect_q == NULL) {
+        ESP_LOGE(TAG, "Failed to create command / pending connect queue");
         return;
     }
 

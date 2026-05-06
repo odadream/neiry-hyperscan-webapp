@@ -29,7 +29,15 @@ def main():
 
     server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("127.0.0.1", tcp_port))
+    try:
+        server.bind(("127.0.0.1", tcp_port))
+    except OSError as exc:
+        print(
+            f"[relay] TCP bind 127.0.0.1:{tcp_port} failed ({exc}). "
+            "Pick another TCP port or stop the conflicting listener.",
+            file=sys.stderr,
+        )
+        sys.exit(1)
     server.listen(1)
     print(f"[relay] Listening on 127.0.0.1:{tcp_port}", file=sys.stderr)
 
