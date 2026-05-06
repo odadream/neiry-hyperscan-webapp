@@ -27,7 +27,7 @@
 
 .PARAMETER RelayBasePort
     First TCP port for serial-relay.py. Subsequent modules get +1 each.
-    Default 5555 (matches existing examples).
+    Default 5570 (5555-5559 often collide with other local services on Windows).
 
 .PARAMETER ControlBasePort
     First HTTP control port for esp32-bridge. Default 18777.
@@ -63,7 +63,7 @@ param(
     [string[]]$Labels,
     [string]$RegistryPath = (Join-Path $PSScriptRoot '..\docs\devices\esp32-edge-registry.json'),
     [string]$ProfileOut = (Join-Path $PSScriptRoot '..\var\temp\esp32-modules.json'),
-    [int]$RelayBasePort = 5555,
+    [int]$RelayBasePort = 5570,
     [int]$ControlBasePort = 18777,
     [int]$MaxDevicesPerEdge = 3,
     [string]$GatewayUrl = 'ws://127.0.0.1:8081',

@@ -34,7 +34,9 @@ Production default: Gateway + Dashboard + ESP32 multi-bridge orchestrator
 (fleet HTTP default http://127.0.0.1:18888). Windows BLE CLI is NOT started
 unless you pass -WithCli (debug / SDK parity).
 
-  -KillStale        Free port 8081 + CLI lock; kills ALL node.exe (aggressive)
+  -KillStale        Stop prior Neiry stack only (Neiry cmd windows + repo-scoped
+                    node on apps/gateway|dashboard|cli|esp32-bridge); does NOT kill
+                    other node.exe (Cursor, VS Code, global tools).
   -TouchDesigner    OSC splitter 7002 -> Gateway 7000 + TD 7003
   -LegacyFrameMode  GATEWAY_V2_FRAME_MODE=false
   -FrameRateHz N    Gateway frame rate (default 30)
@@ -61,8 +63,60 @@ when missing. Single-board debug: scripts/esp32-bridge-start.ps1 (not the fleet)
 }
 
 if ($KillStale) {
-    Write-Host "`nKilling stale node processes..." -ForegroundColor Yellow
-    Get-Process node -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Write-Host "`nStopping prior Neiry processes (repo-scoped — safe for Cursor/IDE)..." -ForegroundColor Yellow
+
+    function Stop-NeiryProcessTree([int]$ProcessId) {
+        $children = Get-CimInstance Win32_Process -Filter "ParentProcessId = $ProcessId" -ErrorAction SilentlyContinue
+        foreach ($child in $children) {
+            Stop-NeiryProcessTree -ProcessId $child.ProcessId
+        }
+        $proc = Get-Process -Id $ProcessId -ErrorAction SilentlyContinue
+        if ($proc -and !$proc.HasExited) {
+            Stop-Process -Id $ProcessId -Force -ErrorAction SilentlyContinue
+        }
+    }
+
+    $neiryCmdProcs = Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -eq 'cmd.exe' -and
+        $_.CommandLine -match 'title Neiry (Gateway|Dashboard|CLI|OSC Splitter|DSP|ESP Fleet)'
+    }
+    foreach ($proc in @($neiryCmdProcs | Sort-Object ProcessId -Unique)) {
+        Write-Host "  Killing Neiry cmd PID $($proc.ProcessId)" -ForegroundColor DarkGray
+        Stop-NeiryProcessTree -ProcessId $proc.ProcessId
+    }
+    Start-Sleep 1
+
+    $nodeProcs = Get-CimInstance Win32_Process | Where-Object {
+        $_.Name -eq 'node.exe' -and
+        $_.CommandLine -like "*$root*" -and
+        (
+            $_.CommandLine -match '\\apps\\(gateway|dashboard|cli|esp32-bridge)' -or
+            $_.CommandLine -match '/apps/(gateway|dashboard|cli|esp32-bridge)'
+        )
+    }
+    foreach ($proc in $nodeProcs) {
+        $snip = $proc.CommandLine.Substring(0, [Math]::Min(100, $proc.CommandLine.Length))
+        Write-Host "  Killing repo node PID $($proc.ProcessId): $snip..." -ForegroundColor DarkGray
+        Stop-NeiryProcessTree -ProcessId $proc.ProcessId
+    }
+
+    $listenPorts = @(8081, 5173, 5174, 5175, 5176, 5177, 5178, 5179, 5180)
+    foreach ($lp in $listenPorts) {
+        $conns = @(Get-NetTCPConnection -LocalPort $lp -State Listen -ErrorAction SilentlyContinue)
+        foreach ($c in $conns) {
+            $ownPid = [int]$c.OwningProcess
+            if ($ownPid -le 0) { continue }
+            try {
+                $wp = Get-CimInstance Win32_Process -Filter "ProcessId=$ownPid" -ErrorAction Stop
+            } catch { continue }
+            if ($wp.Name -ne 'node.exe') { continue }
+            $cl = [string]$wp.CommandLine
+            if ($cl -notlike "*$root*") { continue }
+            Write-Host "  Freeing listener port $lp (PID $ownPid)" -ForegroundColor DarkGray
+            Stop-NeiryProcessTree -ProcessId $ownPid
+        }
+    }
+
     Start-Sleep 1
 }
 
@@ -74,9 +128,25 @@ if (Test-Path $cliLock) {
 
 $portConn = Get-NetTCPConnection -LocalPort 8081 -ErrorAction SilentlyContinue
 if ($portConn) {
-    $portConn | ForEach-Object { Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue }
-    Write-Host "Freed port 8081" -ForegroundColor Yellow
-    Start-Sleep 1
+    $freed = $false
+    foreach ($c in $portConn) {
+        $ownPid = [int]$c.OwningProcess
+        if ($ownPid -le 0) { continue }
+        try {
+            $wp = Get-CimInstance Win32_Process -Filter "ProcessId=$ownPid" -ErrorAction Stop
+        } catch { continue }
+        $cl = [string]$wp.CommandLine
+        if ($wp.Name -eq 'node.exe' -and $cl -like "*$root*") {
+            Stop-Process -Id $ownPid -Force -ErrorAction SilentlyContinue
+            $freed = $true
+        }
+    }
+    if ($freed) {
+        Write-Host "Freed port 8081 (repo-scoped node)" -ForegroundColor Yellow
+        Start-Sleep 1
+    } elseif ($portConn) {
+        Write-Host "Port 8081 still in use by a non-Neiry process; not killing (avoid IDE breakage)." -ForegroundColor DarkYellow
+    }
 }
 
 if ($TouchDesigner) {

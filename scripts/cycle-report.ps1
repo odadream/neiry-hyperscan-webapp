@@ -208,8 +208,28 @@ $reportPath = Join-Path $cycleDir 'report.md'
 $dur = ''
 if ($manifest -and $manifest.startedAt) {
     try {
-        $start = [DateTimeOffset]::Parse([string]$manifest.startedAt)
-        $dur = '{0:F1}s' -f (([DateTimeOffset]::UtcNow - $start).TotalSeconds)
+        $raw = $manifest.startedAt
+        $start = if ($raw -is [DateTimeOffset]) {
+            [DateTimeOffset]$raw
+        }
+        elseif ($raw -is [DateTime]) {
+            $dt = [DateTime]$raw
+            if ($dt.Kind -eq [DateTimeKind]::Unspecified) {
+                [DateTimeOffset]::SpecifyKind($dt, [DateTimeKind]::Utc)
+            }
+            else {
+                [DateTimeOffset]$dt
+            }
+        }
+        else {
+            [DateTimeOffset]::Parse(
+                [string]$raw,
+                [System.Globalization.CultureInfo]::InvariantCulture,
+                [System.Globalization.DateTimeStyles]::RoundtripKind)
+        }
+        $sec = ([DateTimeOffset]::UtcNow - $start).TotalSeconds
+        if ($sec -lt 0) { $sec = 0 }
+        $dur = '{0:F1}s' -f $sec
     } catch { }
 }
 

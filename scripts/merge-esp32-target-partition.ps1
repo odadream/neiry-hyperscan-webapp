@@ -6,6 +6,8 @@
 .DESCRIPTION
     Reads docs/devices/esp32-lab-headset-partition.json (or -PartitionPath) and sets
     targetMacs on each module whose id matches byEdgeLabel (E1, E2, ...).
+    If byEdgeLabel[Ei] is missing or an empty array, targetMacs is cleared (empty string)
+    so stale MACs are not left from a previous scenario (fleet standby via ESP32_FLEET_STANDBY).
     Backs up the profile to esp32-modules.json.bak-partition before overwrite.
 
 .PARAMETER ProfilePath
@@ -52,9 +54,15 @@ $edge = $part.byEdgeLabel
 foreach ($m in $mods) {
     $id = [string]$m.id
     $prop = $edge.PSObject.Properties[$id]
-    if (-not $prop) { continue }
+    if (-not $prop) {
+        $m | Add-Member -NotePropertyName 'targetMacs' -NotePropertyValue '' -Force
+        continue
+    }
     $arr = @($prop.Value)
-    if ($arr.Count -eq 0) { continue }
+    if ($arr.Count -eq 0) {
+        $m | Add-Member -NotePropertyName 'targetMacs' -NotePropertyValue '' -Force
+        continue
+    }
     $joined = ($arr | ForEach-Object { Normalize-Mac ([string]$_) }) -join ','
     $m | Add-Member -NotePropertyName 'targetMacs' -NotePropertyValue $joined -Force
 }
@@ -69,6 +77,8 @@ foreach ($m in $mods) {
     $tm = [string]$m.targetMacs
     if ($tm) {
         Write-Host "  $($m.id): $tm" -ForegroundColor DarkGray
+    } else {
+        Write-Host "  $($m.id): (empty — fleet standby)" -ForegroundColor DarkGray
     }
 }
 exit 0

@@ -65,6 +65,29 @@ function Write-Info([string]$msg) {
     Write-Host "[com-guard] $msg"
 }
 
+# PIDs from this process up to the session root — never kill these in Stop-KnownEspProcesses.
+# When esp32-multi-bridge-orchestrator.ps1 spawns `pwsh -File com-port-guard.ps1`, the guard's
+# $PID differs from the orchestrator's; without this, the guard matched and killed the parent
+# pwsh whose command line contains esp32-multi-bridge-orchestrator.ps1.
+function Get-AncestorProcessIds {
+    $set = [System.Collections.Generic.HashSet[int]]::new()
+    $cur = $PID
+    $guard = 0
+    while ($cur -gt 0 -and $guard++ -lt 128) {
+        [void]$set.Add($cur)
+        try {
+            $wi = Get-CimInstance Win32_Process -Filter "ProcessId=$cur" -ErrorAction Stop
+            $ppid = [int]$wi.ParentProcessId
+            if ($ppid -le 0) { break }
+            if ($set.Contains($ppid)) { break }
+            $cur = $ppid
+        } catch {
+            break
+        }
+    }
+    return $set
+}
+
 function Get-ProjectComProcessMatches {
     $selfPid = $PID
     $out = [System.Collections.Generic.List[object]]::new()
@@ -117,6 +140,7 @@ function Test-ComOpen([string]$ComPort) {
 function Stop-KnownEspProcesses {
     param([string[]]$SerialPortComs)
     $selfPid = $PID
+    $ancestorIds = Get-AncestorProcessIds
     $tokens = [System.Collections.Generic.List[string]]::new()
     foreach ($c in $SerialPortComs) {
         if ($c -match '^COM\d+$') {
@@ -128,6 +152,10 @@ function Stop-KnownEspProcesses {
     }
     $killed = @()
     foreach ($p in $candidates) {
+        # CIM returns UInt32; HashSet[int].Contains(UInt32) can be false without cast.
+        if ($ancestorIds.Contains([int]$p.ProcessId)) {
+            continue
+        }
         $cmd = $p.CommandLine
         $hit = $false
         foreach ($pattern in $script:ProjectComProcessPatterns) {

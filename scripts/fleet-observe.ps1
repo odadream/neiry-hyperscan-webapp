@@ -121,7 +121,13 @@ try {
             modules = @()
         }
         try {
-            $h = Invoke-RestMethod -Uri "$FleetUrl/health" -TimeoutSec 4
+            # Fleet may return HTTP 503 with a JSON body while sub-bridges are unhealthy;
+            # Invoke-RestMethod throws — use curl (no --fail) so status does not discard the body.
+            $raw = & curl.exe -sS --connect-timeout 2 -m 6 "$FleetUrl/health" 2>$null
+            if ([string]::IsNullOrWhiteSpace($raw)) {
+                throw [System.Exception]::new('empty /health response')
+            }
+            $h = $raw | ConvertFrom-Json
             $sample.ok = [bool]$h.ok
             $totalSamples += 1
             if ($h.ok) { $okSamples += 1 }

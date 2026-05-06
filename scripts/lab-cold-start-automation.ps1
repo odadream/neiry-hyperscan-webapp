@@ -30,11 +30,25 @@
 .PARAMETER PartitionPath
     Override path to partition JSON.
 
+.PARAMETER PreflightOnly
+    Stop after BLE gate (unless -SkipBlePreflight), COM→E* resolve, and headset partition merge.
+    Does not start Gateway/Dashboard/orchestrator — use for a one-shot debug check before a heavy run.
+
 .EXAMPLE
     pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -KillStale
 
 .EXAMPLE
     pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -KillStale -NoCycle
+
+.EXAMPLE
+    # Debug phase 1: verify BLE + profile only (no stack windows)
+    pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -PreflightOnly -ResolveEsp
+
+.EXAMPLE
+    # Full fleet (all registered labels in adv) + custom partition for 7 headsets / 3 edges
+    pwsh -NoProfile -File .\scripts\lab-cold-start-automation.ps1 -KillStale -NewCycle `
+        -ExpectColors 1,2,3,4,5,6,7 `
+        -PartitionPath .\docs\devices\esp32-lab-headset-partition.full-fleet.example.json
 #>
 param(
     [switch]$SkipBlePreflight,
@@ -53,7 +67,8 @@ param(
     [switch]$NoEsp,
     [int]$MaxDevices = 12,
     [string[]]$ResolvePorts,
-    [string[]]$ResolveLabels
+    [string[]]$ResolveLabels,
+    [switch]$PreflightOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -109,6 +124,14 @@ if (-not $SkipPartition) {
     if ($LASTEXITCODE -ne 0) {
         throw "merge-esp32-target-partition.ps1 failed (exit $LASTEXITCODE)."
     }
+}
+
+if ($PreflightOnly) {
+    Write-Host "`n[lab-cold-start] -PreflightOnly: done (no stack started)." -ForegroundColor Green
+    Write-Host "  Next — smoke stack without ESP: .\scripts\start-services.ps1 -KillStale -NewCycle -NoEsp" -ForegroundColor DarkGray
+    Write-Host "  Next — full fleet: same script without -PreflightOnly (add -KillStale -NewCycle as needed)." -ForegroundColor DarkGray
+    Write-Host "  Profile: $profilePath" -ForegroundColor DarkGray
+    exit 0
 }
 
 $startScript = Join-Path $root 'scripts\start-services.ps1'

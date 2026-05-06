@@ -10,7 +10,7 @@
 
     Each module gets its own:
     - ESP32_MODULE_ID (E1, E2, ... — lab labels from docs/devices/esp32-edge-registry.json)
-    - ESP32_SERIAL_PATH (COM4, COM5, ... or tcp:127.0.0.1:5555)
+    - ESP32_SERIAL_PATH (COM4, COM5, ... or tcp:127.0.0.1:5570)
     - ESP32_CONTROL_PORT (18777, 18778, ...)
     - ESP32_MAX_DEVICES (default 3)
 
@@ -35,8 +35,8 @@
     # Or hand-write the profile (label = lab E*):
     @'
     [
-      {"id":"E1","serial":"COM4","relayPort":5555,"controlPort":18777,"maxDevices":3},
-      {"id":"E2","serial":"COM5","relayPort":5556,"controlPort":18778,"maxDevices":3}
+      {"id":"E1","serial":"COM4","relayPort":5570,"controlPort":18777,"maxDevices":3},
+      {"id":"E2","serial":"COM5","relayPort":5571,"controlPort":18778,"maxDevices":3}
     ]
     '@ | Set-Content .\var\temp\esp32-modules.json
 
@@ -45,6 +45,11 @@
 .EXAMPLE
     # Test mode: auto-shutdown after 60 seconds
     pwsh -NoProfile -File .\scripts\esp32-multi-bridge-orchestrator.ps1 -Duration 60
+
+.NOTES
+    Spawning via Start-Process: if repo path contains spaces, use -WorkingDirectory <repo>
+    and pass -File / -ProfilePath as repo-relative fragments (.\scripts\... .\var\temp\...)
+    so pwsh.exe receives correctly quoted argv. Absolute paths with spaces break -File.
 #>
 param(
     [string]$ProfilePath = (Join-Path (Join-Path (Join-Path (Join-Path $PSScriptRoot '..') 'var') 'temp') 'esp32-modules.json'),
@@ -169,8 +174,15 @@ foreach ($mod in $modules) {
         ESP32_BAUD_RATE       = if ($mod.baudRate) { $mod.baudRate } else { '921600' }
         ESP32_SCAN_INTERVAL_MS = if ($mod.scanIntervalMs) { $mod.scanIntervalMs } else { '10000' }
     }
-    if ($mod.targetMacs) {
-        $envVars.ESP32_TARGET_MACS = $mod.targetMacs
+    $tmProp = $mod.PSObject.Properties['targetMacs']
+    if ($null -ne $tmProp) {
+        $tm = [string]$tmProp.Value
+        if ($tm.Trim().Length -gt 0) {
+            $envVars.ESP32_TARGET_MACS = $tm
+        } else {
+            # Explicit empty allowlist (merge/partition): edge must not steal BLE ads from other bridges.
+            $envVars.ESP32_FLEET_STANDBY = '1'
+        }
     }
 
     # Build environment block
@@ -314,7 +326,9 @@ $handleRequest = {
                 $res.StatusCode = 200
             }
             '/shutdown' {
-                if ($method -eq 'POST') {
+                # POST without Content-Length can return 411 on http.sys; allow GET for localhost curl one-liners.
+                $allowShutdown = ($method -eq 'POST') -or ($method -eq 'GET' -and $req.Url.Host -match '^(127\.0\.0\.1|localhost)$')
+                if ($allowShutdown) {
                     if ($script:FleetShutdownDispatched) {
                         $body = '{"ok":true,"status":"already_shutting_down"}'
                         $res.StatusCode = 200
@@ -327,7 +341,7 @@ $handleRequest = {
                         $res.StatusCode = 202
                     }
                 } else {
-                    $body = '{"error":"POST required"}'
+                    $body = '{"error":"POST required (or GET from 127.0.0.1)"}'
                     $res.StatusCode = 405
                 }
             }

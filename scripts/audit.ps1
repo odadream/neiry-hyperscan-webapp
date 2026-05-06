@@ -11,7 +11,8 @@
 
   -StaticOnly   Skip headless Gateway/DSP/Vite stack and embedded smokes.
   -Hardware     After the live stack, also runs E0/E1 lab gate scripts (needs devices/COM).
-  -Module <n>   Run a single check module (invariants, typecheck, lint, build, contracts, plan, services, smoke, hardwareGates).
+  -Module <n>   Run one module: invariants, typecheck, lint, powershellLint, build,
+                 contracts, plan, services, smoke, hardwareGates.
   -OpenSummary  Open summary.md in the default editor after the run.
 
 .EXAMPLE
