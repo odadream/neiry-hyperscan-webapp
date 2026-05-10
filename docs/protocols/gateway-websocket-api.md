@@ -13,6 +13,8 @@ Default: expanded **OSC bundles** on `GATEWAY_OSC_PORT` (default **7000**), one 
 
 **Compact mode (G-B, optional):** single message **`/neiry/compact/v1`** with one string argument (minified JSON). Same semantic content as the expanded bundle (per-device bandpower + status; optional `avg`, `sync`). Enable in DSP via `osc.compact_gateway` in config or environment **`GATEWAY_OSC_COMPACT_MODE=true`** when launching the DSP process. Gateway parses compact messages alongside legacy paths.
 
+For external OSC consumers that map up to 12 devices to custom scene/runtime objects, see the companion contract: [`osc-agent-object-binding-api.md`](./osc-agent-object-binding-api.md).
+
 ---
 
 ## Quick Start

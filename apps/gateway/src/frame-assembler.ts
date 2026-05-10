@@ -29,7 +29,7 @@ export interface DeviceStatus {
 
 export interface SyncPairInput {
   devices: [string, string];
-  /** All metrics keyed by name (plv/wpli/coherence). Each carries band->value. */
+  /** All metrics keyed by name (plv/wpli/coherence/rhythm_match). Each carries band->value. */
   metrics: Record<string, Record<string, number>>;
 }
 

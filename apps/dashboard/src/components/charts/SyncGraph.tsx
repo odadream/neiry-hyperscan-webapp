@@ -161,6 +161,55 @@ export function SyncGraph() {
     return band;
   }, [bands, band]);
 
+  const syncSourceGuess = useMemo(() => {
+    // Store is built from either:
+    // - sync.matrix.v1 (metrics can be 3-4: plv/wpli/coherence/rhythm_match)
+    // - td.frame.v1.sync (single metric + bands)
+    // This is a heuristic; values correctness still comes from WS payloads.
+    return metrics.length > 1 ? 'sync.matrix.v1' : 'td.frame.v1';
+  }, [metrics.length]);
+
+  const availableMetrics = metrics.length > 0 ? metrics : ['plv'];
+  const availableBands = bands.length > 0 ? bands : ['alpha'];
+
+  const edgeStats = useMemo(() => {
+    let edges = 0;
+    let maxAbs = 0;
+    for (const p of pairs) {
+      const v = p.v[resolvedMetric]?.[resolvedBand];
+      const num = typeof v === 'number' ? v : 0;
+      const abs = Math.abs(num);
+      if (abs >= MIN_VISIBLE) edges += 1;
+      if (abs > maxAbs) maxAbs = abs;
+    }
+    return { edges, maxAbs };
+  }, [pairs, resolvedMetric, resolvedBand]);
+
+  const edgesByBandForMetric = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const b of availableBands) out[b] = 0;
+    for (const p of pairs) {
+      const byBand = p.v[resolvedMetric] ?? {};
+      for (const b of availableBands) {
+        const num = typeof byBand[b] === 'number' ? byBand[b] : 0;
+        if (Math.abs(num) >= MIN_VISIBLE) out[b] += 1;
+      }
+    }
+    return out;
+  }, [pairs, resolvedMetric, availableBands]);
+
+  const edgesByMetricForBand = useMemo(() => {
+    const out: Record<string, number> = {};
+    for (const m of availableMetrics) out[m] = 0;
+    for (const p of pairs) {
+      for (const m of availableMetrics) {
+        const num = typeof p.v[m]?.[resolvedBand] === 'number' ? p.v[m]?.[resolvedBand] : 0;
+        if (Math.abs(num) >= MIN_VISIBLE) out[m] += 1;
+      }
+    }
+    return out;
+  }, [pairs, availableMetrics, resolvedBand]);
+
   const nodes = useMemo(() => buildNodes(), []);
   const stylesheet = useMemo(() => buildStylesheet(), []);
 
@@ -237,9 +286,6 @@ export function SyncGraph() {
     });
   }
 
-  const availableMetrics = metrics.length > 0 ? metrics : ['plv'];
-  const availableBands = bands.length > 0 ? bands : ['alpha'];
-
   return (
     <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3 h-full flex flex-col relative">
       <div className="flex items-center justify-between mb-2 gap-2">
@@ -279,6 +325,34 @@ export function SyncGraph() {
             </SelectContent>
           </Select>
         </div>
+      </div>
+      <div className="mb-2 flex flex-wrap gap-x-3 gap-y-1 items-center text-[9px] text-slate-500">
+        <span className="font-mono">{syncSourceGuess}</span>
+        <span>
+          metric: <span className="font-mono text-slate-700">{resolvedMetric.toUpperCase()}</span>
+        </span>
+        <span>
+          band: <span className="font-mono text-slate-700">{resolvedBand}</span>
+        </span>
+        <span>
+          edges≥{MIN_VISIBLE}: <span className="font-mono text-slate-700">{edgeStats.edges}</span>
+        </span>
+        <span>
+          max|v|: <span className="font-mono text-slate-700">{edgeStats.maxAbs.toFixed(2)}</span>
+        </span>
+        <span className="text-slate-400">
+          metrics: {availableMetrics.map((m) => m.toUpperCase()).join(', ')}
+        </span>
+      </div>
+      <div className="mb-2 flex flex-wrap gap-x-4 gap-y-1 items-center text-[9px] text-slate-500">
+        <span>
+          edges per band (metric={resolvedMetric}):{' '}
+          {availableBands.map((b) => `${b}=${edgesByBandForMetric[b]}`).join(' · ')}
+        </span>
+        <span className="text-slate-400">
+          edges per metric (band={resolvedBand}):{' '}
+          {availableMetrics.map((m) => `${m}=${edgesByMetricForBand[m]}`).join(' · ')}
+        </span>
       </div>
       <div className="flex-1 min-h-[260px] relative">
         <CytoscapeComponent

@@ -2,8 +2,24 @@ import { memo } from 'react';
 import { useDeviceStore } from '@/stores/deviceStore';
 
 interface Props {
-  metric?: 'plv' | 'wpli' | 'coherence';
+  metric?: 'plv' | 'wpli' | 'coherence' | 'rhythm_match';
   band?: string;
+}
+
+function metricRecord(
+  pair: {
+    plv: Record<string, number>;
+    wpli: Record<string, number>;
+    coherence: Record<string, number>;
+    rhythmMatch: Record<string, number>;
+  },
+  metric: Props['metric'],
+): Record<string, number> | undefined {
+  if (metric === 'plv') return pair.plv;
+  if (metric === 'wpli') return pair.wpli;
+  if (metric === 'coherence') return pair.coherence;
+  if (metric === 'rhythm_match') return pair.rhythmMatch;
+  return undefined;
 }
 
 const bandColors: Record<string, string> = {
@@ -36,7 +52,8 @@ export const SyncHeatmap = memo(function SyncHeatmap({ metric = 'plv', band = 'a
 
   for (const pair of syncPairs) {
     const [a, b] = pair.devices;
-    const val = pair[metric]?.[band];
+    const rec = metricRecord(pair, metric);
+    const val = rec?.[band];
     if (val === undefined) continue;
     const i = ids.indexOf(a);
     const j = ids.indexOf(b);
@@ -59,7 +76,7 @@ export const SyncHeatmap = memo(function SyncHeatmap({ metric = 'plv', band = 'a
     <div className="bg-white rounded-lg border border-slate-200 shadow-sm p-3">
       <div className="flex items-center justify-between mb-2">
         <h3 className="text-xs font-semibold text-slate-700">
-          Neurosync — {metric.toUpperCase()} ({band})
+          Neurosync — {metric.replaceAll('_', ' ').toUpperCase()} ({band})
         </h3>
         <div className="flex gap-1">
           {['theta', 'alpha', 'beta', 'gamma'].map((b) => (

@@ -18,6 +18,9 @@ const OSC_PORT = Number(process.env.GATEWAY_OSC_PORT) || 7002;
 // bundled dashboard always sees td.frame.v1.
 const FRAME_MODE = parseBool(process.env.GATEWAY_V2_FRAME_MODE, false);
 const FRAME_RATE_HZ = Number(process.env.GATEWAY_FRAME_RATE_HZ) || 30;
+/** Key for `td.frame.v1.sync` — align with DSP OSC / `config.json` `sync.metrics`. */
+const TD_FRAME_SYNC_METRIC =
+  process.env.GATEWAY_TD_FRAME_SYNC_METRIC?.trim() || 'rhythm_match';
 
 function parseBool(value: string | undefined, fallback: boolean): boolean {
   if (value === undefined) return fallback;
@@ -34,7 +37,10 @@ async function main() {
   console.log('╚══════════════════════════════════════════╝');
   console.log(`[Config] WS port=${WS_PORT}, OSC port=${OSC_PORT}`);
   const autoDegrade = parseBool(process.env.GATEWAY_AUTO_DEGRADE, FRAME_MODE);
-  console.log(`[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz autoDegrade=${autoDegrade}`);
+  console.log(
+    `[Config] frameMode=${FRAME_MODE} rate=${FRAME_RATE_HZ}Hz ` +
+      `tdFrameSyncMetric=${TD_FRAME_SYNC_METRIC} autoDegrade=${autoDegrade}`,
+  );
   if (parseBool(process.env.GATEWAY_OSC_COMPACT_MODE, false)) {
     console.log(
       '[Config] GATEWAY_OSC_COMPACT_MODE=true — run DSP with same env or osc.compact_gateway so Gateway receives /neiry/compact/v1.',
@@ -60,6 +66,7 @@ async function main() {
   const unifier = new Unifier(wss, executor, {
     frameMode: FRAME_MODE,
     frameRateHz: FRAME_RATE_HZ,
+    frameSyncMetric: TD_FRAME_SYNC_METRIC,
     cycleRecorder,
   });
   executor.setIngressSnapshotProvider(() => unifier.getIngressSnapshot());

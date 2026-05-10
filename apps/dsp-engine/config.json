@@ -110,15 +110,20 @@
     "session_tag": "neiry_lab"
   },
   "sync": {
-    "enabled": false,
+    "enabled": true,
     "metrics": [
-      "plv"
+      "rhythm_match"
     ],
     "bands": [
-      "alpha"
+      "theta",
+      "alpha",
+      "beta",
+      "gamma"
     ],
     "window_sec": 4.0,
-    "update_interval_sec": 2.0
+    "update_interval_sec": 2.0,
+    "dom_min_share": 0.40,
+    "dom_min_edge": 0.6
   },
   "calibration_duration_sec": 30.0,
   "impedance_check_interval_sec": 10.0,

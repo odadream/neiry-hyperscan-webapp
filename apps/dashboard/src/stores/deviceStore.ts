@@ -10,6 +10,7 @@ interface DeviceStore {
     plv: Record<string, number>;
     wpli: Record<string, number>;
     coherence: Record<string, number>;
+    rhythmMatch: Record<string, number>;
   }[];
   getDevice: (id: string) => DeviceUIState | undefined;
   handleMessage: (msg: WSMessage) => void;
@@ -136,6 +137,7 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
                 plv: m.sync.metric === 'plv' ? obj : {},
                 wpli: m.sync.metric === 'wpli' ? obj : {},
                 coherence: m.sync.metric === 'coherence' ? obj : {},
+                rhythmMatch: m.sync.metric === 'rhythm_match' ? obj : {},
               };
             });
             continue;

@@ -75,11 +75,14 @@ class RecorderConfig:
 
 @dataclass
 class SyncConfig:
-    enabled: bool = False
-    metrics: List[str] = field(default_factory=lambda: ["plv"])
-    bands: List[str] = field(default_factory=lambda: ["alpha"])
+    enabled: bool = True
+    metrics: List[str] = field(default_factory=lambda: ["rhythm_match"])
+    bands: List[str] = field(default_factory=lambda: ["theta", "alpha", "beta", "gamma"])
     window_sec: float = 4.0
     update_interval_sec: float = 2.0
+    # rhythm_match: both thresholds are configurable (see planned-architecture note).
+    dom_min_share: float = 0.40
+    dom_min_edge: float = 0.6
 
 
 @dataclass

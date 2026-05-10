@@ -72,6 +72,7 @@ export interface WSSyncMatrix {
     plv: Record<string, number>;
     wpli: Record<string, number>;
     coherence: Record<string, number>;
+    rhythmMatch: Record<string, number>;
   }[];
 }
 

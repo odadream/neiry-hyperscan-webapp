@@ -58,6 +58,11 @@ def main() -> int:
     p.add_argument("--warmup", type=float, default=1.0)
     p.add_argument("--min-rate", type=float, default=25.0, help="Min OSC bundle datagrams/sec")
     p.add_argument("--min-devices", type=int, default=9, help="Min distinct /neiry/<id> bandpower devices (excl. all)")
+    p.add_argument(
+        "--require-metric",
+        default="",
+        help="If set (e.g. rhythm_match), fail unless at least one /neiry/sync/... sample uses this metric",
+    )
     p.add_argument("--out", type=str, default="", help="Write JSON report to this path")
     args = p.parse_args()
 
@@ -144,6 +149,11 @@ def main() -> int:
     bp_devices: Set[str] = {d for d in band_counts if d != "all"}
     distinct = len(bp_devices)
 
+    metrics_seen: Set[str] = {s["metric"] for s in sync_samples if isinstance(s.get("metric"), str)}
+    rhythm_match_samples = sum(1 for s in sync_samples if s.get("metric") == "rhythm_match")
+    require_metric = str(args.require_metric or "").strip()
+    require_metric_ok = True if not require_metric else rhythm_match_samples > 0
+
     devices_report: Dict[str, Any] = {}
     bands_complete = True
     sanity_ok = True
@@ -176,7 +186,14 @@ def main() -> int:
 
     rate_ok = bundle_rate >= args.min_rate
     count_ok = distinct >= args.min_devices
-    pass_all = rate_ok and count_ok and bands_complete and sanity_ok and distinct > 0
+    pass_all = (
+        rate_ok
+        and count_ok
+        and bands_complete
+        and sanity_ok
+        and distinct > 0
+        and require_metric_ok
+    )
 
     report: Dict[str, Any] = {
         "ok": pass_all,
@@ -199,11 +216,16 @@ def main() -> int:
         "all_band_message_counts": dict(all_band_counts),
         "status_devices_sampled": len(status_last),
         "sync_samples": len(sync_samples),
+        "sync_metrics_seen": sorted(metrics_seen),
+        "rhythm_match_samples": rhythm_match_samples,
+        "require_metric": require_metric,
+        "require_metric_ok": require_metric_ok,
         "assertions": {
             "bundle_rate": rate_ok,
             "min_devices": count_ok,
             "four_bands_each": bands_complete,
             "finite_nonzero_last": sanity_ok,
+            "require_metric": require_metric_ok,
         },
     }
 

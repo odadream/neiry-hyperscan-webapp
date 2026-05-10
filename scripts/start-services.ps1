@@ -161,6 +161,8 @@ $frameMode = if ($LegacyFrameMode) { "false" } else { "true" }
 $gatewayEnv = "set GATEWAY_V2_FRAME_MODE=$frameMode && set GATEWAY_FRAME_RATE_HZ=$FrameRateHz"
 # DSP `config.json` uses osc.gateway_port 7000; align Gateway listener (default 7002 is legacy/TD path).
 if ($TouchDesigner -or $WithDsp) { $gatewayEnv += " && set GATEWAY_OSC_PORT=7000" }
+# `td.frame.v1.sync` must use the same metric name DSP emits (see apps/dsp-engine config `sync.metrics`).
+if ($WithDsp) { $gatewayEnv += " && set GATEWAY_TD_FRAME_SYNC_METRIC=rhythm_match" }
 if ($WithCli) { $gatewayEnv += " && set GATEWAY_SCAN_USES_CLI=1" }
 
 # Cycle (debug) wrapper: single runId stamped onto every spawned process via env.
