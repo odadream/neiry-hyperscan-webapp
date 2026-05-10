@@ -34,11 +34,11 @@ export function TopBar({ connected, onOpenSidebar, onRebootRequested }: Props) {
 
   const [nowTick, setNowTick] = useState(() => Date.now());
   useEffect(() => {
-    if (!recording || startedAt == null) return;
     const id = window.setInterval(() => setNowTick(Date.now()), 1000);
     return () => window.clearInterval(id);
-  }, [recording, startedAt]);
+  }, []);
   const recDuration = recording && startedAt ? nowTick - startedAt : 0;
+  const clockStr = new Date(nowTick).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
 
   return (
     <header className="sticky top-0 z-30 flex items-center justify-between gap-3 border-b border-slate-200 bg-white/95 backdrop-blur px-4 py-2 shadow-sm">
@@ -86,6 +86,9 @@ export function TopBar({ connected, onOpenSidebar, onRebootRequested }: Props) {
             )}
           </Badge>
         )}
+        <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+          {clockStr}
+        </span>
         <Button
           size="sm"
           variant="outline"

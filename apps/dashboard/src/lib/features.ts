@@ -3,6 +3,8 @@
 export const FEATURES = {
   /** Master switch: render the new v3 layout (TopBar + 12-card grid + bottom row). */
   dashboardV3: true,
+  /** Compact single-screen layout: no page scroll, inline fleet + command bar. */
+  compactDashboard: true,
   /** Cytoscape directed sync graph instead of the legacy heatmap. */
   syncGraphV3: true,
   /** Per-channel quality bars and not-on-head overlay on DeviceCard. */

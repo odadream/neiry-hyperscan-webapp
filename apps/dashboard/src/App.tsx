@@ -4,6 +4,7 @@ import { AppShell } from '@/components/layout/AppShell';
 import { TopBar } from '@/components/layout/TopBar';
 import { Sidebar } from '@/components/layout/Sidebar';
 import { GlobalControlsBar } from '@/components/controls/GlobalControlsBar';
+import { BottomCommandBar } from '@/components/controls/BottomCommandBar';
 import DeviceCard from '@/components/device/DeviceCard';
 import DevicePanel from '@/components/device/DevicePanel';
 import { SystemStatusPanel } from '@/components/system/SystemStatusPanel';
@@ -100,6 +101,76 @@ export default function App() {
   }, [send]);
 
   if (FEATURES.dashboardV3) {
+    if (FEATURES.compactDashboard) {
+      return (
+        <AppShell>
+          <TopBar
+            connected={connected}
+            onOpenSidebar={() => setDrawerOpen(true)}
+            onRebootRequested={() => setRebootConfirmOpen(true)}
+          />
+          <main className="flex-1 overflow-hidden flex flex-col">
+            {/* 12-card device grid driven by the static registry. */}
+            <div className="flex-1 min-h-0 overflow-auto p-2">
+              <div className="grid gap-1.5 grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6">
+                {DEVICE_REGISTRY.map((entry) => (
+                  <DeviceCard
+                    key={entry.slot}
+                    entry={entry}
+                    dispatchCommand={dispatchCommand}
+                    onCheckImpedance={handleCheckImpedance}
+                    onCalibrate={handleCalibrate}
+                    compact
+                  />
+                ))}
+              </div>
+            </div>
+            <BottomCommandBar dispatchCommand={dispatchCommand} connected={connected} />
+          </main>
+
+          <Sheet open={drawerOpen} onOpenChange={setDrawerOpen}>
+            <SheetContent side="left" className="w-[320px] p-0 bg-slate-50">
+              <Sidebar connected={connected} />
+            </SheetContent>
+          </Sheet>
+
+          {FEATURES.impedanceUI && (
+            <ImpedanceModal
+              device={impedanceDevice}
+              open={impedanceOpen}
+              onOpenChange={setImpedanceOpen}
+            />
+          )}
+          {FEATURES.calibrationPanel && <CalibrationPanel />}
+          {FEATURES.systemReboot && <SystemRebootDialog />}
+          <AlertDialog open={rebootConfirmOpen} onOpenChange={setRebootConfirmOpen}>
+            <AlertDialogContent>
+              <AlertDialogHeader>
+                <AlertDialogTitle>Reboot all?</AlertDialogTitle>
+                <AlertDialogDescription className="text-xs">
+                  Stops DSP recording, disconnects all headsets, pulses ESP32 DTR via the bridge control
+                  port, waits 5s, then runs a BLE rescan. Headsets may need a power cycle if they do
+                  not advertise again.
+                </AlertDialogDescription>
+              </AlertDialogHeader>
+              <AlertDialogFooter>
+                <AlertDialogCancel>Cancel</AlertDialogCancel>
+                <AlertDialogAction
+                  onClick={() => {
+                    setRebootConfirmOpen(false);
+                    runSystemRebootCommand();
+                  }}
+                >
+                  Reboot
+                </AlertDialogAction>
+              </AlertDialogFooter>
+            </AlertDialogContent>
+          </AlertDialog>
+          <Toaster position="bottom-right" richColors />
+        </AppShell>
+      );
+    }
+
     return (
       <AppShell>
         <TopBar

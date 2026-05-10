@@ -68,7 +68,7 @@ export function AppShell({ children }: Props) {
   // (D-1). For now we keep the legacy left rail when v3 is off.
   if (FEATURES.dashboardV3) {
     return (
-      <div className="min-h-screen bg-slate-50 text-slate-900">
+      <div className={`bg-slate-50 text-slate-900 ${FEATURES.compactDashboard ? 'h-screen overflow-hidden flex flex-col' : 'min-h-screen'}`}>
         {children}
       </div>
     );
