@@ -102,6 +102,8 @@ export interface WSTdFrameV1 {
     state: string;
     battery: number | null;
     quality: string;
+    rssi?: number | null;
+    packetLossPercent?: number;
     moduleId?: string;
     source?: 'esp32' | 'cli' | 'osc';
   }[];

@@ -83,7 +83,7 @@ Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GAT
     ]
   },
   "statusDelta": [
-    { "id": "c0:33:3e:e4:e5:1c", "state": "streaming", "battery": 87, "quality": "ok" }
+    { "id": "c0:33:3e:e4:e5:1c", "state": "streaming", "battery": 87, "quality": "ok", "rssi": -42, "packetLossPercent": 0.5 }
   ]
 }
 ```
@@ -99,7 +99,7 @@ Compact per-tick snapshot for dashboards and TD-style clients (enabled when `GAT
 | `sync` | object | Single selected metric (`plv` by default), band order in `bands`, one `v` per pair aligned to `bands` |
 | `sync.pairs[].a`, `.b` | string | MACs of the pair |
 | `sync.pairs[].v` | number[] | Length = `bands.length` |
-| `statusDelta` | array | **Delta:** only devices whose `state` / `battery` / `quality` changed since the previous frame. New WebSocket clients receive one full snapshot (all devices) on connect. |
+| `statusDelta` | array | **Delta:** only devices whose `state` / `battery` / `quality` / `rssi` / `packetLossPercent` changed since the previous frame. New WebSocket clients receive one full snapshot (all devices) on connect. |
 
 **Rate:** `GATEWAY_FRAME_RATE_HZ` (default 30 Hz). No `td.frame.v1` messages are sent when there is no bandpower for any device yet (empty assembly).
 
@@ -330,7 +330,7 @@ Connection state change (from OSC `/neiry/status/<shortId>/connected`).
 |-------|------|-------------|
 | `deviceId` | string | Device MAC |
 | `state` | string | `disconnected` \| `connecting` \| `connected` \| `streaming` |
-| `rssi` | number \| null | Signal strength (not yet implemented) |
+| `rssi` | number \| null | BLE signal strength in dBm (null when unknown). Also present in `td.frame.v1.statusDelta` for frame-mode clients. |
 
 ---
 
@@ -532,4 +532,4 @@ When writing a new client agent:
 | 2026-05-03 | **G-B:** WS P0/P1/P2 outbound lanes + optional DSP `/neiry/compact/v1` JSON ingress (`GATEWAY_OSC_COMPACT_MODE` / `osc.compact_gateway`). |
 | 2026-05-03 | **G-A.5:** per-client WS queue; latest-only `td.frame.v1`; 4 MiB `bufferedAmount` soft cap. |
 | 2026-05-03 | **G-A:** `td.frame.v1` + env `GATEWAY_V2_FRAME_MODE` / `GATEWAY_FRAME_RATE_HZ`; legacy `dsp.bandpower` / `sync.matrix` suppressed on WS when frame mode is on. Runbook: [`g-a-frame-pipeline.md`](../ops/g-a-frame-pipeline.md). |
-| 2026-04-26 | Initial API docs. Color labels changed to numbers (`1`, `2`, `3`). Scan fix allows stable 3-device discovery. |
+| 2026-05-04 | **Phase 1:** `td.frame.v1.statusDelta` extended with `rssi` and `packetLossPercent`. `device.state.rssi` now implemented. |
