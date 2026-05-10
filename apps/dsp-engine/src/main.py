@@ -19,6 +19,7 @@ from artifacts import ArtifactDetector
 from osc_sender import OSCSender
 from recorder import SessionRecorder
 from control_server import DSPControlServer
+from sync import SyncEngine
 
 
 class DevicePipeline:
@@ -196,6 +197,13 @@ class DSPEngine:
         self._last_impedance_check = 0
         self._prev_recording_active = False
         self._last_quality_v1_emit = 0.0
+
+        # Neurosync (slow): rhythm_match edges from bandpower shares.
+        self.sync = SyncEngine(config.sync)
+        self._last_sync_osc_pairs: Optional[list] = None
+        self._last_sync_recompute_at: Optional[float] = None
+        self._last_sync_record_at: Optional[float] = None
+        self._sync_pairs_emitted_total = 0
 
         # G-D D-3: optional informational filter for /api/session/start; the
         # recorder still opens CSVs for every registered pipeline.
@@ -445,10 +453,45 @@ class DSPEngine:
                 if bandpower:
                     all_bandpowers[label] = bandpower
 
+            sync_cfg = self.config.sync
+            if sync_cfg.enabled and "rhythm_match" in sync_cfg.metrics:
+                interval = max(1e-3, float(sync_cfg.update_interval_sec))
+                if self._last_sync_recompute_at is None:
+                    self._last_sync_recompute_at = now
+                elif (now - self._last_sync_recompute_at) >= interval:
+                    self._last_sync_recompute_at = now
+                    snap: Dict[str, Dict[str, float]] = {}
+                    for label, pipeline in self.pipelines.items():
+                        if not pipeline.connected or not pipeline.last_bandpower:
+                            continue
+                        snap[label] = dict(pipeline.last_bandpower)
+                    self.sync.update(snap)
+                    pairs = self.sync.compute_rhythm_match()
+                    self._last_sync_osc_pairs = pairs or None
+                    self._sync_pairs_emitted_total += len(pairs)
+
+                    if self.recorder.is_recording:
+                        rec_int = max(1e-3, float(sync_cfg.update_interval_sec))
+                        if self._last_sync_record_at is None:
+                            self._last_sync_record_at = now
+                        elif (now - self._last_sync_record_at) >= rec_int:
+                            self._last_sync_record_at = now
+                            matrix = {
+                                "pairs": pairs,
+                                "dom_min_share": float(sync_cfg.dom_min_share),
+                                "dom_min_edge": float(sync_cfg.dom_min_edge),
+                                "bands": list(sync_cfg.bands),
+                            }
+                            self.recorder.write_sync(now, "default", matrix)
+            else:
+                self._last_sync_osc_pairs = None
+                self._last_sync_recompute_at = None
+                self._last_sync_record_at = None
+
             try:
                 self.osc.send_frame_to_gateway(
                     device_frames=device_frames,
-                    sync_pairs=None,
+                    sync_pairs=self._last_sync_osc_pairs,
                     average_bandpower=None,
                 )
             except Exception as exc:
@@ -523,20 +566,22 @@ class DSPEngine:
             if all_bandpowers:
                 self.osc.send_average_bandpower(all_bandpowers)
 
-            if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
-                self._last_impedance_check = now
-                for label, pipeline in self.pipelines.items():
-                    if not pipeline.connected:
-                        continue
-                    did = self._make_gateway_device_id(pipeline)
-                    stub = {"O1": 250.0, "T3": 250.0, "T4": 250.0, "O2": 250.0}
-                    try:
-                        self.osc.send_json_to_gateway(
-                            f"/neiry/{did}/impedance.v1",
-                            {"channels": stub, "ts": int(now * 1000)},
-                        )
-                    except Exception as exc:
-                        print(f"[Engine] impedance.v1 emit failed ({label}): {exc}")
+            # TODO: Real impedance measurement is not yet available.
+            # The old stub sent fake 250 kOhm values which mislead operators.
+            # Disable emission until the hardware pipeline provides genuine values.
+            # if now - self._last_impedance_check > self.config.impedance_check_interval_sec:
+            #     self._last_impedance_check = now
+            #     for label, pipeline in self.pipelines.items():
+            #         if not pipeline.connected:
+            #             continue
+            #         did = self._make_gateway_device_id(pipeline)
+            #         try:
+            #             self.osc.send_json_to_gateway(
+            #                 f"/neiry/{did}/impedance.v1",
+            #                 {"channels": measured, "ts": int(now * 1000)},
+            #             )
+            #         except Exception as exc:
+            #             print(f"[Engine] impedance.v1 emit failed ({label}): {exc}")
 
             if self.recorder.is_recording != self._prev_recording_active:
                 self._prev_recording_active = self.recorder.is_recording
@@ -544,8 +589,11 @@ class DSPEngine:
     
     def get_stats(self) -> dict:
         """Get engine statistics."""
+        last_pairs = self._last_sync_osc_pairs or []
         return {
             'running': self.running,
+            'sync_pairs_emitted': int(self._sync_pairs_emitted_total),
+            'sync_last_pair_count': len(last_pairs),
             'devices': {
                 label: {
                     'connected': p.connected,
@@ -654,6 +702,8 @@ def main():
             ),
             "streaming_count": active,
             "recording": stats["recording"]["active"],
+            "sync_pairs_emitted": stats.get("sync_pairs_emitted", 0),
+            "sync_last_pair_count": stats.get("sync_last_pair_count", 0),
         }
         print(f"[stats] {json.dumps(gate_stats, separators=(',', ':'))}", flush=True)
 
