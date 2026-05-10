@@ -21,6 +21,10 @@ export interface DeviceStatus {
   battery: number | null;
   /** Free-form quality flag, defaults to 'unknown'. */
   quality: string;
+  /** BLE signal strength in dBm (null when unknown). */
+  rssi?: number | null;
+  /** Percentage of lost packets (0–100). */
+  packetLossPercent?: number;
   /** ESP32_MODULE_ID when edge-owned. */
   moduleId?: string;
   /** Ingress that last wrote connection state (ESP preferred over OSC in Unifier). */
@@ -58,6 +62,8 @@ export interface TdFrameStatusEntry {
   state: string;
   battery: number | null;
   quality: string;
+  rssi?: number | null;
+  packetLossPercent?: number;
   moduleId?: string;
   source?: 'esp32' | 'cli' | 'osc';
 }
@@ -220,6 +226,8 @@ export class FrameAssembler {
           state: cur.state,
           battery: cur.battery,
           quality: cur.quality,
+          ...(cur.rssi !== undefined ? { rssi: cur.rssi } : {}),
+          ...(cur.packetLossPercent !== undefined ? { packetLossPercent: cur.packetLossPercent } : {}),
           ...(cur.moduleId ? { moduleId: cur.moduleId } : {}),
           ...(cur.source ? { source: cur.source } : {}),
         });
@@ -237,6 +245,8 @@ export class FrameAssembler {
         state: cur.state,
         battery: cur.battery,
         quality: cur.quality,
+        ...(cur.rssi !== undefined ? { rssi: cur.rssi } : {}),
+        ...(cur.packetLossPercent !== undefined ? { packetLossPercent: cur.packetLossPercent } : {}),
         ...(cur.moduleId ? { moduleId: cur.moduleId } : {}),
         ...(cur.source ? { source: cur.source } : {}),
       });
@@ -251,6 +261,8 @@ function statusDiffers(a: DeviceStatus, b: DeviceStatus): boolean {
     a.state !== b.state ||
     a.battery !== b.battery ||
     a.quality !== b.quality ||
+    a.rssi !== b.rssi ||
+    a.packetLossPercent !== b.packetLossPercent ||
     a.moduleId !== b.moduleId ||
     a.source !== b.source
   );

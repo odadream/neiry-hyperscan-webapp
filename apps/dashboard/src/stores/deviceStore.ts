@@ -117,6 +117,12 @@ export const useDeviceStore = create<DeviceStore>((set, get) => ({
               if (s.source === 'esp32' || s.source === 'cli' || s.source === 'osc') {
                 patch.source = s.source;
               }
+              if (s.rssi !== undefined) {
+                patch.rssi = s.rssi;
+              }
+              if (s.packetLossPercent !== undefined) {
+                patch.stats = { ...dev.stats, packetLossPercent: s.packetLossPercent };
+              }
               if (Object.keys(patch).length > 0) {
                 next.set(s.id, { ...dev, ...patch });
                 deviceChanged = true;

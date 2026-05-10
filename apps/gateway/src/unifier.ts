@@ -904,6 +904,8 @@ export class Unifier {
       // No structured quality flag yet; keep stable token so dashboard can
       // render a placeholder until DSP feeds quality summaries explicitly.
       quality: dev.connectionState === 'streaming' ? 'ok' : 'unknown',
+      rssi: dev.rssi,
+      packetLossPercent: dev.stats.packetLossPercent,
       ...(dev.moduleId ? { moduleId: dev.moduleId } : {}),
       ...(dev.source ? { source: dev.source } : {}),
     };
