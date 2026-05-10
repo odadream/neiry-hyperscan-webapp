@@ -62,3 +62,5 @@ __pycache__/
 
 # Local ESP-IDF installer config
 eim_config.toml
+# Auto-generated version file
+apps/dashboard/src/lib/version.ts
