@@ -52,6 +52,8 @@ export interface SyncPair {
   plv: Record<string, number>;
   wpli: Record<string, number>;
   coherence: Record<string, number>;
+  /** Bandpower-dominance rhythm agreement (DSP ``rhythm_match`` metric). */
+  rhythmMatch: Record<string, number>;
 }
 
 export interface UnifierOptions {
@@ -62,6 +64,11 @@ export interface UnifierOptions {
   frameMode?: boolean;
   /** G-A FrameClock target rate. Default 30 Hz. */
   frameRateHz?: number;
+  /**
+   * G-A: which sync metric `td.frame.v1.sync` exposes (key into DSP pair payloads).
+   * Default `rhythm_match` matches current dsp-engine `sync.metrics` lab config.
+   */
+  frameSyncMetric?: string;
   /** Optional cold-start cycle recorder (NEIRY_RUN_ID). */
   cycleRecorder?: CycleRecorder | null;
 }
@@ -105,7 +112,14 @@ export class Unifier {
     this.frameMode = opts.frameMode ?? false;
     this.frameRateHz = Math.max(1, Math.floor(opts.frameRateHz ?? 30));
     if (this.frameMode) {
-      this.assembler = new FrameAssembler({ fpsTarget: this.frameRateHz });
+      const syncMetric =
+        typeof opts.frameSyncMetric === 'string' && opts.frameSyncMetric.length > 0
+          ? opts.frameSyncMetric
+          : 'rhythm_match';
+      this.assembler = new FrameAssembler({
+        fpsTarget: this.frameRateHz,
+        syncMetric,
+      });
     }
   }
 
@@ -551,7 +565,11 @@ export class Unifier {
     }
 
     if (eventType === 'device.disconnected' && deviceId) {
-      this.updateDevice(deviceId, { connectionState: 'disconnected' }, { source: 'esp32', moduleId: edgeModuleId });
+      this.updateDevice(deviceId, { connectionState: 'disconnected', bandpower: null }, { source: 'esp32', moduleId: edgeModuleId });
+      this.assembler?.forgetDevice(deviceId);
+      // Remove sync pairs involving this device so td.frame.v1 does not
+      // carry stale cross-device metrics for a disconnected headset.
+      this.syncPairs = this.syncPairs.filter((p) => p.devices[0] !== deviceId && p.devices[1] !== deviceId);
       this.emitDeviceState(deviceId);
       return;
     }
@@ -776,6 +794,15 @@ export class Unifier {
     }
 
     Object.assign(dev, effective);
+
+    // E3: when a device drops, purge its bandpower from the frame pipeline
+    // and remove any sync pairs so the show does not carry stale data.
+    if (dev.connectionState === 'disconnected') {
+      dev.bandpower = null;
+      this.assembler?.forgetDevice(deviceId);
+      this.syncPairs = this.syncPairs.filter((p) => p.devices[0] !== deviceId && p.devices[1] !== deviceId);
+    }
+
     this.noteAssemblerStatus(deviceId);
   }
 
@@ -823,10 +850,25 @@ export class Unifier {
     let pair = this.syncPairs.find((p) => p.devices.join('_') === pairKey);
     if (!pair) {
       const ids = pairKey.split('_');
-      pair = { devices: [ids[0], ids[1]] as [string, string], plv: {}, wpli: {}, coherence: {} };
+      pair = {
+        devices: [ids[0], ids[1]] as [string, string],
+        plv: {},
+        wpli: {},
+        coherence: {},
+        rhythmMatch: {},
+      };
       this.syncPairs.push(pair);
     }
-    const target = metric === 'plv' ? pair.plv : metric === 'wpli' ? pair.wpli : pair.coherence;
+    const target =
+      metric === 'plv'
+        ? pair.plv
+        : metric === 'wpli'
+          ? pair.wpli
+          : metric === 'coherence'
+            ? pair.coherence
+            : metric === 'rhythm_match'
+              ? pair.rhythmMatch
+              : pair.coherence;
     target[band] = value;
     // G0: mark dirty; one sync.matrix broadcast per tick, not per value.
     this.syncDirty = true;
@@ -842,7 +884,12 @@ export class Unifier {
     if (!this.assembler) return;
     const inputs: SyncPairInput[] = this.syncPairs.map((p) => ({
       devices: [p.devices[0], p.devices[1]],
-      metrics: { plv: p.plv, wpli: p.wpli, coherence: p.coherence },
+      metrics: {
+        plv: p.plv,
+        wpli: p.wpli,
+        coherence: p.coherence,
+        rhythm_match: p.rhythmMatch,
+      },
     }));
     this.assembler.noteSync(inputs);
   }
@@ -990,13 +1037,20 @@ export class Unifier {
   private emitSyncMatrixV1(): void {
     if (this.syncPairs.length === 0) return;
     const bands = ['theta', 'alpha', 'beta', 'gamma'] as const;
-    const metrics = ['plv', 'wpli', 'coherence'] as const;
+    const metrics = ['plv', 'wpli', 'coherence', 'rhythm_match'] as const;
     const pairs = this.syncPairs.map((p) => {
       const a = this.macToDashboardSlotLabel(p.devices[0]);
       const b = this.macToDashboardSlotLabel(p.devices[1]);
       const v: Record<string, number[]> = {};
       for (const m of metrics) {
-        const src = m === 'plv' ? p.plv : m === 'wpli' ? p.wpli : p.coherence;
+        const src =
+          m === 'plv'
+            ? p.plv
+            : m === 'wpli'
+              ? p.wpli
+              : m === 'coherence'
+                ? p.coherence
+                : p.rhythmMatch;
         v[m] = bands.map((band) => Number(src[band] ?? 0));
       }
       return { a, b, v };
